@@ -11,15 +11,13 @@ const runtimeDir = join(root, 'runtime')
 const isRelease = process.env.WALANGX_DESKTOP_RELEASE === '1'
 
 function loadReleaseConfiguration() {
-  const operator = (process.env.WALANGX_DESKTOP_LEGAL_OPERATOR || '').trim()
-  const contact = (process.env.WALANGX_DESKTOP_PRIVACY_CONTACT || '').trim()
   const version = (process.env.WALANGX_DESKTOP_TERMS_VERSION || '1.0').trim()
   const effectiveDate = (process.env.WALANGX_DESKTOP_TERMS_EFFECTIVE_DATE || '').trim()
   const date = new Date(`${effectiveDate}T00:00:00Z`)
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(effectiveDate) && Number.isFinite(date.valueOf())
     && date.toISOString().slice(0, 10) === effectiveDate
-  if (isRelease && (!operator || !contact || !validDate)) {
-    throw new Error('公开发行需要配置实际运营主体、隐私联系人和条款生效日期。')
+  if (isRelease && !validDate) {
+    throw new Error('公开发行需要配置有效的条款生效日期（YYYY-MM-DD）。')
   }
   if (!version || version.length > 60) throw new Error('条款版本无效。')
   const endpoint = new URL(process.env.WALANGX_DESKTOP_USAGE_ENDPOINT || (isRelease
@@ -33,8 +31,6 @@ function loadReleaseConfiguration() {
     usageEndpoint: endpoint.href,
     terms: {
       version: isRelease ? version : `dev-${version}`,
-      operator: isRelease ? operator : '开发测试版',
-      contact: isRelease ? contact : '开发测试请联系提供此安装包的人',
       effectiveDate: isRelease ? effectiveDate : '仅用于本机验收',
     },
   }

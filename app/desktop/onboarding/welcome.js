@@ -14,11 +14,6 @@ async function initialize() {
   try {
     const terms = await desktop.getTerms()
     document.querySelector('#development-note').hidden = !terms.development
-    for (const [id, value] of [['operator', terms.operator], ['contact', terms.contact]]) {
-      const field = document.querySelector('#' + id)
-      field.textContent = value || ''
-      field.parentElement.hidden = !value
-    }
     document.querySelector('#version').textContent = terms.version
     document.querySelector('#effective-date').textContent = terms.effectiveDate
     if (terms.activated) {
