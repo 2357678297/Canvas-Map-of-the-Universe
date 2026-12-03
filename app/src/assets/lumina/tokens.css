@@ -1,0 +1,299 @@
+/* Lumina — AI Image Agent Design Tokens
+   Apple-adjacent: white / blue / gray, continuous radii, soft elevation. */
+
+/* Light is the default. Repeating color-scheme lets the UA pick native form
+   controls independently of the .ln-* palette. */
+:root {
+  color-scheme: light;
+
+  --ln-white: #ffffff;
+  --ln-canvas: #f5f5f7;
+  --ln-fill: #e8e8ed;
+  --ln-fill-2: #d2d2d7;
+  --ln-fill-3: #aeaeb2;
+  --ln-hairline: rgba(0, 0, 0, 0.06);
+  --ln-hairline-strong: rgba(0, 0, 0, 0.1);
+
+  --ln-ink: #1d1d1f;
+  --ln-ink-2: #3a3a3c;
+  --ln-muted: #6e6e73;
+  --ln-faint: #86868b;
+  --ln-disabled: #aeaeb2;
+
+  --ln-blue: #0071e3;
+  --ln-blue-hover: #0077ed;
+  --ln-blue-press: #006edb;
+  --ln-blue-soft: #e8f1fc;
+  --ln-blue-mist: rgba(0, 113, 227, 0.08);
+
+  /* ── Colour spec: white surfaces · gray hairlines · ONE accent (blue) ──
+     Every other hue is remapped at token level: green/orange/purple resolve
+     to the blue accent, red resolves to neutral ink. Components never see
+     raw hues, so the whole kit stays three-tone automatically. */
+  --ln-green: var(--ln-blue);
+  --ln-green-ink: var(--ln-blue);
+  --ln-green-soft: var(--ln-blue-soft);
+  --ln-orange: var(--ln-blue);
+  --ln-orange-ink: var(--ln-blue);
+  --ln-orange-soft: var(--ln-blue-soft);
+  --ln-red: var(--ln-ink);
+  --ln-red-ink: var(--ln-ink);
+  --ln-red-soft: var(--ln-fill);
+  --ln-purple: var(--ln-blue);
+  --ln-purple-soft: var(--ln-blue-soft);
+  --ln-teal: #64d2ff;
+
+  --ln-radius-xs: 6px;
+  --ln-radius-sm: 10px;
+  --ln-radius-md: 14px;
+  --ln-radius-lg: 20px;
+  --ln-radius-xl: 28px;
+  --ln-radius-2xl: 36px;
+  --ln-radius-pill: 999px;
+
+  --ln-space-1: 4px;
+  --ln-space-2: 8px;
+  --ln-space-3: 12px;
+  --ln-space-4: 16px;
+  --ln-space-5: 20px;
+  --ln-space-6: 24px;
+  --ln-space-8: 32px;
+  --ln-space-10: 40px;
+  --ln-space-12: 48px;
+
+  --ln-shadow-xs: 0 1px 1px rgba(0, 0, 0, 0.04);
+  --ln-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 2px 8px rgba(0, 0, 0, 0.04);
+  --ln-shadow-md: 0 4px 16px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04);
+  --ln-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.08), 0 4px 12px rgba(0, 0, 0, 0.04);
+  --ln-shadow-xl: 0 32px 64px rgba(0, 0, 0, 0.12), 0 8px 20px rgba(0, 0, 0, 0.06);
+  --ln-shadow-phone: 0 28px 80px rgba(0, 0, 0, 0.18), 0 8px 24px rgba(0, 0, 0, 0.08);
+
+  /* Overlay / modal scrim + backdrop blur strength */
+  --ln-scrim: rgba(17, 17, 19, 0.42);
+  --ln-scrim-soft: rgba(17, 17, 19, 0.24);
+
+  /* Skeleton shimmer — a & b are the two sweep stops */
+  --ln-skeleton-a: #e9e9ee;
+  --ln-skeleton-b: #f6f6f9;
+
+  /* Connection bar colors — monochrome per the three-tone spec */
+  --ln-offline: var(--ln-muted);
+  --ln-reconnect: var(--ln-blue);
+
+  /* Semi-transparent surfaces that must adapt to the theme */
+  --ln-glass-bg: rgba(255, 255, 255, 0.72);
+  --ln-glass-border: rgba(255, 255, 255, 0.55);
+  --ln-bar-bg: rgba(255, 255, 255, 0.86);
+  --ln-tabbar-bg: rgba(255, 255, 255, 0.86);
+
+  /* Inverse "dark" chrome that flips in dark mode (e.g. the dark button) */
+  --ln-inverse-bg: #1d1d1f;
+  --ln-inverse-fg: #ffffff;
+
+  /* Code / prompt blocks — dark in light mode, softer in dark mode */
+  --ln-code-bg: #111113;
+  --ln-code-fg: #f5f5f7;
+  --ln-code-muted: #8e8e93;
+  --ln-code-line: #d1d1d6;
+
+  /* Thinking / process panel gradient */
+  --ln-think-bg: #f7f7fa;
+  --ln-think-bg-2: #eef1f7;
+
+  /* Studio canvas grid */
+  --ln-canvas-grid: #eef0f4;
+  --ln-canvas-base: #f7f8fa;
+
+  /* Avatar font on branded fill */
+  --ln-on-brand: #ffffff;
+
+  /* Focus ring */
+  --ln-focus-color: #0071e3;
+  --ln-focus-width: 2px;
+  --ln-focus-offset: 2px;
+
+  --ln-font: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC",
+    "Microsoft YaHei", sans-serif;
+  --ln-mono: "SF Mono", ui-monospace, "Cascadia Code", "JetBrains Mono",
+    Menlo, Consolas, monospace;
+
+  --ln-fs-caption: 11px;
+  --ln-fs-footnote: 12px;
+  --ln-fs-subhead: 13px;
+  --ln-fs-body: 15px;
+  --ln-fs-callout: 16px;
+  --ln-fs-title: 20px;
+  --ln-fs-title-2: 24px;
+  --ln-fs-title-1: 32px;
+  --ln-fs-large: 40px;
+  --ln-fs-display: 56px;
+
+  --ln-lh-tight: 1.15;
+  --ln-lh-title: 1.22;
+  --ln-lh-body: 1.47;
+  --ln-tracking-tight: -0.022em;
+  --ln-tracking-display: -0.03em;
+
+  --ln-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ln-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ln-duration-fast: 120ms;
+  --ln-duration: 180ms;
+  --ln-duration-slow: 280ms;
+
+  --ln-phone-w: 390px;
+  --ln-phone-h: 844px;
+
+  /* Responsive breakpoints (used by boards.css and product layouts) */
+  --ln-bp-sm: 640px;  /* 窄 ≈ 单列手机/窄面板 */
+  --ln-bp-md: 900px;  /* 中 ≈ 平板/双列 */
+  --ln-bp-lg: 1100px; /* 宽 ≈ 展板 3—4 列收拢为单列 */
+  --ln-bp-xl: 1440px; /* 超宽内容上限 */
+}
+
+/* -------------------------------------------------------------------------- */
+/* Dark theme                                                                 */
+/* Element override takes precedence over OS preference. Adopt the App-adjacent */
+/* system palette: pitch background, layered grays, light ink.                */
+/* -------------------------------------------------------------------------- */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --ln-white: #1c1c1e;          /* elevated surface */
+  --ln-canvas: #000000;
+  --ln-fill: #1c1c1e;
+  --ln-fill-2: #2c2c2e;
+  --ln-fill-3: #3a3a3c;
+  --ln-hairline: rgba(255, 255, 255, 0.08);
+  --ln-hairline-strong: rgba(255, 255, 255, 0.16);
+
+  --ln-ink: #f5f5f7;
+  --ln-ink-2: #ebebf5;
+  --ln-muted: #98989d;
+  --ln-faint: #98989d;
+  --ln-disabled: rgba(235, 235, 245, 0.3);
+
+  --ln-blue: #0a84ff;
+  --ln-blue-hover: #3395ff;
+  --ln-blue-press: #0071e3;
+  --ln-blue-soft: rgba(10, 132, 255, 0.16);
+  --ln-blue-mist: rgba(10, 132, 255, 0.2);
+
+  --ln-green: var(--ln-blue);
+  --ln-green-ink: var(--ln-blue);
+  --ln-green-soft: var(--ln-blue-soft);
+  --ln-orange: var(--ln-blue);
+  --ln-orange-ink: var(--ln-blue);
+  --ln-orange-soft: var(--ln-blue-soft);
+  --ln-red: var(--ln-ink);
+  --ln-red-ink: var(--ln-ink);
+  --ln-red-soft: var(--ln-fill);
+  --ln-purple: var(--ln-blue);
+  --ln-purple-soft: var(--ln-blue-soft);
+
+  --ln-glass-bg: rgba(28, 28, 30, 0.72);
+  --ln-glass-border: rgba(255, 255, 255, 0.1);
+  --ln-bar-bg: rgba(28, 28, 30, 0.78);
+  --ln-tabbar-bg: rgba(28, 28, 30, 0.86);
+
+  --ln-inverse-bg: #f5f5f7;     /* dark button becomes light in dark mode */
+  --ln-inverse-fg: #1d1d1f;
+
+  --ln-code-bg: #1d1d1f;
+  --ln-code-fg: #f5f5f7;
+  --ln-code-muted: #8e8e93;
+  --ln-code-line: #d1d1d6;
+
+  --ln-think-bg: #17171a;
+  --ln-think-bg-2: #1c1c20;
+
+  --ln-canvas-grid: #232327;
+  --ln-canvas-base: #141416;
+
+  --ln-on-brand: #ffffff;
+  --ln-focus-color: #3395ff;
+
+  /* Shadows stay dark-on-dark but get lighter edges to lift surfaces */
+  --ln-shadow-xs: 0 1px 1px rgba(0, 0, 0, 0.4);
+  --ln-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.4);
+  --ln-shadow-md: 0 4px 16px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --ln-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.55), 0 4px 12px rgba(0, 0, 0, 0.4);
+  --ln-shadow-xl: 0 32px 64px rgba(0, 0, 0, 0.6), 0 8px 20px rgba(0, 0, 0, 0.5);
+  --ln-shadow-phone: 0 28px 80px rgba(0, 0, 0, 0.6), 0 8px 24px rgba(0, 0, 0, 0.4);
+
+  --ln-scrim: rgba(0, 0, 0, 0.62);
+  --ln-scrim-soft: rgba(0, 0, 0, 0.4);
+  --ln-skeleton-a: #232327;
+  --ln-skeleton-b: #2d2d32;
+  --ln-offline: var(--ln-muted);
+  --ln-reconnect: var(--ln-blue);
+}
+
+/* Respect the OS preference when no explicit data-theme is set. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="dark"]) {
+    color-scheme: dark;
+    --ln-white: #1c1c1e;
+    --ln-canvas: #000000;
+    --ln-fill: #1c1c1e;
+    --ln-fill-2: #2c2c2e;
+    --ln-fill-3: #3a3a3c;
+    --ln-hairline: rgba(255, 255, 255, 0.08);
+    --ln-hairline-strong: rgba(255, 255, 255, 0.16);
+    --ln-ink: #f5f5f7;
+    --ln-ink-2: #ebebf5;
+    --ln-muted: #98989d;
+    --ln-faint: #98989d;
+    --ln-disabled: rgba(235, 235, 245, 0.3);
+    --ln-blue: #0a84ff;
+    --ln-blue-hover: #3395ff;
+    --ln-blue-press: #0071e3;
+    --ln-blue-soft: rgba(10, 132, 255, 0.16);
+    --ln-blue-mist: rgba(10, 132, 255, 0.2);
+    --ln-green: var(--ln-blue);
+    --ln-green-ink: var(--ln-blue);
+    --ln-green-soft: var(--ln-blue-soft);
+    --ln-orange: var(--ln-blue);
+    --ln-orange-ink: var(--ln-blue);
+    --ln-orange-soft: var(--ln-blue-soft);
+    --ln-red: var(--ln-ink);
+    --ln-red-ink: var(--ln-ink);
+    --ln-red-soft: var(--ln-fill);
+    --ln-purple: var(--ln-blue);
+    --ln-purple-soft: var(--ln-blue-soft);
+    --ln-glass-bg: rgba(28, 28, 30, 0.72);
+    --ln-glass-border: rgba(255, 255, 255, 0.1);
+    --ln-bar-bg: rgba(28, 28, 30, 0.78);
+    --ln-tabbar-bg: rgba(28, 28, 30, 0.86);
+    --ln-inverse-bg: #f5f5f7;
+    --ln-inverse-fg: #1d1d1f;
+    --ln-code-bg: #1d1d1f;
+    --ln-think-bg: #17171a;
+    --ln-think-bg-2: #1c1c20;
+    --ln-canvas-grid: #232327;
+    --ln-canvas-base: #141416;
+    --ln-focus-color: #3395ff;
+    --ln-scrim: rgba(0, 0, 0, 0.62);
+    --ln-scrim-soft: rgba(0, 0, 0, 0.4);
+    --ln-skeleton-a: #232327;
+    --ln-skeleton-b: #2d2d32;
+    --ln-offline: var(--ln-muted);
+    --ln-reconnect: var(--ln-blue);
+  }
+}
+
+/* ── WalAngX 本地化补丁：以下全局基础样式已按窗口作用域收窄 ──
+   上游 Lumina 的这段会重置整站 html/body/img/button/a 与滚动条，
+   本站已有自己的全局样式，这里只保留 token 定义与动效降级（作用于 .lalang-root）。 */
+
+@media (prefers-reduced-motion: reduce) {
+  .lalang-root,
+  .lalang-root *,
+  .lalang-root *::before,
+  .lalang-root *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

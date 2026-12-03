@@ -1,0 +1,332 @@
+/* Vue host adaptation of DEEIX-Chat d472483 chat-area, chat-input and message-scroller.
+   Copyright 2026 DEEIX. Apache-2.0; source mapping: docs/lalang-rebuild/DEEIX-STREAMING.md.
+   Scoped to the active Lalang surface; no Lumina globals or canvas selectors. */
+.global-assistant .ga-panel .chat-msgs { min-height: 0; overflow-anchor: none; overscroll-behavior: contain; outline-offset: -2px; }
+.global-assistant .ga-panel .lalang-thread { display: flex; flex-direction: column; gap: 24px; height: max-content; min-height: 100%; flex: 0 0 auto; padding: 12px 0 24px; contain: layout style; }
+.global-assistant .ga-panel .lalang-thread > .cmsg { flex-shrink: 0; min-width: 0; }
+.global-assistant .ga-panel .lalang-thread > .lc-row.cm--user { flex-direction: row; justify-content: flex-end; }
+.global-assistant .ga-panel .lalang-thread .cm--assistant .cm-b { width: 100%; }
+.global-assistant .ga-panel .lalang-thread .cm--user .cm-b { flex: 0 1 auto; width: auto; }
+.global-assistant .ga-panel .lalang-thread .lc-user { border: 0; background: color-mix(in srgb, var(--ui-muted) 12%, var(--ui-surface)); border-radius: 18px; padding: 10px 16px; font-size: 12px; }
+.global-assistant .ga-panel .deeix-assistant-message .cm-md { font-size: 13px; line-height: 1.75; color: var(--ui-text); }
+.global-assistant .ga-panel .deeix-assistant-message .cm-md-p { margin-bottom: 12px; }
+.global-assistant .ga-panel .cm-md-streaming > :last-child::after { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 5px; background: var(--ui-muted); vertical-align: baseline; animation: lalang-caret-pulse 1.2s ease-in-out infinite; }
+.global-assistant .ga-panel .cm-md-streaming > pre:last-child::after { display: none; }
+.global-assistant .ga-panel .deeix-composer-shell.agent-composer-shell { position: relative; min-height: 0; border: 1px solid color-mix(in srgb, var(--ui-muted) 22%, transparent) !important; border-radius: 24px !important; background: var(--ui-surface) !important; box-shadow: 0 1px 3px #00000008; padding: 12px 16px 10px !important; gap: 4px; }
+.global-assistant .ga-panel .deeix-composer-shell .lalang-mention-editor .tiptap { min-height: 72px !important; max-height: min(176px, 25dvh) !important; height: auto !important; padding: 4px 2px 8px !important; font-size: 15px; line-height: 1.6; color: var(--ui-text); caret-color: var(--ui-text); }
+.global-assistant .ga-panel .deeix-composer-shell .agent-composer-footer { position: static; display: flex; gap: 4px; flex-wrap: wrap; min-height: 24px; padding: 0; border: 0; }
+.global-assistant .ga-panel .deeix-composer-actions { padding-top: 0; }
+.global-assistant .ga-panel .agent-workbench-composer { padding-bottom: 12px !important; }
+.global-assistant .ga-panel .chat-embed { position: relative; }
+.global-assistant .ga-panel .lalang-scroll-end { align-self: center; flex: none; z-index: 3; margin: -38px auto 8px; padding: 7px 12px; border-radius: 99px; border: 1px solid color-mix(in srgb, var(--ui-muted) 22%, transparent); background: var(--ui-surface); color: var(--ui-text); font-size: 12px; cursor: pointer; }
+.global-assistant .ga-panel .lalang-queue { margin: 0 10px -2px; padding: 8px 12px 12px; border: 1px solid color-mix(in srgb, var(--ui-muted) 12%, transparent); border-radius: 14px 14px 8px 8px; background: color-mix(in srgb, var(--ui-muted) 6%, var(--ui-surface)); color: var(--ui-muted); max-height: 140px; overflow-y: auto; }
+.lalang-queue-head, .lalang-queue-item { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.lalang-queue-head { justify-content: space-between; margin-bottom: 4px; font-size: 11px; }
+.lalang-queue-item { min-height: 28px; font-size: 13px; }
+.lalang-queue-item input { width: 0; min-width: 0; flex: 1; border: 0; outline: 0; padding: 3px 0; background: transparent; color: var(--ui-text); font: inherit; }
+.lalang-queue button { padding: 3px 5px; border: 0; background: transparent; color: var(--ui-muted); font: inherit; cursor: pointer; }
+.lalang-queue button:hover { color: var(--ui-text); }
+.lalang-queue small { white-space: nowrap; font-size: 11px; }
+.lalang-queue :focus-visible { outline: 2px solid var(--ui-action); outline-offset: 1px; }
+@keyframes lalang-caret-pulse { 50% { opacity: .4; } }
+@media (max-width: 760px) {
+  .global-assistant .ga-panel { top: 52px; }
+  .global-assistant .ga-panel .lalang-thread { gap: 20px; }
+  .global-assistant .ga-panel .deeix-composer-shell.agent-composer-shell { padding: 10px 12px !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .global-assistant .ga-panel .cm-md-streaming > :last-child::after { animation: none; }
+}
+
+/* Workspace topbar: light theme uses a white frosted-glass center glow that fades toward both edges. */
+.app-shell.light .topbar {
+  background:
+    radial-gradient(ellipse 62% 150% at 50% 50%, rgba(255,255,255,.98) 0%, rgba(255,255,255,.91) 46%, rgba(244,247,251,.74) 100%),
+    linear-gradient(90deg, rgba(241,244,248,.78), rgba(255,255,255,.92) 50%, rgba(241,244,248,.78));
+  -webkit-backdrop-filter: blur(26px) saturate(135%);
+  backdrop-filter: blur(26px) saturate(135%);
+  border-bottom-color: rgba(15,23,42,.10);
+  box-shadow: 0 4px 18px rgba(15,23,42,.06), inset 0 1px 0 rgba(255,255,255,.96);
+}
+.app-shell.light .topbar-sub,
+.app-shell.light .topbar-name { color: #172033; }
+.app-shell.light .topbar-muted { color: #64748b; }
+.app-shell.light .topbar .theme-btn {
+  border-color: rgba(15,23,42,.12);
+  background: rgba(255,255,255,.44);
+  color: #334155;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.72);
+}
+.app-shell.light .topbar .theme-btn:hover { background: rgba(255,255,255,.78); color: #172033; }
+.app-shell.light .topbar .topbar-av { box-shadow: 0 2px 8px rgba(15,23,42,.14); }
+
+/* Backward-compatible aliases for legacy workspace CSS, all sourced from the theme contract. */
+.app-shell,.global-assistant {
+  --shell:var(--ui-background,#0B1220);
+  --se:var(--ui-border,#354258);
+  --tx:var(--ui-text,#F4F6FA);
+  --td:var(--ui-muted,#B6C0CF);
+  --ac:var(--ui-action,#1D4ED8);
+  --be:var(--ui-border,#354258);
+  --btc:var(--ui-on-action,#fff);
+  --canvas-float-bg:var(--ui-surface-raised,#1C2738);
+  --canvas-float-border:var(--ui-border,#354258);
+  --canvas-float-text:var(--ui-text,#F4F6FA);
+  --canvas-float-muted:var(--ui-muted,#B6C0CF);
+  --canvas-float-sep:color-mix(in srgb,var(--ui-border,#354258) 76%,transparent);
+}
+.app-shell.light,.global-assistant.light {
+  --shell:var(--ui-background,#F2F4F7);
+  --se:var(--ui-border,#D7DDE6);
+  --tx:var(--ui-text,#172033);
+  --td:var(--ui-muted,#536173);
+  --ac:var(--ui-action,#1D4ED8);
+  --be:var(--ui-border,#D7DDE6);
+  --btc:var(--ui-on-action,#fff);
+  --canvas-float-bg:var(--ui-surface-raised,#FFFFFF);
+  --canvas-float-border:var(--ui-border,#D7DDE6);
+  --canvas-float-text:var(--ui-text,#172033);
+  --canvas-float-muted:var(--ui-muted,#536173);
+  --canvas-float-sep:color-mix(in srgb,var(--ui-border,#D7DDE6) 76%,transparent);
+}
+.global-assistant.light .ga-panel {
+  --tx:var(--ui-text,#172033);
+  --td:var(--ui-muted,#536173);
+  background:var(--ui-surface,#FFFFFF);
+  border-color:var(--ui-border,#D7DDE6);
+  color:var(--ui-text,#172033);
+}
+.app-shell.light .topbar-sub,
+.app-shell.light .topbar-name { color: var(--ui-text,#172033); }
+.app-shell.light .topbar-muted { color: var(--ui-muted,#536173); }
+
+/* Compact assistant pane: keep readable metadata without changing thumbnail text. */
+.global-assistant .ga-panel .ga-head > span,
+.global-assistant .ga-panel .ga-sync-state,
+.global-assistant .ga-panel .ga-context-selects label > span,
+.global-assistant .ga-panel .ga-brand-panel-foot span,
+.global-assistant .ga-panel .cm-gen-tag,
+.global-assistant .ga-panel .canvas-agent-action-status,
+.global-assistant .ga-panel .canvas-agent-action-error,
+.global-assistant .ga-panel .canvas-agent-task-summary small,
+.global-assistant .ga-panel .canvas-agent-action-grid small,
+.global-assistant .ga-panel .canvas-agent-draft-controls label > span,
+.global-assistant .ga-panel .canvas-action-context-head > span,
+.global-assistant .ga-panel .chat-image-action-meta small,
+.global-assistant .ga-panel .chat-image-action-foot,
+.global-assistant .ga-panel .chat-image-action-error,
+.global-assistant .ga-panel .chat-image-action-buttons button,
+.global-assistant .ga-panel .cm-gen-locate,
+.global-assistant .ga-panel .cm-gen-retry,
+.global-assistant .ga-panel .chat-empty p,
+.global-assistant .ga-panel .chat-empty .qa-p,
+.global-assistant .ga-panel .assistant-preset-copy small,
+.global-assistant .ga-panel .chat-user-attachment-copy small {
+  font-size: var(--ui-font-small,12px) !important;
+  line-height: var(--ui-line-compact,1.4);
+}
+.global-assistant .ga-panel .chat-image-action-state,
+.global-assistant .ga-panel .canvas-agent-action-title span,
+.global-assistant .ga-panel .canvas-agent-action-grid b,
+.global-assistant .ga-panel .canvas-agent-key-params span,
+.global-assistant .ga-panel .chat-image-action-meta b {
+  font-size: var(--ui-font-notice,13px) !important;
+}
+.global-assistant .ga-panel .chat-image-action-meta,
+.global-assistant .ga-panel .canvas-agent-action-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.global-assistant .ga-panel .chat-user-attachment-copy strong {
+  font-size:var(--ui-font-small,12px)!important;
+  line-height:var(--ui-line-compact,1.4);
+}
+.global-assistant .ga-panel .chat-image-action-foot,
+.global-assistant .ga-panel .chat-image-action-head,
+.global-assistant .ga-panel .canvas-agent-action-title { flex-wrap:wrap; }
+
+/* Compact, flat toolbar above the composer text. */
+.global-assistant .ga-panel .deeix-composer-shell.agent-composer-shell.has-toolbar-actions {
+  padding-top:8px !important;
+  padding-bottom:8px !important;
+}
+.global-assistant .ga-panel .deeix-composer-shell.agent-composer-shell .agent-composer-actions-row {
+  order:-1;
+  display:flex;
+  align-items:center;
+  justify-content:flex-start;
+  gap:var(--composer-control-gap,4px);
+  width:100%;
+  min-width:0;
+  min-height:30px;
+  padding:0;
+}
+.global-assistant .ga-panel .agent-composer-actions-row .deeix-composer-actions__tools {
+  order:var(--composer-tools-order,2);
+  flex:0 0 auto;
+  margin:var(--composer-tools-margin,0 0 0 auto);
+  padding:0;
+}
+.global-assistant .ga-panel .agent-composer-actions-row .agent-composer-footer.is-agent {
+  order:var(--composer-footer-order,1);
+  display:flex;
+  align-items:center;
+  flex:0 0 auto;
+  flex-wrap:nowrap;
+  gap:var(--composer-control-gap,4px);
+  width:auto;
+  min-width:0;
+  min-height:30px;
+  padding:0 !important;
+  overflow:visible;
+}
+.global-assistant .ga-panel .agent-composer-actions-row .deeix-composer-actions__submit {
+  order:var(--composer-submit-order,3);
+  flex:0 0 auto;
+  margin:0;
+}
+.global-assistant .ga-panel .agent-composer-actions-row .agent-composer-footer.is-agent {
+  margin:var(--composer-footer-margin,0);
+}
+.global-assistant .ga-panel .agent-composer-actions-row .agent-composer-spacer { display:none; }
+.global-assistant .ga-panel .agent-composer-actions-row .agent-composer-control {
+  flex:0 0 auto;
+  height:28px;
+  min-height:28px;
+  padding:0 6px;
+  border:0;
+  border-radius:6px;
+  background:transparent;
+  color:var(--ui-muted,#536173);
+  font-size:var(--ui-font-small,12px);
+  font-weight:500;
+  white-space:nowrap;
+}
+.global-assistant .ga-panel .agent-composer-actions-row .agent-composer-control > small { color:inherit; }
+.global-assistant .ga-panel .agent-composer-actions-row button.agent-composer-control:hover,
+.global-assistant .ga-panel .agent-composer-actions-row button.agent-composer-control.on {
+  background:color-mix(in srgb,var(--ui-muted,#536173) 10%,transparent);
+  color:var(--ui-text,#172033);
+}
+.global-assistant .ga-panel .agent-composer-actions-row .deeix-composer-actions__button {
+  flex:0 0 30px;
+  width:30px;
+  height:30px;
+  padding:6px;
+  border:0;
+  border-radius:50%;
+  background:transparent;
+}
+.global-assistant .ga-panel .agent-composer-actions-row .deeix-composer-actions__button > svg {
+  width:18px;
+  height:18px;
+}
+.global-assistant .ga-panel .agent-composer-actions-row .deeix-composer-actions__tools > .deeix-composer-actions__button {
+  border-radius:var(--composer-attach-radius,50%);
+}
+.global-assistant .ga-panel .agent-composer-actions-row [data-theme-control="composer"]{touch-action:manipulation}
+html[data-theme-inspector="on"] .global-assistant .ga-panel .agent-composer-actions-row [data-theme-control="composer"]{cursor:crosshair}
+html[data-theme-inspector="on"] .global-assistant .ga-panel .agent-composer-actions-row [data-theme-control="composer"]:hover{outline:2px solid var(--ui-focus,#1d4ed8);outline-offset:2px}
+.global-assistant .ga-panel .agent-composer-actions-row .deeix-composer-actions__button:hover:not(:disabled) {
+  background:color-mix(in srgb,var(--ui-action,#2563EB) 10%,var(--ui-surface,#fff));
+  color:var(--ui-action,#2563EB);
+}
+.global-assistant .ga-panel .agent-composer-actions-row .deeix-composer-actions__send:not(:disabled) {
+  background:var(--ui-text,#172033);
+  color:var(--ui-surface,#fff);
+}
+.global-assistant .ga-panel .agent-composer-actions-row .deeix-composer-actions__send:not(:disabled):hover {
+  background:color-mix(in srgb,var(--ui-text,#172033) 82%,var(--ui-surface,#fff));
+  color:var(--ui-surface,#fff);
+}
+.global-assistant .ga-panel .agent-composer-actions-row .deeix-composer-actions__send:disabled {
+  background:color-mix(in srgb,var(--ui-muted,#536173) 15%,transparent);
+}
+.global-assistant .ga-panel .agent-composer-actions-row .deeix-composer-actions__status {
+  position:absolute;
+  top:42px;
+  right:8px;
+  max-width:calc(100% - 16px);
+}
+@media (pointer:coarse) {
+  .global-assistant .ga-panel .agent-composer-actions-row .deeix-composer-actions__button {
+    flex-basis:30px;
+    width:30px;
+    height:30px;
+  }
+  .global-assistant .ga-panel .agent-composer-actions-row .agent-composer-control {
+    min-height:28px;
+  }
+}
+.global-assistant:not(.light) .ga-panel .deeix-composer-shell.agent-composer-shell.has-toolbar-actions {
+  background:#242629 !important;
+  border-color:rgba(255,255,255,.14) !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.045),0 3px 9px rgba(0,0,0,.12);
+}
+
+/* Keep the dark assistant and adjacent tools on neutral gray surfaces. */
+.global-assistant:not(.light) .ga-panel,
+.global-assistant:not(.light).ga-fullscreen-host {
+  background:#242629 !important;
+}
+.global-assistant:not(.light) .ga-panel .lc-task,
+.global-assistant:not(.light) .ga-panel .chat-image-action-card {
+  --ui-surface:#2d3035;
+  background:var(--ui-surface);
+}
+.app-shell:not(.light) .dock {
+  background:#242629;
+}
+
+/* Checkout stays in the conversation on mobile and keeps each order separate. */
+.topbar-recharge{padding:8px 0;border:0;background:transparent;cursor:pointer;font:inherit;color:var(--td);text-align:right}
+.topbar-recharge:focus-visible{outline:2px solid var(--ui-action);outline-offset:4px;border-radius:4px}
+.global-assistant .ga-panel .lc-recharge{width:min(100%,580px);box-sizing:border-box;margin:8px 0 0;padding:18px;border:1px solid color-mix(in srgb,var(--ui-muted) 22%,transparent);border-radius:18px;background:var(--ui-surface);color:var(--ui-text)}
+.lc-recharge *{box-sizing:border-box;letter-spacing:0}
+.recharge-head,.recharge-product-title,.recharge-order-title{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.recharge-head>div>span{font-size:11px;color:var(--ui-muted)}
+.recharge-head h3{margin:4px 0 0;font-size:17px;line-height:1.4}
+.lc-recharge button,.lc-recharge a{font:inherit;cursor:pointer}
+.lc-recharge button:disabled{cursor:default}
+.recharge-text-button{min-height:40px;padding:6px;border:0;background:transparent;color:var(--ui-muted);font-size:12px!important}
+.recharge-products{display:grid;gap:9px;max-height:360px;overflow:auto;margin:14px 0;overscroll-behavior:contain}
+.lc-recharge .recharge-product{display:grid;gap:6px;width:100%;min-height:86px;padding:12px;text-align:left;border:1px solid color-mix(in srgb,var(--ui-muted) 22%,transparent);border-radius:12px;background:color-mix(in srgb,var(--ui-muted) 5%,var(--ui-surface));color:var(--ui-text)}
+.lc-recharge .recharge-product.selected{border-color:var(--ui-action);box-shadow:inset 0 0 0 1px var(--ui-action);background:color-mix(in srgb,var(--ui-action) 9%,var(--ui-surface))}
+.recharge-product-title strong{font-size:13px;font-weight:650}.recharge-product-title b{flex:none;font-size:16px;font-variant-numeric:tabular-nums}
+.recharge-product>span:not(.recharge-product-title),.recharge-product small{font-size:11px;line-height:1.5;color:var(--ui-muted);overflow-wrap:anywhere}
+.recharge-product:disabled:not(.selected){opacity:.65}
+.recharge-channel-picker{min-width:0;margin:14px 0;padding:0;border:0}.recharge-channel-picker legend{margin-bottom:9px;font-size:12px;color:var(--ui-muted)}
+.recharge-channel-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.recharge-channel-option{display:flex;align-items:center;gap:8px;min-width:0;min-height:48px;padding:10px;border:1px solid color-mix(in srgb,var(--ui-muted) 25%,transparent);border-radius:11px;background:transparent;cursor:pointer;font-size:12px}
+.recharge-channel-option.selected{border-color:var(--ui-action);background:color-mix(in srgb,var(--ui-action) 8%,var(--ui-surface))}.recharge-channel-option input{flex:none;margin:0;accent-color:var(--ui-action)}.recharge-channel-icon{display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:6px;font-size:12px;font-style:normal;font-weight:700;color:#fff}.recharge-channel-icon.alipay{background:#1677ff}.recharge-channel-icon.wechat{background:#07c160}.recharge-channel-option span{overflow-wrap:anywhere;line-height:1.4}.recharge-channel-picker:disabled .recharge-channel-option{opacity:.5;cursor:default}.recharge-channel-option:has(input:focus-visible){outline:2px solid var(--ui-action);outline-offset:3px}
+.recharge-methods,.recharge-order-actions,.recharge-links{display:flex;flex-wrap:wrap;gap:9px}
+.recharge-methods button,.recharge-order-actions button,.recharge-links a{display:flex;align-items:center;justify-content:center;min-height:44px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--ui-muted) 25%,transparent);border-radius:11px;background:transparent;color:var(--ui-text);text-decoration:none;font-size:12px!important}
+.recharge-methods button{flex:1;min-width:145px}.recharge-methods button:not(:disabled):hover,.recharge-order-actions button:hover,.recharge-links a:hover{border-color:var(--ui-action);background:color-mix(in srgb,var(--ui-action) 8%,var(--ui-surface))}
+.recharge-methods button:disabled,.recharge-order-actions button:disabled{opacity:.5;cursor:default}
+.recharge-checkout{margin-top:14px;padding-top:14px;border-top:1px solid color-mix(in srgb,var(--ui-muted) 20%,transparent)}
+.recharge-order-title strong{font-size:13px}.recharge-order-title>span{flex:none;font-size:11px;color:var(--ui-muted)}
+.lc-recharge .recharge-amount{margin:15px 0 5px;text-align:center;font-size:12px;color:var(--ui-muted)}.recharge-amount strong{display:block;margin-top:4px;font-size:28px;color:var(--ui-text);font-variant-numeric:tabular-nums}
+.recharge-qr{width:min(236px,100%);aspect-ratio:1;margin:16px auto 10px;padding:12px;border:1px solid #e2e6eb;border-radius:14px;background:#fff}.recharge-qr img{display:block;width:100%;height:100%;object-fit:contain}
+.lc-recharge .recharge-countdown{margin:10px 0;text-align:center;font-size:12px;font-variant-numeric:tabular-nums;color:var(--ui-text)}
+.lc-recharge .recharge-hint,.lc-recharge .recharge-footnote{margin:9px 0;font-size:11px;line-height:1.7;color:var(--ui-muted);overflow-wrap:anywhere}
+.recharge-links{justify-content:center;margin:12px 0}.recharge-links a{font-size:11px!important;flex:1;min-width:120px}
+.lc-recharge .recharge-result{margin:18px 0;font-size:13px;line-height:1.6}.recharge-order-number{display:block;margin:12px 0;font-size:10px;overflow-wrap:anywhere;color:var(--ui-muted)}
+.lc-recharge .recharge-error{margin:12px 0;padding:10px;border-radius:10px;background:color-mix(in srgb,var(--ui-muted) 12%,var(--ui-surface));font-size:12px;line-height:1.6;color:var(--ui-text)}
+.lc-recharge .recharge-footnote{margin-bottom:0;padding-top:12px}
+.lc-recharge :focus-visible{outline:2px solid var(--ui-action);outline-offset:3px}
+@media(max-width:760px){.global-assistant .ga-panel .lc-recharge{padding:14px;border-radius:16px}.recharge-products{max-height:310px}.recharge-head h3{font-size:16px}.recharge-methods{flex-direction:column}.recharge-methods button{width:100%;min-width:0}.recharge-product-title strong{font-size:13px}.recharge-qr{width:min(230px,100%)}}
+
+.global-assistant .ga-panel .lc-recharge.recharge-paid{width:min(100%,480px);padding:16px}
+.recharge-paid-head{display:flex;align-items:center;gap:10px}
+.recharge-paid-icon{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:50%;background:color-mix(in srgb,var(--ui-action) 12%,var(--ui-surface));color:var(--ui-action)}
+.recharge-paid-icon svg{width:20px;height:20px}
+.recharge-paid-head>div{flex:1;min-width:0}
+.recharge-paid-head h3{margin:0;font-size:15px;line-height:1.5}
+.lc-recharge.recharge-paid .recharge-result{margin:2px 0 0;font-size:12px;color:var(--ui-muted);line-height:1.5}
+.recharge-paid-amount{flex:none;font-size:16px;font-variant-numeric:tabular-nums}
+.recharge-paid-benefits{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0;padding:0;list-style:none}
+.recharge-paid-benefits li{padding:6px 9px;border-radius:8px;background:color-mix(in srgb,var(--ui-muted) 8%,var(--ui-surface));font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.lc-recharge.recharge-paid .recharge-order-number{margin:12px 0 0;font-size:10px;line-height:1.5}
+.recharge-paid-detail{margin:12px 0 0;font-size:12px;line-height:1.6;color:var(--ui-muted)}
+@media(max-width:760px){.global-assistant .ga-panel .lc-recharge.recharge-paid{padding:14px}.recharge-paid-benefits{gap:6px;margin-top:12px}}
+
+.global-assistant .ga-panel .lc-account-balance{width:min(100%,480px);margin:8px 0 0;padding:14px 16px;border:1px solid color-mix(in srgb,var(--ui-muted) 20%,transparent);border-radius:14px;background:color-mix(in srgb,var(--ui-muted) 5%,var(--ui-surface));color:var(--ui-text)}
+.account-balance-total{display:flex;align-items:center;gap:10px}.account-balance-total>span{font-size:12px;color:var(--ui-muted)}.account-balance-total>strong{flex:1;font-size:23px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.account-balance-total>button{flex:none;min-height:44px;padding:8px 12px;border:1px solid color-mix(in srgb,var(--ui-muted) 25%,transparent);border-radius:10px;background:transparent;color:var(--ui-text);font:inherit;font-size:12px;cursor:pointer}
+.account-balance-breakdown{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0 8px;padding:0}.account-balance-breakdown>div{min-width:0}.account-balance-breakdown dt{font-size:11px;color:var(--ui-muted)}.account-balance-breakdown dd{margin:4px 0 0;font-size:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.lc-account-balance>p{margin:10px 0 0;font-size:10px;line-height:1.5;color:var(--ui-muted)}.lc-account-balance :focus-visible{outline:2px solid var(--ui-action);outline-offset:3px}
+@media(max-width:760px){.global-assistant .ga-panel .lc-account-balance{padding:12px}.account-balance-total{flex-wrap:wrap;gap:8px}.account-balance-total>strong{font-size:21px}.account-balance-breakdown{gap:8px}}

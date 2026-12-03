@@ -1,0 +1,26 @@
+/* Global surfaces follow the published theme while retaining the optional wallpaper. */
+html,
+body {
+  background-color: var(--ui-background, #0B1220) !important;
+  background-image: var(--theme-page-background, url(/bg-dark.png)) !important;
+  background-repeat: no-repeat !important;
+  background-position: center center !important;
+  background-size: cover !important;
+  background-attachment: fixed !important;
+}
+
+html[data-theme="light"],
+html[data-theme="light"] body {
+  --theme-page-background:
+    radial-gradient(ellipse at 20% 50%, color-mix(in srgb, var(--ui-link, #8AB4FF) 12%, transparent) 0%, transparent 60%),
+    radial-gradient(ellipse at 80% 20%, color-mix(in srgb, var(--ui-action, #1D4ED8) 9%, transparent) 0%, transparent 50%),
+    linear-gradient(180deg, var(--ui-background, #F2F4F7) 0%, var(--ui-surface, #FFFFFF) 100%);
+  background-attachment: fixed !important;
+}
+
+/* iOS Safari 修复：fixed 背景在 iOS 上卡顿，改为 scroll */
+@supports (-webkit-touch-callout: none) {
+  html, body {
+    background-attachment: scroll !important;
+  }
+}

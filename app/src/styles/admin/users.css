@@ -1,0 +1,811 @@
+.adm-btn-icon-xs {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid rgba(22,24,39,.09);
+  background: var(--c-surface);
+  color: var(--c-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  flex-shrink: 0;
+  transition: all .2s;
+}
+.adm-btn-icon-xs:hover {
+  background: rgba(111,89,255,.08);
+  color: var(--c-text);
+}
+.adm-role-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(99,102,241,.2);
+  color: var(--c-accent-hi);
+  display: inline-flex;
+  align-items: center;
+}
+.adm-filter-bar {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.adm-user-card {
+  padding: 14px 16px;
+  background: var(--c-surface);
+  border-radius: 16px;
+  margin-bottom: 8px;
+  border: 1px solid rgba(22,24,39,.07);
+  transition: border-color .2s;
+}
+.adm-user-card:hover {
+  border-color: rgba(111,89,255,.18);
+}
+.adm-user-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.adm-user-info {
+  flex: 1;
+}
+.adm-user-name {
+  font-size: 14px;
+  color: var(--c-text);
+  font-weight: 650;
+}
+.adm-user-email {
+  font-size: 12px;
+  color: var(--c-muted);
+  margin-top: 2px;
+}
+.adm-user-roles {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.adm-input-tiny {
+  width: 70px;
+  padding: 6px 8px;
+  background: var(--c-surface);
+  border: 1px solid rgba(22,24,39,.09);
+  border-radius: 8px;
+  color: var(--c-text);
+  font-size: 12px;
+  outline: none;
+}
+[data-theme="light"] .adm-input,
+[data-theme="light"] .adm-textarea,
+[data-theme="light"] .adm-input-tiny {
+  color: var(--c-text);
+  background: var(--c-surface);
+  border-color: rgba(0,0,0,.08);
+}
+[data-theme="light"] .adm-user-card { background: rgba(0,0,0,.03); }
+[data-theme="light"] .adm-user-name { color: var(--c-text); }
+[data-theme="light"] .adm-role-badge { background: rgba(99,102,241,.1); color: var(--c-accent-hi); }
+[data-theme="light"] .adm-btn-icon-xs { background: rgba(0,0,0,.05); border-color: rgba(0,0,0,.08); color: rgba(0,0,0,.4); }
+[data-theme="light"] .adm-btn-icon-xs:hover { background: rgba(0,0,0,.08); color: var(--c-text); }
+.redeem-generated-batch {
+  margin: 10px 0 12px;
+}
+.redeem-generated-output {
+  width: 100%;
+  min-height: 132px;
+  margin-top: 6px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.adm-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+.adm-mini-grid label,
+.adm-tier-config {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.adm-form-block {
+  padding: 10px 0 2px;
+  border-top: 1px solid rgba(255,255,255,.06);
+}
+.adm-label-title {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-dim);
+}
+.adm-tier-config {
+  padding: 12px;
+  margin-bottom: 10px;
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 10px;
+  background: var(--c-surface);
+}
+@media not all {
+.adm-subcard:hover,
+.adm-provider-item:hover,
+.adm-model-row:hover,
+.adm-user-card:hover {
+  border-color: rgba(0, 47, 167, .22);
+}
+}
+@media not all {
+.adm-label,
+.adm-tier-label,
+.adm-label-title {
+  color: var(--c-muted);
+  font-weight: 760;
+}
+}
+@media not all {
+.adm-btn-outline,
+.adm-btn-sm,
+.adm-btn-xs,
+.adm-btn-ghost,
+.adm-btn-icon,
+.adm-btn-icon-xs {
+  background: var(--c-surface);
+  border: 1px solid rgba(18, 21, 33, .12);
+  color: var(--c-text);
+}
+}
+@media not all {
+.adm-btn-outline:hover,
+.adm-btn-sm:hover,
+.adm-btn-xs:hover,
+.adm-btn-ghost:hover,
+.adm-btn-icon:hover,
+.adm-btn-icon-xs:hover {
+  background: rgba(0, 47, 167, .07);
+  border-color: rgba(0, 47, 167, .24);
+  color: var(--admin-blue);
+}
+}
+.adm-label,
+.adm-tier-label,
+.adm-label-title { color: var(--c-muted); font-size: 10px; font-weight: 700; }
+.adm-btn-outline,
+.adm-btn-sm,
+.adm-btn-xs,
+.adm-btn-ghost,
+.adm-btn-icon,
+.adm-btn-icon-xs,
+.adm-model-icon-btn { border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-muted); }
+.adm-btn-outline:hover,
+.adm-btn-sm:hover,
+.adm-btn-xs:hover,
+.adm-btn-ghost:hover,
+.adm-btn-icon:hover,
+.adm-btn-icon-xs:hover,
+.adm-model-icon-btn:hover { border-color: var(--c-accent-line); background: var(--admin-blue-soft); color: var(--admin-blue); }
+.adm-membership-body {
+  display: grid;
+  gap: 14px;
+  padding: 14px !important;
+}
+.adm-membership-disclosure {
+  overflow: hidden;
+  border: 1px solid var(--c-border-soft);
+  border-radius: 10px;
+  background: var(--c-surface);
+}
+.adm-membership-disclosure > summary {
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 14px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--c-text);
+}
+.adm-membership-disclosure > summary::-webkit-details-marker { display: none; }
+.adm-membership-disclosure > summary span:first-child { display: grid; gap: 2px; }
+.adm-membership-disclosure > summary strong { font-size: 13px; }
+.adm-membership-disclosure > summary small { color: var(--c-muted); font-size: 11px; font-weight: 500; }
+.adm-disclosure-action { color: var(--admin-blue); font-size: 11px; font-weight: 750; white-space: nowrap; }
+.adm-membership-disclosure[open] .adm-disclosure-action { font-size: 0; }
+.adm-membership-disclosure[open] .adm-disclosure-action::after { content: "收起配置"; font-size: 11px; }
+.adm-membership-config {
+  padding: 14px;
+  border-top: 1px solid var(--c-border-soft);
+  background: var(--c-surface);
+}
+.adm-voucher-console {
+  min-width: 0;
+  border: 1px solid var(--c-border-soft);
+  border-radius: 10px;
+  background: var(--c-surface);
+}
+.adm-voucher-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 16px 18px 13px;
+}
+.adm-voucher-head h3 { margin: 0; color: var(--c-text); font-size: 17px; line-height: 1.25; }
+.adm-voucher-head p { margin: 4px 0 0; color: var(--c-muted); font-size: 11px; }
+.adm-voucher-head .adm-actions-bar { margin: 0; flex-wrap: nowrap; }
+.adm-voucher-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--c-border-soft);
+  border-bottom: 1px solid var(--c-border-soft);
+  background: var(--c-surface);
+}
+.adm-voucher-metrics > div {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 16px;
+  border-right: 1px solid var(--c-border-soft);
+}
+.adm-voucher-metrics > div:last-child { border-right: 0; }
+.adm-voucher-metrics span { color: var(--c-muted); font-size: 11px; white-space: nowrap; }
+.adm-voucher-metrics strong { color: var(--c-text); font: 800 18px/1 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.adm-voucher-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 9px 12px 0;
+  border-bottom: 1px solid var(--c-border-soft);
+}
+.adm-voucher-tabs button {
+  position: relative;
+  min-width: 76px;
+  padding: 8px 12px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--c-muted);
+  cursor: pointer;
+  font: 700 12px/1.2 inherit;
+}
+.adm-voucher-tabs button::after {
+  content: "";
+  position: absolute;
+  right: 12px;
+  bottom: -1px;
+  left: 12px;
+  height: 2px;
+  background: transparent;
+}
+.adm-voucher-tabs button:hover { color: var(--c-text); }
+.adm-voucher-tabs button.on { color: var(--admin-blue); }
+.adm-voucher-tabs button.on::after { background: var(--admin-blue); }
+.adm-voucher-toolbar {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) 132px 132px auto;
+  gap: 7px;
+  padding: 10px 12px;
+}
+.adm-voucher-toolbar .adm-input { min-width: 0; height: 34px; padding: 6px 10px; border-radius: 7px; font-size: 12px; }
+.adm-voucher-toolbar .adm-btn-xs { min-height: 34px; }
+.adm-voucher-policy { display: grid; gap: 14px; max-width: 760px; padding: 18px; border: 1px solid var(--c-border); border-radius: 8px; background: var(--c-surface); }
+.adm-voucher-policy-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.adm-voucher-policy-options label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border: 1px solid var(--c-border); border-radius: 6px; color: var(--c-text); font-size: 12px; }
+.adm-voucher-table {
+  min-width: 0;
+  overflow-x: auto;
+  border-top: 1px solid var(--c-border-soft);
+}
+.adm-voucher-table-head,
+.adm-voucher-row {
+  display: grid;
+  align-items: center;
+  column-gap: 12px;
+  min-width: 880px;
+}
+.adm-voucher-table-campaigns .adm-voucher-table-head,
+.adm-voucher-table-campaigns .adm-voucher-row { grid-template-columns: minmax(180px, 1.3fr) minmax(155px, 1fr) 130px 92px 116px minmax(180px, auto); }
+.adm-voucher-table-templates .adm-voucher-table-head,
+.adm-voucher-table-templates .adm-voucher-row { grid-template-columns: minmax(210px, 1.35fr) minmax(220px, 1.15fr) 62px 86px 64px; }
+.adm-voucher-table-redemptions .adm-voucher-table-head,
+.adm-voucher-table-redemptions .adm-voucher-row { grid-template-columns: 150px minmax(220px, 1.2fr) minmax(150px, 1fr) 90px 148px; }
+.adm-voucher-table-head {
+  min-height: 34px;
+  padding: 7px 13px;
+  background: var(--c-surface);
+  color: var(--c-muted);
+  font-size: 10px;
+  font-weight: 750;
+}
+.adm-voucher-row {
+  min-height: 58px;
+  padding: 8px 13px;
+  border-top: 1px solid var(--c-border-soft);
+  color: var(--c-muted);
+  font-size: 11px;
+}
+.adm-voucher-row:hover { background: var(--c-surface); }
+.adm-voucher-row > * { min-width: 0; }
+.adm-voucher-main { display: grid; gap: 3px; }
+.adm-voucher-main strong { overflow: hidden; color: var(--c-text); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.adm-voucher-main span { overflow: hidden; color: var(--c-faint); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.adm-voucher-grant { overflow: hidden; color: var(--c-text); font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.adm-voucher-entrypoints { display: flex; gap: 4px; flex-wrap: wrap; }
+.adm-voucher-entrypoints span { padding: 2px 5px; border: 1px solid var(--c-border-soft); border-radius: 4px; background: var(--c-accent-wash); color: var(--c-accent-hi); font-size: 9px; white-space: nowrap; }
+.adm-voucher-progress { display: grid; gap: 2px; }
+.adm-voucher-progress strong { color: var(--c-text); font: 750 12px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.adm-voucher-progress small,
+.adm-voucher-date { display: block; margin-top: 3px; color: var(--c-faint); font-size: 9px; }
+.adm-voucher-status { display: inline-flex; align-items: center; min-height: 20px; padding: 2px 7px; border-radius: 5px; font-size: 10px; font-weight: 750; white-space: nowrap; }
+.adm-voucher-status.is-active { background: var(--c-surface-2); color: var(--c-ok); }
+.adm-voucher-status.is-paused { background: var(--c-warn-wash); color: var(--c-warn); }
+.adm-voucher-status.is-disabled { background: var(--c-surface-2); color: var(--c-muted); }
+.adm-voucher-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.adm-voucher-actions .adm-btn-xs { min-width: 40px; padding: 5px 7px; white-space: nowrap; }
+.adm-voucher-table .adm-empty { min-width: 100%; padding: 30px 14px; border-top: 1px solid var(--c-border-soft); color: var(--c-faint); text-align: center; }
+.adm-voucher-message { margin: 0; padding: 9px 13px; border-top: 1px solid var(--c-border-soft); background: var(--c-surface); color: var(--c-accent-hi); font-size: 11px; }
+.adm-voucher-console > .adm-pagination { padding: 9px 12px; border-top: 1px solid var(--c-border-soft); }
+.adm-voucher-generated {
+  display: grid;
+  grid-template-columns: minmax(150px, .45fr) minmax(260px, 1.2fr) auto;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(0, 47, 167, .18);
+  border-left: 3px solid var(--admin-blue);
+  border-radius: 8px;
+  background: var(--c-surface);
+}
+.adm-voucher-generated > div:first-child { display: grid; gap: 3px; }
+.adm-voucher-generated strong { color: var(--c-text); font-size: 12px; }
+.adm-voucher-generated span { color: var(--c-muted); font-size: 10px; }
+.adm-voucher-generated .redeem-generated-output { min-height: 72px; max-height: 120px; margin: 0; padding: 7px 9px; border-radius: 6px; }
+.adm-voucher-dialog { width: 680px; gap: 13px; border-radius: 12px; background: var(--c-surface); border-color: var(--c-border-soft); box-shadow: 0 20px 54px rgba(31, 47, 75, .24); }
+.adm-voucher-dialog .adm-dialog-title { color: var(--c-text); }
+.adm-voucher-kind-switch { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.adm-voucher-kind-switch button { display: grid; gap: 3px; min-height: 52px; padding: 8px 10px; border: 1px solid var(--c-border); border-radius: 7px; background: var(--c-surface); color: var(--c-muted); text-align: left; cursor: pointer; }
+.adm-voucher-kind-switch button:hover { border-color: var(--c-accent-line); background: var(--c-accent-wash); }
+.adm-voucher-kind-switch button.on { border-color: var(--admin-blue); background: var(--c-accent-wash); color: var(--c-accent-hi); box-shadow: inset 3px 0 0 var(--admin-blue); }
+.adm-voucher-kind-switch strong { font-size: 11px; }
+.adm-voucher-kind-switch small { color: var(--c-faint); font-size: 9px; font-weight: 500; }
+.adm-voucher-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+.adm-voucher-form-grid .adm-field { display: grid; gap: 5px; margin: 0; color: var(--c-muted); font-size: 11px; font-weight: 700; }
+.adm-voucher-form-grid .adm-field-wide { grid-column: 1 / -1; }
+.adm-voucher-form-grid .adm-input { height: 36px; padding: 7px 10px; border-radius: 7px; }
+.adm-voucher-entry-select { display: flex; align-items: center; gap: 14px; margin: 0; padding: 10px 12px; border: 1px solid var(--c-border-soft); border-radius: 8px; }
+.adm-voucher-entry-select legend { padding: 0 4px; color: var(--c-muted); font-size: 11px; font-weight: 700; }
+.adm-voucher-entry-select label { display: inline-flex; align-items: center; gap: 5px; color: var(--c-text); font-size: 11px; }
+.adm-voucher-entry-select input { accent-color: var(--admin-blue); }
+.adm-voucher-summary { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 12px; border-left: 3px solid var(--admin-blue); background: var(--c-accent-wash); color: var(--c-muted); font-size: 11px; }
+.adm-voucher-summary strong { color: var(--c-accent-hi); font-size: 12px; text-align: right; }
+.adm-voucher-quota-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-height: 240px; overflow-y: auto; }
+.adm-voucher-quota-grid label { display: grid; gap: 4px; color: var(--c-muted); font-size: 10px; font-weight: 650; }
+.adm-voucher-quota-grid .adm-input { height: 32px; padding: 5px 8px; border-radius: 7px; }
+.adm-voucher-pool-title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.adm-voucher-pool-title small { color: var(--c-faint); font-size: 9px; font-weight: 500; }
+.adm-voucher-model-picker { position: relative; }
+.adm-voucher-model-picker.is-open { z-index: 40; }
+.adm-voucher-model-menu-scrim { position: fixed; inset: 0; z-index: 1; }
+.adm-voucher-model-trigger {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 42px;
+  padding: 6px 9px;
+  border: 1px solid var(--c-border);
+  border-radius: 7px;
+  background: var(--c-surface);
+  color: var(--c-text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .16s ease, box-shadow .16s ease, background-color .16s ease;
+}
+.adm-voucher-model-trigger:hover { border-color: var(--c-accent-line); background: var(--c-surface); }
+.adm-voucher-model-trigger:focus-visible { outline: 0; border-color: var(--admin-blue); box-shadow: 0 0 0 3px rgba(0, 47, 167, .12); }
+.adm-voucher-model-trigger:disabled { border-color: var(--c-border-soft); background: var(--c-surface); color: var(--c-faint); cursor: default; }
+.adm-voucher-model-trigger-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: var(--c-accent-wash);
+  color: var(--admin-blue);
+  font: 600 19px/1 system-ui, sans-serif;
+}
+.adm-voucher-model-trigger:disabled .adm-voucher-model-trigger-icon { background: var(--c-surface-3); color: var(--c-faint); }
+.adm-voucher-model-trigger-copy { display: grid; min-width: 0; gap: 2px; }
+.adm-voucher-model-trigger-copy strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.adm-voucher-model-trigger-copy small { overflow: hidden; color: var(--c-muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.adm-voucher-model-chevron { width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg) translateY(-2px); transition: transform .16s ease; }
+.adm-voucher-model-picker.is-open .adm-voucher-model-chevron { transform: rotate(225deg) translate(-1px, -1px); }
+.adm-voucher-model-menu {
+  position: absolute;
+  z-index: 3;
+  top: calc(100% + 5px);
+  right: 0;
+  left: 0;
+  display: grid;
+  gap: 2px;
+  max-height: 248px;
+  padding: 5px;
+  overflow-y: auto;
+  border: 1px solid var(--c-border);
+  border-radius: 8px;
+  background: var(--c-surface);
+  box-shadow: 0 14px 34px rgba(28, 45, 77, .18);
+}
+.adm-voucher-model-option {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 44px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--c-text);
+  text-align: left;
+  cursor: pointer;
+}
+.adm-voucher-model-option:hover,
+.adm-voucher-model-option:focus-visible { outline: 0; background: var(--c-accent-wash); }
+.adm-voucher-model-option:active { transform: translateY(1px); }
+.adm-voucher-model-option img { width: 30px; height: 30px; border: 1px solid var(--c-border-soft); border-radius: 6px; background: var(--c-surface); object-fit: contain; }
+.adm-voucher-model-option > span:nth-child(2) { display: grid; min-width: 0; gap: 2px; }
+.adm-voucher-model-option strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.adm-voucher-model-option small { overflow: hidden; color: var(--c-faint); font: 9px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.adm-voucher-model-option-action { color: var(--admin-blue); font-size: 9px; font-weight: 700; }
+.adm-voucher-model-pool { display: grid; gap: 6px; max-height: 220px; overflow-y: auto; padding-right: 2px; }
+.adm-voucher-model-quota {
+  display: grid;
+  grid-template-columns: 30px minmax(140px, 1fr) minmax(220px, 1.35fr) 30px;
+  align-items: center;
+  gap: 9px;
+  min-height: 50px;
+  padding: 6px 8px;
+  border: 1px solid var(--c-border-soft);
+  border-left: 3px solid var(--admin-blue);
+  border-radius: 7px;
+  background: var(--c-surface);
+}
+.adm-voucher-model-quota > img { width: 28px; height: 28px; border-radius: 6px; object-fit: contain; background: var(--c-surface); }
+.adm-voucher-model-quota > span { display: grid; min-width: 0; gap: 2px; }
+.adm-voucher-model-quota > span strong { overflow: hidden; color: var(--c-text); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.adm-voucher-model-quota > span small { overflow: hidden; color: var(--c-faint); font: 9px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.adm-voucher-resolution-quotas { display: grid; grid-template-columns: repeat(3, minmax(58px, 1fr)); gap: 6px; }
+.adm-voucher-resolution-quotas label { display: grid; gap: 2px; color: var(--c-muted); font-size: 9px; font-weight: 700; text-align: center; }
+.adm-voucher-model-quota .adm-input { width: 100%; height: 28px; padding: 4px 7px; border-radius: 6px; text-align: center; }
+.adm-voucher-model-quota .adm-model-icon-btn { width: 28px; height: 28px; color: var(--c-danger); }
+.adm-voucher-model-empty { padding: 14px; border: 1px dashed var(--c-border); border-radius: 7px; background: var(--c-surface); color: var(--c-faint); font-size: 10px; text-align: center; }
+.adm-voucher-detail-dialog { width: 760px; }
+.adm-voucher-detail-meta { display: flex; gap: 14px; flex-wrap: wrap; color: var(--c-muted); font-size: 10px; }
+.adm-voucher-code-list { max-height: 420px; overflow-y: auto; border: 1px solid var(--c-border-soft); border-radius: 8px; }
+.adm-voucher-code-list > div:not(.adm-empty) { display: grid; grid-template-columns: minmax(180px, 1fr) 80px 72px; align-items: center; gap: 10px; min-height: 38px; padding: 6px 10px; border-bottom: 1px solid var(--c-border-soft); color: var(--c-muted); font-size: 11px; }
+.adm-voucher-code-list > div:last-child { border-bottom: 0; }
+@media (max-width: 900px) {
+.adm-voucher-head { align-items: flex-start; }
+}
+@media (max-width: 900px) {
+.adm-voucher-toolbar { grid-template-columns: minmax(180px, 1fr) 120px 120px auto; }
+}
+@media (max-width: 900px) {
+.adm-voucher-generated { grid-template-columns: 1fr; }
+}
+@media (max-width: 900px) {
+.adm-voucher-generated .adm-actions-bar { justify-content: flex-start; }
+}
+@media (max-width: 640px) {
+.adm-membership-body { padding: 8px !important; }
+}
+@media (max-width: 640px) {
+.adm-membership-disclosure > summary { align-items: flex-start; }
+}
+@media (max-width: 640px) {
+.adm-voucher-head { flex-direction: column; gap: 10px; padding: 13px; }
+}
+@media (max-width: 640px) {
+.adm-voucher-head .adm-actions-bar { width: 100%; }
+}
+@media (max-width: 640px) {
+.adm-voucher-kind-switch { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+.adm-voucher-head .adm-actions-bar button { flex: 1; }
+}
+@media (max-width: 640px) {
+.adm-voucher-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+.adm-voucher-metrics > div:nth-child(2) { border-right: 0; }
+}
+@media (max-width: 640px) {
+.adm-voucher-metrics > div:nth-child(-n+2) { border-bottom: 1px solid var(--c-border-soft); }
+}
+@media (max-width: 640px) {
+.adm-voucher-toolbar { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 640px) {
+.adm-voucher-toolbar > :first-child { grid-column: 1 / -1; }
+}
+@media (max-width: 640px) {
+.adm-voucher-tabs { overflow-x: auto; }
+}
+@media (max-width: 640px) {
+.adm-voucher-tabs button { flex: 1 0 auto; }
+}
+@media (max-width: 640px) {
+.adm-voucher-form-grid,
+  .adm-voucher-quota-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+.adm-voucher-pool-title { align-items: flex-start; flex-direction: column; gap: 3px; }
+}
+@media (max-width: 640px) {
+.adm-voucher-model-quota { grid-template-columns: 28px minmax(0, 1fr) 28px; gap: 6px; }
+}
+@media (max-width: 640px) {
+.adm-voucher-resolution-quotas { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (max-width: 640px) {
+.adm-voucher-model-quota > .adm-model-icon-btn { grid-column: 3; grid-row: 1; }
+}
+@media (max-width: 640px) {
+.adm-voucher-form-grid .adm-field-wide { grid-column: auto; }
+}
+@media (max-width: 640px) {
+.adm-voucher-entry-select { align-items: flex-start; flex-wrap: wrap; }
+}
+@media (max-width: 640px) {
+.adm-voucher-dialog { max-width: calc(100vw - 20px); padding: 16px; }
+}
+@media (max-width: 640px) {
+.adm-voucher-summary { align-items: flex-start; flex-direction: column; }
+}
+@media (max-width: 640px) {
+.adm-voucher-summary strong { text-align: left; }
+}
+@media (max-width: 640px) {
+.adm-voucher-code-list > div:not(.adm-empty) { grid-template-columns: minmax(140px, 1fr) 64px 58px; }
+}
+.adm-resource-dashboard{margin:18px 0 22px;padding:18px;border:1px solid rgba(0,47,167,.16);border-radius:24px;background:linear-gradient(135deg,var(--c-surface) 0%,var(--c-surface) 54%,var(--c-surface) 100%);box-shadow:0 16px 38px rgba(22,45,86,.08)}
+.adm-resource-dashboard-head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;padding-bottom:16px;border-bottom:1px solid rgba(39,71,121,.12)}
+.adm-resource-kicker,.adm-resource-panel-kicker{color:var(--c-accent-hi);font-size:9px;font-weight:850;letter-spacing:.14em;text-transform:uppercase}
+.adm-resource-dashboard h3{margin:4px 0 4px;color:var(--c-text);font-size:22px;letter-spacing:-.02em}
+.adm-resource-dashboard-head p{margin:0;color:var(--c-muted);font-size:11px}
+.adm-resource-dashboard-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.adm-resource-range{display:inline-flex;padding:3px;border:1px solid var(--c-border-soft);border-radius:9px;background:var(--c-surface)}
+.adm-resource-range button,.adm-resource-refresh{min-height:28px;padding:0 9px;border:0;border-radius:6px;background:transparent;color:var(--c-muted);font:700 11px inherit;cursor:pointer}
+.adm-resource-range button.active{background:#142f67;color:#fff;box-shadow:0 3px 9px rgba(20,47,103,.2)}
+.adm-resource-refresh{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--c-border);background:var(--c-surface);color:var(--c-accent-hi)}
+.adm-resource-refresh:disabled{cursor:wait;opacity:.72}
+.adm-resource-refresh span{font-size:16px;line-height:1}
+.adm-resource-refresh span.spinning{animation:adm-resource-spin .8s linear infinite}
+.adm-resource-error,.adm-resource-loading{margin-top:14px;padding:11px 12px;border-radius:10px;background:var(--c-danger-wash);color:var(--c-danger);font-size:11px}
+.adm-resource-loading{background:var(--c-accent-wash);color:var(--c-accent-hi)}
+.adm-resource-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:14px}
+.adm-resource-metric{position:relative;min-height:106px;padding:14px;border:1px solid var(--c-border-soft);border-radius:15px;background:var(--c-surface);overflow:hidden}
+.adm-resource-metric:after{content:"";position:absolute;right:-22px;bottom:-30px;width:90px;height:90px;border-radius:50%;background:var(--metric-glow,rgba(0,95,214,.08))}
+.adm-resource-metric.is-blue{--metric-glow:rgba(0,73,197,.11)}
+.adm-resource-metric.is-cyan{--metric-glow:rgba(0,151,179,.11)}
+.adm-resource-metric.is-orange{--metric-glow:rgba(238,126,42,.13)}
+.adm-resource-metric.is-green{--metric-glow:rgba(24,143,83,.12)}
+.adm-resource-metric-label{display:flex;align-items:center;gap:6px;color:var(--c-muted);font-size:11px;font-weight:750}
+.adm-resource-metric-dot{width:6px;height:6px;border-radius:50%;background:var(--c-accent);box-shadow:0 0 0 4px rgba(40,97,189,.1)}
+.adm-resource-metric.is-cyan .adm-resource-metric-dot{background:var(--c-accent)}
+.adm-resource-metric.is-orange .adm-resource-metric-dot{background:var(--c-warn)}
+.adm-resource-metric.is-green .adm-resource-metric-dot{background:var(--c-ok)}
+.adm-resource-metric strong{display:block;margin-top:12px;color:var(--c-text);font-size:26px;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.adm-resource-metric small{display:block;margin-top:9px;color:var(--c-faint);font-size:10px}
+.adm-resource-ledgers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:9px}
+.adm-resource-ledger{padding:12px 14px;border:1px solid var(--c-border-soft);border-radius:13px;background:var(--c-surface)}
+.adm-resource-ledger span{display:block;color:var(--c-muted);font-size:10px;font-weight:750}
+.adm-resource-ledger strong{display:block;margin-top:7px;color:var(--c-text);font-size:20px;font-variant-numeric:tabular-nums}
+.adm-resource-ledger small{display:block;margin-top:4px;color:var(--c-faint);font-size:10px}
+.adm-resource-ledger.is-promo{border-top:2px solid var(--c-warn)}
+.adm-resource-ledger.is-monthly{border-top:2px solid var(--c-accent)}
+.adm-resource-ledger.is-permanent{border-top:2px solid var(--c-ok)}
+.adm-resource-ledger.is-times{border-top:2px solid var(--c-info)}
+.adm-desktop-usage{margin-top:16px}
+.adm-desktop-usage h4{margin:0;color:var(--c-text);font-size:14px}
+.adm-desktop-usage .adm-resource-ledgers{grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))}
+.adm-resource-main-grid,.adm-resource-bottom-grid{display:grid;grid-template-columns:minmax(0,1.38fr) minmax(330px,.92fr);gap:10px;margin-top:10px}
+.adm-resource-bottom-grid{grid-template-columns:minmax(0,1.08fr) minmax(300px,.92fr)}
+.adm-resource-panel{min-width:0;padding:15px;border:1px solid var(--c-border-soft);border-radius:16px;background:var(--c-surface)}
+.adm-resource-panel-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px}
+.adm-resource-panel h4{margin:4px 0 0;color:var(--c-text);font-size:14px;letter-spacing:-.01em}
+.adm-resource-panel-meta{color:var(--c-faint);font-size:10px}
+.adm-resource-legend{display:flex;gap:10px;color:var(--c-muted);font-size:10px}
+.adm-resource-legend span{display:inline-flex;align-items:center;gap:4px}
+.adm-resource-legend i{display:inline-block;width:14px;height:2px;background:var(--c-accent)}
+.adm-resource-legend i.outputs{background:var(--c-warn)}
+.adm-resource-trend-wrap{height:205px;padding:5px 0 0}
+.adm-resource-trend-wrap svg{display:block;width:100%;height:178px;overflow:visible}
+.adm-resource-grid-line{stroke:#e7edf5;stroke-width:1}
+.adm-resource-line{fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.adm-resource-line.active{stroke:var(--c-accent-hi)}
+.adm-resource-line.outputs{stroke:var(--c-warn);stroke-dasharray:5 4}
+.adm-resource-trend-labels{display:flex;justify-content:space-between;color:var(--c-faint);font-size:9px}
+.adm-resource-trend-foot{display:flex;gap:14px;padding-top:10px;border-top:1px solid var(--c-border-soft);color:var(--c-muted);font-size:10px}
+.adm-resource-trend-foot span::before{content:"";display:inline-block;width:4px;height:4px;margin:0 5px 2px 0;border-radius:50%;background:var(--c-faint)}
+.adm-resource-model-row{padding:6px 0;border-bottom:1px solid var(--c-border-soft)}
+.adm-resource-model-row:last-child{border-bottom:0}
+.adm-resource-model-name{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:5px;color:var(--c-text);font-size:11px}
+.adm-resource-model-name b{color:var(--c-faint);font-size:10px}
+.adm-resource-model-name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-resource-model-name em{color:var(--c-accent-hi);font-size:10px;font-style:normal}
+.adm-resource-progress{height:5px;margin:6px 0 4px;border-radius:99px;background:var(--c-surface-2);overflow:hidden}
+.adm-resource-progress i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--c-accent),var(--c-accent-hi))}
+.adm-resource-model-meta{display:flex;justify-content:space-between;color:var(--c-faint);font-size:9px}
+.adm-resource-empty{padding:32px 0;color:var(--c-faint);text-align:center;font-size:11px}
+.adm-resource-user-row{display:grid;grid-template-columns:25px 27px minmax(0,1fr) auto auto;align-items:center;gap:8px;min-height:47px;border-bottom:1px solid var(--c-border-soft)}
+.adm-resource-user-row:last-child{border-bottom:0}
+.adm-resource-rank-no{color:var(--c-faint);font-size:10px;font-weight:800}
+.adm-resource-avatar{display:grid;place-items:center;width:27px;height:27px;border-radius:9px;background:var(--c-accent-wash);color:var(--c-accent-hi);font-size:11px;font-weight:800}
+.adm-resource-user-main{display:grid;min-width:0}
+.adm-resource-user-main strong{overflow:hidden;color:var(--c-text);font-size:11px;text-overflow:ellipsis;white-space:nowrap}
+.adm-resource-user-main small{overflow:hidden;color:var(--c-faint);font-size:9px;text-overflow:ellipsis;white-space:nowrap}
+.adm-resource-user-jobs{color:var(--c-faint);font-size:10px;white-space:nowrap}
+.adm-resource-user-cost{color:var(--c-accent-hi);font-size:11px;white-space:nowrap}
+.adm-resource-recharge-total{display:flex;align-items:baseline;gap:9px;padding:2px 0 14px}
+.adm-resource-recharge-total strong{color:var(--c-accent-hi);font-size:27px;letter-spacing:-.03em}
+.adm-resource-recharge-total span{color:var(--c-faint);font-size:10px}
+.adm-resource-mini-bars{display:flex;align-items:flex-end;gap:6px;height:98px;padding:0 3px;border-bottom:1px solid var(--c-border-soft)}
+.adm-resource-mini-bar{display:flex;flex:1;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:5px}
+.adm-resource-mini-bar i{display:block;width:100%;min-height:4px;border-radius:5px 5px 1px 1px;background:linear-gradient(180deg,var(--c-accent),var(--c-accent-hi))}
+.adm-resource-mini-bar span{max-width:42px;overflow:hidden;color:var(--c-faint);font-size:8px;text-overflow:ellipsis;white-space:nowrap}
+.adm-resource-recharge-foot{display:flex;justify-content:space-between;padding-top:12px;color:var(--c-faint);font-size:10px}
+.adm-resource-recharge-foot b{color:var(--c-accent-hi);font-size:12px}
+.adm-resource-updated{padding-top:12px;color:var(--c-faint);font-size:9px;text-align:right}
+@media(max-width:920px) {
+.adm-resource-metrics,.adm-resource-ledgers{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:920px) {
+.adm-resource-main-grid,.adm-resource-bottom-grid{grid-template-columns:1fr}
+}
+.adm-resource-product-list{display:grid;gap:4px;margin:-4px 0 10px;padding-bottom:8px;border-bottom:1px solid var(--c-border-soft)}
+.adm-resource-product-list div{display:flex;justify-content:space-between;gap:10px;color:var(--c-muted);font-size:10px}
+.adm-resource-product-list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-resource-product-list b{flex:0 0 auto;color:var(--c-accent-hi);font-size:9px;font-weight:750}
+@media(max-width:560px) {
+.adm-resource-dashboard{padding:13px;border-radius:18px}
+}
+@media(max-width:560px) {
+.adm-resource-dashboard-head{flex-direction:column}
+}
+@media(max-width:560px) {
+.adm-resource-dashboard-tools{justify-content:flex-start}
+}
+@media(max-width:560px) {
+.adm-resource-metrics,.adm-resource-ledgers{grid-template-columns:1fr}
+}
+@media(max-width:560px) {
+.adm-resource-user-row{grid-template-columns:22px 27px minmax(0,1fr) auto}
+}
+@media(max-width:560px) {
+.adm-resource-user-jobs{display:none}
+}
+@media(max-width:560px) {
+.adm-resource-trend-foot{flex-wrap:wrap;gap:7px}
+}
+.adm-user-card{padding:0;overflow:hidden;border:1px solid var(--c-border-soft);border-radius:18px;background:var(--c-surface);box-shadow:0 5px 18px rgba(30,54,94,.035)}
+.adm-user-card:hover{border-color:var(--c-border);box-shadow:0 9px 24px rgba(30,54,94,.08)}
+.adm-user-head{padding:16px 18px 13px;align-items:center;gap:20px;background:linear-gradient(110deg,var(--c-surface),var(--c-surface-2))}
+.adm-user-info{min-width:0}
+.adm-user-title-row{display:flex;align-items:center;gap:10px}
+.adm-user-avatar-lg{display:grid;place-items:center;width:34px;height:34px;flex:0 0 34px;border-radius:11px;background:var(--c-accent-wash);color:var(--c-accent-hi);font-size:14px;font-weight:850;box-shadow:inset 0 0 0 1px var(--c-accent-line)}
+.adm-user-name{font-size:15px;line-height:1.2;font-weight:820;letter-spacing:-.01em}
+.adm-user-email{margin-top:3px;font-size:11px}
+.adm-user-roles{margin-top:9px}
+.adm-user-membership-line{display:flex;align-items:center;gap:6px;margin-top:8px;color:var(--c-muted);font-size:10px}
+.adm-user-membership-line i{width:3px;height:3px;border-radius:50%;background:var(--c-faint)}
+.adm-user-membership-line span:last-child{color:var(--c-accent-hi)}
+.adm-user-balance-block{display:grid;justify-items:end;min-width:145px;padding-left:16px;border-left:1px solid var(--c-border-soft);text-align:right}
+.adm-user-balance-block span{color:var(--c-muted);font-size:10px;font-weight:750}
+.adm-user-balance-block strong{margin-top:4px;color:var(--c-ok);font-size:24px;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.adm-user-balance-block small{margin-top:6px;color:var(--c-faint);font-size:10px}
+.adm-user-balance-block{min-width:360px}
+.adm-user-resource-grid{display:grid;grid-template-columns:repeat(4,minmax(68px,1fr));gap:8px}
+.adm-user-resource-grid>div{min-width:0}
+.adm-user-resource-grid span{display:block;font-size:9px;white-space:nowrap}
+.adm-user-resource-grid strong{display:block;font-size:20px}
+.adm-user-meta-strip{display:flex;align-items:center;gap:18px;min-height:32px;padding:0 18px;border-top:1px solid var(--c-border-soft);border-bottom:1px solid var(--c-border-soft);color:var(--c-faint);font-size:10px}
+.adm-user-meta-strip span{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.adm-user-meta-strip b{color:var(--c-faint);font-size:9px;font-weight:750}
+.adm-user-control-grid{display:grid;grid-template-columns:minmax(0,1.26fr) minmax(300px,.94fr);gap:10px;padding:12px 14px 14px}
+.adm-credit-adjust-panel,.adm-account-actions-panel{min-width:0;padding:12px;border:1px solid var(--c-border-soft);border-radius:13px;background:var(--c-surface)}
+.adm-control-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.adm-control-head>div{display:grid;gap:3px}
+.adm-control-kicker{color:var(--c-faint);font-size:8px;font-weight:850;letter-spacing:.12em}
+.adm-control-head strong{color:var(--c-text);font-size:12px}
+.adm-control-current{color:var(--c-faint);font-size:10px;white-space:nowrap}
+.adm-credit-adjust-row{display:flex;align-items:center;gap:6px;margin-top:11px;flex-wrap:wrap}
+.adm-credit-mode{display:inline-flex;padding:2px;border:1px solid var(--c-border-soft);border-radius:8px;background:var(--c-surface)}
+.adm-credit-mode button{height:27px;padding:0 9px;border:0;border-radius:6px;background:transparent;color:var(--c-muted);font:750 10px inherit;cursor:pointer}
+.adm-credit-mode button.active:first-child{background:var(--c-surface-3);color:var(--c-ok)}
+.adm-credit-mode button.active:last-child{background:var(--c-danger-wash);color:var(--c-danger)}
+.adm-credit-amount-wrap{display:flex;align-items:center;width:116px;height:29px;border:1px solid var(--c-border);border-radius:7px;background:var(--c-surface);overflow:hidden}
+.adm-credit-amount-wrap>span{width:22px;color:var(--c-accent-hi);text-align:center;font-size:14px;font-weight:800}
+.adm-credit-amount-wrap input{width:94px;height:100%;padding:0 7px;border:0;outline:0;color:var(--c-accent-hi);font:750 11px inherit}
+.adm-credit-amount-wrap input::placeholder{color:var(--c-faint);font-weight:500}
+.adm-credit-preset{height:27px;min-width:34px;padding:0 7px;border:1px solid var(--c-border);border-radius:6px;background:var(--c-surface);color:var(--c-accent-hi);font:750 10px inherit;cursor:pointer}
+.adm-credit-preset:hover{border-color:var(--c-accent-line);background:var(--c-accent-wash)}
+.adm-credit-confirm{height:29px;margin-left:auto;padding:0 11px;border:1px solid var(--c-ok);border-radius:7px;background:var(--c-ok);color:#fff;font:800 10px inherit;cursor:pointer;box-shadow:0 4px 10px rgba(33,139,85,.15)}
+.adm-credit-confirm.is-subtract{border-color:var(--c-danger);background:var(--c-danger);box-shadow:0 4px 10px rgba(212,102,89,.15)}
+.adm-credit-confirm:disabled{border-color:var(--c-border);background:var(--c-surface-3);color:var(--c-faint);box-shadow:none;cursor:not-allowed}
+.adm-credit-preview{display:flex;align-items:baseline;gap:7px;margin-top:10px;padding-top:9px;border-top:1px solid var(--c-border-soft);color:var(--c-faint);font-size:10px}
+.adm-credit-preview strong{color:var(--c-accent-hi);font-size:14px;font-variant-numeric:tabular-nums}
+.adm-credit-preview small{margin-left:auto;color:var(--c-faint);font-size:9px}
+.adm-account-action-list{display:flex;flex-wrap:wrap;gap:5px;margin-top:11px}
+.adm-account-action-list button{min-height:27px}
+.adm-password-action{display:flex;align-items:center;gap:5px;margin-top:9px;padding-top:9px;border-top:1px solid var(--c-border-soft)}
+.adm-password-action .adm-sensitive-row{flex:1;min-width:0}
+.adm-password-action .adm-input-tiny{width:100%;height:28px}
+.adm-password-action .adm-badge-accent{min-height:28px;white-space:nowrap}
+.adm-user-updated{padding:0 14px 10px;color:var(--c-ok);font-size:10px;font-weight:750}
+@media(max-width:980px) {
+.adm-user-control-grid{grid-template-columns:1fr}
+}
+@media(max-width:980px) {
+.adm-user-balance-block{min-width:125px}
+}
+@media(max-width:980px) {
+.adm-user-balance-block{min-width:300px}
+}
+@media(max-width:980px) {
+.adm-user-resource-grid{grid-template-columns:repeat(4,minmax(58px,1fr))}
+}
+@media(max-width:620px) {
+.adm-user-head{align-items:flex-start;flex-direction:column;gap:12px}
+}
+@media(max-width:620px) {
+.adm-user-balance-block{width:100%;justify-items:start;padding:10px 0 0;border-top:1px solid var(--c-border-soft);border-left:0;text-align:left}
+}
+@media(max-width:620px) {
+.adm-user-balance-block strong{font-size:22px}
+}
+@media(max-width:620px) {
+.adm-user-meta-strip{align-items:flex-start;flex-direction:column;gap:5px;padding:8px 14px}
+}
+@media(max-width:620px) {
+.adm-user-control-grid{padding:10px}
+}
+@media(max-width:620px) {
+.adm-credit-adjust-row{align-items:stretch}
+}
+@media(max-width:620px) {
+.adm-credit-mode,.adm-credit-amount-wrap{height:31px}
+}
+@media(max-width:620px) {
+.adm-credit-mode button{height:27px}
+}
+@media(max-width:620px) {
+.adm-credit-confirm{width:100%;margin-left:0}
+}
+@media(max-width:620px) {
+.adm-credit-preview{flex-wrap:wrap}
+}
+@media(max-width:620px) {
+.adm-credit-preview small{width:100%;margin-left:0}
+}
+@media(max-width:620px) {
+.adm-account-action-list button{flex:1 1 calc(50% - 5px)}
+}
+@media(max-width:620px) {
+.adm-user-balance-block{min-width:0}
+}
+@media(max-width:620px) {
+.adm-user-resource-grid{width:100%;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 18px}
+}

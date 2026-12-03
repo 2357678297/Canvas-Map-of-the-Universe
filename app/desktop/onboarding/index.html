@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>使用条款与隐私说明 · 浪浪创意工作台</title>
+    <link rel="stylesheet" href="/welcome/styles.css">
+    <script src="/welcome/welcome.js" defer></script>
+  </head>
+  <body>
+    <main aria-labelledby="welcome-title">
+      <header class="heading">
+        <div class="brand">浪浪创意工作台</div>
+        <h1 id="welcome-title">使用条款与隐私说明</h1>
+        <p>首次启用需要联网。启用后，本地项目可离线打开。</p>
+        <p id="development-note" hidden>这是开发测试版。启用请求发往本机测试服务。</p>
+      </header>
+
+      <section aria-labelledby="telemetry-title">
+        <h2 id="telemetry-title">使用统计</h2>
+        <p>我们统计首次启用安装数和创作任务总次数。统计服务会读取上报请求的公网出口 IP，用于排查滥用。原始 IP 最长保留 7 天，长期仅保留汇总数量。</p>
+        <p>统计数据不包含提示词、聊天内容、素材、生成结果、API Key、账号或设备指纹。</p>
+      </section>
+
+      <section aria-labelledby="model-title">
+        <h2 id="model-title">模型服务和云同步</h2>
+        <p>你选中的模型服务会接收完成本次操作所需的输入。使用平台模型时，平台会处理账号、权益与积分。开启项目云同步后，该项目内容与引用素材会传送到哇浪。</p>
+      </section>
+
+      <section aria-labelledby="usage-title">
+        <h2 id="usage-title">使用责任</h2>
+        <p>请确保你有权处理、上传和提交素材，并遵守适用法律及模型服务条款。选用第三方模型时，相关素材可能会发送给该服务商，由你承担相应费用。使用、商用或发布生成结果前，你应核对内容的准确性、权利归属和适用限制，并对自己的使用和发布行为负责。工作台按你的指令提供创作工具，平台仍承担适用法律规定的责任。</p>
+      </section>
+
+      <dl class="details">
+        <div><dt>运营主体</dt><dd id="operator"></dd></div>
+        <div><dt>隐私联系</dt><dd id="contact"></dd></div>
+        <div><dt>版本</dt><dd id="version"></dd></div>
+        <div><dt>生效日期</dt><dd id="effective-date"></dd></div>
+      </dl>
+
+      <footer>
+        <label id="consent-label" class="consent">
+          <input id="consent" type="checkbox" disabled>
+          <span>我已阅读并同意使用条款与隐私说明，确认素材授权、第三方提交及费用、结果审核和发布由我负责。</span>
+        </label>
+        <p id="activation-status" role="status" aria-live="polite" aria-atomic="true"></p>
+        <div class="actions">
+          <button id="decline" class="secondary" type="button">不同意并退出</button>
+          <button id="agree" class="primary" type="button" disabled>同意并启用</button>
+        </div>
+      </footer>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,61 @@
+{
+  "name": "walangx-studio",
+  "productName": "Walangx Studio",
+  "author": "Walangx Studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "prepare:desktop": "node scripts/prepare.mjs",
+    "start": "electron .",
+    "test:shell": "node --test scripts/shell.test.mjs",
+    "test:desktop": "node --test scripts/shell.test.mjs service/service.test.mjs",
+    "dev:usage": "node scripts/usage-fixture.mjs",
+    "setup:runtime": "install-electron",
+    "pack:win": "npm run prepare:desktop && electron-builder --win nsis --x64",
+    "pack:dir": "npm run prepare:desktop && electron-builder --win dir --x64"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "dependencies": {
+    "express": "5.2.1",
+    "sharp": "0.35.3"
+  },
+  "devDependencies": {
+    "electron": "42.11.18",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2"
+  },
+  "build": {
+    "appId": "cn.walangx.studio",
+    "publish": null,
+    "artifactName": "WalangxStudio-Setup-${version}-${arch}.${ext}",
+    "directories": { "output": "out" },
+    "files": [
+      "main.mjs",
+      "preload.cjs",
+      "host.mjs",
+      "usage.mjs",
+      "licenses/**/*",
+      "onboarding/**/*",
+      "runtime/**/*"
+    ],
+    "asarUnpack": [
+      "node_modules/sharp/**",
+      "node_modules/@img/**"
+    ],
+    "npmRebuild": false,
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "shortcutName": "浪浪创意工作台"
+    }
+  }
+}

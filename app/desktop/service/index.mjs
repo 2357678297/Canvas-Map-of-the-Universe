@@ -1,0 +1,260 @@
+import express from 'express';
+import { timingSafeEqual, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { resolve } from 'node:path';
+import { createCanvasProjectRoutes } from '../../server/routes/canvas-projects.js';
+import { createCanvasProjectService } from '../../server/services/canvas-project-service.js';
+import { createDesktopPlatform } from '../platform/platform.mjs';
+import { createSyncRouter } from '../platform/sync.mjs';
+import { createAssetsRouter, dataMedia } from './assets.js';
+import { registerChat } from './chat.js';
+import { createModelService, normalizeBase } from './models.js';
+import { desktopError, openAssets, openStore } from './store.js';
+import { createTaskService } from './tasks.js';
+import { createUpstream } from './upstream.js';
+
+const localUser = Object.freeze({ id: 'desktop', name: '本机用户', username: '本机用户', roles: [], desktop: true });
+const json = response => response.ok ? response.json() : response.body?.cancel().then(() => ({})) || {};
+const error = (message, code, status) => desktopError(message, code, status);
+
+function openVault(store, sealSecret, openSecret) {
+  return {
+    get(id) { const sealed = store.read('encryptedSecret', id)?.sealed; return sealed ? openSecret(sealed) : ''; },
+    set(id, value) { return store.write('encryptedSecret', id, { sealed: sealSecret(value) }); },
+    delete(id) { return store.remove('encryptedSecret', id); },
+  };
+}
+
+export async function startDesktopService({ dataDir, sessionToken, sealSecret, openSecret, recordCreativeTask, openExternal, cloudOrigin, platform: providedPlatform }) {
+  if (!dataDir || typeof sessionToken !== 'string' || sessionToken.length < 24 || typeof sealSecret !== 'function' || typeof openSecret !== 'function') throw new Error('Desktop service configuration incomplete');
+  dataDir = resolve(dataDir);
+  const store = openStore(dataDir);
+  const credentials = openVault(store, sealSecret, openSecret);
+  const assets = openAssets(dataDir, store);
+  const platform = providedPlatform || createDesktopPlatform({ vault: credentials, openExternal, cloudOrigin });
+  const projects = createCanvasProjectService({ dataDir, ownsAsset: (_userId, id) => Boolean(assets.get(id)) });
+  const app = express();
+  app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    const supplied = Buffer.from(req.get('x-walangx-desktop-session') || '');
+    const required = Buffer.from(sessionToken);
+    if (supplied.length !== required.length || !timingSafeEqual(supplied, required)) return res.status(403).json({ error: '本地会话无效' });
+    req.user = localUser;
+    res.set('X-Content-Type-Options', 'nosniff');
+    return next();
+  });
+  app.use(express.json({ limit: '125mb' }));
+  let cachedCatalog;
+  let inFlightCatalog;
+  async function loadPlatformCatalog() {
+    const { account } = await platform.status();
+    if (!account?.id) return { models: [], routes: {} };
+    if (cachedCatalog?.id === account.id && Date.now() - cachedCatalog.time < 20_000) return cachedCatalog.data;
+    if (inFlightCatalog?.id === account.id) return inFlightCatalog.promise;
+    const requested = {
+      id: account.id,
+      promise: (async () => {
+        try {
+          const options = { expectedAccountId: account.id };
+          const [catalog, route] = await Promise.all(['/api/models', '/api/function-routes'].map(path => platform.request(path, options).then(json)));
+          if ((await platform.status()).account?.id !== account.id) return { models: [], routes: {} };
+          const data = { ...catalog, models: catalog.models || [], routes: route.routes || {}, accountId: account.id };
+          cachedCatalog = { id: account.id, time: Date.now(), data };
+          return data;
+        } catch { return cachedCatalog?.id === account.id ? cachedCatalog.data : { models: [], routes: {} }; }
+      })(),
+    };
+    inFlightCatalog = requested;
+    try { return await requested.promise; } finally { if (inFlightCatalog === requested) inFlightCatalog = undefined; }
+  }
+  const models = createModelService({ store, credentials, getPlatformCatalog: loadPlatformCatalog });
+  const upstream = createUpstream({ assets, credentials, store });
+  const tasks = createTaskService({ store, assets, models, upstream, platform, recordUsage: recordCreativeTask });
+  const media = await createAssetsRouter({ assets, dataDir, readRemote: upstream.download });
+  const janitor = setInterval(() => void models.clearUnusedCredentials().catch(() => {}), 60_000);
+  janitor.unref();
+
+  app.get('/health', (_req, res) => res.json({ ok: true }));
+  app.get('/auth/me', (_req, res) => res.json(localUser));
+  app.get('/api/prompts', (_req, res) => res.json({ items: [], sources: [], tags: [], total: 0, page: 1, pageSize: 24 }));
+  app.use('/api/canvas/projects', createCanvasProjectRoutes({ service: projects }));
+  app.use('/api/canvas/images', media.router);
+  app.get('/api/desktop/projects/:id/chat', async (req, res) => {
+    if (!await projects.get(localUser.id, req.params.id)) throw error('项目不存在', 'DESKTOP_PROJECT_MISSING', 404);
+    res.json({ ok: true, ...store.chat(req.params.id) });
+  });
+  app.put('/api/desktop/projects/:id/chat', async (req, res) => {
+    if (!await projects.get(localUser.id, req.params.id)) throw error('项目不存在', 'DESKTOP_PROJECT_MISSING', 404);
+    const { messages, summary, sessionId } = req.body || {};
+    if (!Array.isArray(messages) || messages.length > 500 || JSON.stringify(req.body).length > 10 * 1024 * 1024) throw error('项目对话过长', 'DESKTOP_CHAT_SIZE', 413);
+    const chat = store.saveChat(req.params.id, { messages, summary: String(summary || '').slice(0, 12000), sessionId: String(sessionId || '').slice(0, 120) });
+    res.json({ ok: true, ...chat });
+  });
+  const syncProjects = {
+    get: id => projects.get(localUser.id, id),
+    list: () => projects.list(localUser.id),
+    create: input => projects.create(localUser.id, input),
+    async replace(id, input) {
+      const result = await projects.save(localUser.id, id, input);
+      if (!result) throw error('项目不存在', 'DESKTOP_PROJECT_MISSING', 404);
+      return result.project;
+    },
+  };
+  const sync = createSyncRouter({ store, projects: syncProjects, assets, platform });
+  app.use('/api/desktop/sync', sync.router);
+
+  app.get('/api/desktop/platform', async (_req, res) => res.json(await platform.status()));
+  app.post('/api/desktop/platform/start', async (_req, res) => res.json(await platform.start()));
+  app.post('/api/desktop/platform/poll', async (_req, res) => {
+    const state = await platform.poll();
+    if (state.status === 'connected') void sync.retry();
+    res.json(state);
+  });
+  app.post('/api/desktop/platform/open', async (_req, res) => res.json(await platform.openApproval() || { ok: true }));
+  app.post('/api/desktop/platform/logout', async (_req, res) => { cachedCatalog = undefined; res.json(await platform.disconnect()); });
+  app.get('/api/desktop/settings', (_req, res) => res.json({ ok: true, ...models.settings() }));
+  app.put('/api/desktop/connections/:id', async (req, res) => res.json({ ok: true, connection: await models.save(req.params.id, req.body || {}) }));
+  app.delete('/api/desktop/connections/:id', async (req, res) => { await models.remove(req.params.id); res.json({ ok: true }); });
+  app.post('/api/desktop/connections/:id/discover', async (req, res) => {
+    const previous = models.get(req.params.id);
+    const baseUrl = normalizeBase(req.body?.baseUrl ?? previous?.baseUrl);
+    const protocol = String(req.body?.protocol || previous?.protocol || '');
+    if (!['openai', 'anthropic', 'gemini'].includes(protocol)) throw error('请选择 API 协议', 'DESKTOP_MODEL_CONFIG_INVALID', 400);
+    const key = req.body?.key ?? (previous?.baseUrl === baseUrl && previous?.protocol === protocol && previous.credential ? await credentials.get(previous.credential) : '');
+    if (typeof key !== 'string' || key.length > 4096 || /[\r\n\0]/.test(key)) throw error('API Key 格式无效', 'DESKTOP_MODEL_CONFIG_INVALID', 400);
+    res.json({ ok: true, models: await upstream.discover({ baseUrl, protocol, key: key.trim() }) });
+  });
+  app.post('/api/desktop/connections/:id/probe', async (req, res) => {
+    const connection = models.get(req.params.id);
+    const model = connection?.models.find(row => row.id === req.body?.modelId);
+    if (!model) throw error('请保存后选择要探测的模型', 'DESKTOP_MODEL_CONFIG_INVALID', 400);
+    res.json({ ok: true, ...await upstream.probe({ connection, model }) });
+  });
+  app.put('/api/desktop/routes/:feature', (req, res) => res.json({ ok: true, route: models.saveRoute(req.params.feature, req.body || {}) }));
+  app.get(['/api/models', '/api/models/available', '/api/models/recommend'], async (req, res) => {
+    const { accountId: _accountId, ...catalog } = await models.catalog();
+    const filtered = req.query.role ? catalog.models.filter(row => row.role === req.query.role) : catalog.models;
+    const model = filtered.find(row => row.id === catalog.defaultModelId) || filtered[0] || null;
+    res.json({ ...catalog, ok: true, models: filtered, model, modelId: model?.id || '' });
+  });
+  app.get('/api/function-routes', async (_req, res) => res.json({ ok: true, routes: await models.functionRoutes() }));
+
+  const taskBases = ['/api/desktop/tasks', '/api/me/custom-api/tasks'];
+  app.post(taskBases, async (req, res) => res.json({ ok: true, task: tasks.view(await tasks.create(req.body?.kind, req.body || {})) }));
+  app.get(taskBases.map(path => `${path}/:id`), async (req, res) => res.json({ ok: true, task: tasks.view(await tasks.status(req.params.id)) }));
+  app.put(taskBases.map(path => `${path}/:id`), (req, res) => res.json({ ok: true, task: tasks.view(tasks.edit(req.params.id, req.body || {})) }));
+  app.post(taskBases.map(path => `${path}/:id/confirm`), async (req, res) => res.json({ ok: true, task: tasks.view(await tasks.confirm(req.params.id)) }));
+  app.post(taskBases.map(path => `${path}/:id/cancel`), (req, res) => res.json({ ok: true, task: tasks.view(tasks.cancel(req.params.id)) }));
+  app.post('/api/generate/image2', async (req, res) => {
+    const task = await tasks.create('image', req.body);
+    const running = await tasks.confirm(task.id);
+    if (running.status === 'completed') return res.json({ ok: true, data: running.outputs });
+    if (running.status === 'failed') throw error(running.error?.message, running.error?.code, 502);
+    return res.json({ ok: true, status: 'pending', taskId: running.id });
+  });
+  app.post('/api/ai-edit', async (req, res) => {
+    const task = await tasks.create('edit', req.body);
+    const asynchronous = Boolean(req.body?._taskId);
+    const result = await tasks.confirm(task.id, !asynchronous);
+    if (result.status === 'completed') return res.json({ ok: true, data: result.outputs });
+    if (asynchronous && ['submitting', 'processing'].includes(result.status)) return res.json({ ok: true, status: 'pending', taskId: result.id });
+    throw error(result.error?.message || '编辑任务未完成', result.error?.code || 'DESKTOP_EDIT_FAILED', 502);
+  });
+  app.post('/api/generate/video', async (req, res) => {
+    const task = await tasks.create('video', req.body);
+    const result = await tasks.confirm(task.id);
+    res.json({ ok: true, status: result.status, taskId: result.id });
+  });
+  app.get('/api/generate/result/:id', async (req, res) => {
+    if (!tasks.get(req.params.id)) return res.json({ ok: true, status: 'pending' });
+    const row = await tasks.status(req.params.id);
+    res.json({ ok: row.status !== 'failed', status: row.status === 'cancelled' ? 'failed' : row.status, data: row.outputs || [], error: row.error?.message });
+  });
+  app.get('/api/generate/video/:id', async (req, res) => {
+    const row = await tasks.status(req.params.id);
+    const state = row.status === 'completed' ? 'finished' : row.status === 'submitting' ? 'processing' : row.status;
+    res.json({ ok: !['failed', 'cancelled'].includes(state), status: state, progress: row.progress || 0, item: row.outputs?.[0], error: row.error?.message, pollError: row.pollError });
+  });
+  registerChat(app, { store, models, upstream, platform, tasks });
+  app.post('/api/media/describe', async (req, res) => {
+    const body = req.body || {};
+    const selected = await models.select('vision', body.modelId);
+    if (body.mediaType === 'video') throw error('请为视频分析选择支持视频输入的工作流', 'DESKTOP_MEDIA_TYPE', 400);
+    const [url] = await upstream.inputImages([body.mediaUrl], AbortSignal.timeout(30_000));
+    const result = selected.source === 'platform'
+      ? await platform.request('/api/media/describe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, modelId: selected.modelId, mediaUrl: url }) }).then(json)
+      : await upstream.agent(selected, [{ role: 'user', content: [{ type: 'text', text: '请描述这张图片的主体、画面构图、光线、色彩和风格，写成一段可直接用于生成近似图片的中文提示词。' }, { type: 'image_url', image_url: { url } }] }]);
+    const prompt = result.prompt || result.content;
+    if (!prompt) throw error('模型未返回图片描述', 'DESKTOP_DESCRIPTION_MISSING', 502);
+    tasks.queueUsage(`describe-${body.idempotencyKey || Date.now()}`);
+    res.json({ ok: true, prompt });
+  });
+
+  app.post('/api/upload/images', (req, res) => {
+    const rows = req.body?.images;
+    if (!Array.isArray(rows) || !rows.length || rows.length > 10) throw error('每次上传 1 到 10 张参考图', 'DESKTOP_REFERENCE_COUNT', 400);
+    const ids = rows.map(row => {
+      const { bytes, mime } = dataMedia(row.base64, row.mime || 'image/png');
+      const id = `temp-${randomUUID()}`;
+      store.write('tempImage', id, { id, base64: bytes.toString('base64'), mime, name: row.name, type: row.type, time: Date.now() });
+      return id;
+    });
+    res.json({ ok: true, ids });
+  });
+  app.post('/api/temp-images', (req, res) => {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.slice(0, 10) : [];
+    res.json({ ok: true, images: ids.map(id => store.read('tempImage', String(id))).filter(Boolean) });
+  });
+  app.post('/api/billing/preview', async (req, res) => {
+    const rows = Array.isArray(req.body?.items) ? req.body.items.slice(0, 180) : [];
+    const local = rows.filter(row => String(row?.modelId || '').startsWith('desktop:'));
+    const cloud = rows.filter(row => !local.includes(row));
+    let quotes = [];
+    if (cloud.length && (await platform.status()).connected) {
+      const response = await platform.request('/api/billing/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: cloud }) }).then(json).catch(() => ({}));
+      quotes = response.previews || [];
+    }
+    res.json({ ok: true, previews: [...quotes, ...local.map(({ key, modelId, resolution, quality }) => ({ key, modelId, resolution, quality, unitCost: 0, cost: 0, totalCost: 0, affordable: true, source: 'custom' }))] });
+  });
+  for (const [path, fallback] of Object.entries({
+    '/api/credits': { credits: 0, recentTransactions: [] },
+    '/api/membership/me': {}, '/api/membership-benefits': {}, '/api/user/overview': {},
+    '/api/pricing': { pricing: [] }, '/api/upscale/config': {}, '/api/subscription/catalog': {},
+    '/api/announcement': { announcement: null }, '/api/bubbles': { bubbles: [] },
+  })) {
+    app.get(path, async (_req, res) => {
+      if ((await platform.status()).connected) {
+        const result = await platform.request(path).then(json).catch(() => ({}));
+        if (Object.keys(result).length) return res.json(result);
+      }
+      return res.json({ ok: true, ...fallback });
+    });
+  }
+  app.use((_req, res) => res.status(404).json({ error: '桌面版未配置此接口', code: 'DESKTOP_ENDPOINT_UNAVAILABLE' }));
+  app.use((reason, _req, res, next) => {
+    if (res.headersSent) return next(reason);
+    const status = Number(reason.status || reason.httpStatus) || 500;
+    return res.status(status).json({ ok: false, code: reason.code || 'DESKTOP_ERROR', error: status === 500 ? '本地处理失败' : reason.message });
+  });
+
+  const server = app.listen(0, '127.0.0.1');
+  server.requestTimeout = 300_000;
+  try { await once(server, 'listening'); } catch (reason) { clearInterval(janitor); await sync.close(); media.close(); store.close(); throw reason; }
+  void sync.retry();
+  const port = server.address().port;
+  let closing;
+  return { origin: `http://127.0.0.1:${port}`, port, close() {
+    closing ||= (async () => {
+      clearInterval(janitor);
+      media.close();
+      const closed = new Promise((fulfill, reject) => server.close(reason => reason ? reject(reason) : fulfill()));
+      server.closeAllConnections();
+      await sync.close();
+      await tasks.close();
+      await closed;
+      await assets.wait();
+      store.close();
+    })();
+    return closing;
+  } };
+}

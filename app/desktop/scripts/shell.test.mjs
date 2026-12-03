@@ -1,0 +1,92 @@
+import test from 'node:test'
+import { deepStrictEqual, equal, ok } from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { createDesktopUsage } from '../usage.mjs'
+import { createStudioHandler, ONBOARDING_URL, SESSION_HEADER, STUDIO_ORIGIN, WORKBENCH_URL } from '../host.mjs'
+
+test('activation and creative records are retried with the same batch and send only public counters', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'walangx-usage-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const databasePath = join(directory, 'usage.sqlite')
+  const sent = []
+  let failNext = true
+  const open = termsVersion => createDesktopUsage({
+    databasePath,
+    termsVersion,
+    endpoint: 'https://example.test/usage',
+    fetchImpl: async (_url, init) => {
+      sent.push(JSON.parse(init.body))
+      if (failNext) {
+        failNext = false
+        throw new Error('offline')
+      }
+      return Response.json({ ok: true })
+    },
+  })
+  let usage = open('1.0')
+  equal(usage.hasAccepted(), false)
+  equal(sent.length, 0)
+  equal((await usage.accept()).ok, false)
+  ok(usage.isPending())
+  await usage.close()
+  usage = open('1.0')
+  deepStrictEqual(await usage.accept(), { ok: true })
+  deepStrictEqual(sent[0], sent[1])
+  equal(sent[1].kind, 'install')
+  usage.recordCreativeTask('test-task-1')
+  usage.recordCreativeTask('test-task-1')
+  usage.recordCreativeTask('test-task-2')
+  failNext = true
+  await usage.flush()
+  await usage.close()
+  usage = open('1.0')
+  await usage.flush()
+  await usage.flush()
+  deepStrictEqual(sent[2], sent[3])
+  equal(sent.length, 4)
+  equal(sent[3].kind, 'tasks')
+  equal(sent[3].count, 2)
+  deepStrictEqual(Object.keys(sent[3]).sort(), ['batchId', 'count', 'kind'])
+  await usage.close()
+
+  usage = open('2.0')
+  equal(usage.hasAccepted(), false)
+  equal((await usage.accept()).ok, true)
+  equal(sent.length, 4)
+  await usage.close()
+})
+
+test('the app origin serves only local terms before activation and protects the loopback session header', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'walangx-protocol-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  await writeFile(join(directory, 'index.html'), 'local contents')
+  const server = createServer((request, response) => {
+    response.setHeader('Content-Type', 'text/event-stream')
+    response.end('data: ' + request.headers[SESSION_HEADER] + '\n\n')
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  let service
+  const handle = createStudioHandler({
+    onboardingDir: directory,
+    workbenchDir: directory,
+    sessionToken: 'internal session',
+    getService: () => service,
+  })
+  const terms = await handle(new Request(ONBOARDING_URL))
+  equal(await terms.text(), 'local contents')
+  ok(terms.headers.get('Content-Security-Policy').includes("default-src 'none'"))
+  equal((await handle(new Request(WORKBENCH_URL))).status, 403)
+  equal((await handle(new Request(STUDIO_ORIGIN + '/api/test'))).status, 403)
+  service = { origin: 'http://127.0.0.1:' + server.address().port }
+  equal(await (await handle(new Request(WORKBENCH_URL))).text(), 'local contents')
+  const api = await handle(new Request(STUDIO_ORIGIN + '/api/test', {
+    headers: { [SESSION_HEADER]: 'renderer override attempt' },
+  }))
+  equal(api.headers.get('Content-Type'), 'text/event-stream')
+  equal(await api.text(), 'data: internal session\n\n')
+  equal((await handle(new Request(STUDIO_ORIGIN + '/welcome/%2e%2e%2findex.html'))).status, 404)
+})

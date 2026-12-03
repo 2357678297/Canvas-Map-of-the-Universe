@@ -1,0 +1,237 @@
+import { readFile } from 'node:fs/promises';
+import { buildCustomAgentRequest, createCustomAgentCollector, readCustomAgentResponse } from '../../server/services/custom-api-agent.js';
+import { customApiRequest } from '../../server/services/custom-api-http.js';
+import { buildCustomMediaRequest, limitedResponse, parseCustomMediaResult } from '../../server/services/custom-api-media.js';
+import { normalizeEditMask } from '../../server/utils/ai-edit-mask.js';
+import { buildEditSelectionMaskForSource, normalizeEditSelection, EDIT_SELECTION_CONTRACT } from '../../server/utils/edit-selection.js';
+import { joinCustomApiUrl } from '../../shared/user-custom-api.js';
+import { LOOPBACK } from './models.js';
+import { dataMedia, mediaId } from './assets.js';
+import { assetMime, desktopError, MAX_ASSET_BYTES, MAX_IMAGE_BYTES } from './store.js';
+
+const remoteError = () => desktopError('上游请求失败，请检查服务地址及网络', 'DESKTOP_UPSTREAM_CONNECTION', 502);
+const isData = value => /^data:/i.test(String(value || ''));
+const signalWithTimeout = (signal, timeout) => signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
+
+export async function desktopRequest(urlValue, options = {}, expectedOrigin = '') {
+  const url = new URL(urlValue);
+  if (url.username || url.password || (expectedOrigin && url.origin !== expectedOrigin)) throw remoteError();
+  const signal = signalWithTimeout(options.signal, options.timeout || 180_000);
+  if (!LOOPBACK.has(url.hostname)) return customApiRequest(url, { ...options, signal });
+  if (!expectedOrigin || !['http:', 'https:'].includes(url.protocol)) throw remoteError();
+  try { return await fetch(url, { ...options, signal, redirect: 'error' }); }
+  catch { throw remoteError(); }
+}
+
+export function createUpstream({ assets, credentials, store }) {
+  async function download(value, selection, signal, authorize = false) {
+    const { baseUrl, protocol } = selection?.connection || {};
+    const url = new URL(value, baseUrl ? `${baseUrl}/` : undefined);
+    const sameService = baseUrl && url.origin === new URL(baseUrl).origin;
+    const key = authorize && sameService ? await getKey(selection) : '';
+    const headers = key ? (protocol === 'gemini' ? { 'x-goog-api-key': key } : { Authorization: `Bearer ${key}` }) : {};
+    const response = await desktopRequest(url, { headers, signal }, sameService ? url.origin : '');
+    if (!response.ok) await limitedResponse(response);
+    const mime = assetMime(response.headers.get('content-type') || (url.pathname.endsWith('.mp4') ? 'video/mp4' : 'image/png'));
+    return { mime, bytes: await limitedResponse(response, mime.startsWith('video/') ? MAX_ASSET_BYTES : MAX_IMAGE_BYTES) };
+  }
+
+  async function readMedia(input, signal) {
+    const row = typeof input === 'object' && input !== null ? input : { url: input };
+    const id = mediaId(row.assetId || row.id || row.imageId || row.url || row.ossUrl || row.originalUrl);
+    if (id) {
+      const record = assets.get(id);
+      const temporary = id.startsWith('temp-') ? store.read('tempImage', id) : null;
+      if (temporary) return { ...dataMedia(temporary.base64, temporary.mime), name: temporary.name };
+      if (!record) throw desktopError('参考素材已删除或不存在', 'DESKTOP_ASSET_MISSING', 404);
+      return { bytes: await readFile(record.path), mime: record.mime, name: record.name };
+    }
+    const value = row.originalUrl || row.url || row.ossUrl || row.dataUrl || row.base64 || row.data;
+    if (isData(value) || row.base64 || row.data) return { ...dataMedia(value, row.mime || 'image/png'), name: row.name };
+    if (!/^https:\/\//i.test(String(value || ''))) throw desktopError('请先将参考素材保存到资产库');
+    return { ...await download(value, undefined, signal), name: row.name };
+  }
+
+  async function inputImages(input, signal) {
+    const images = [];
+    if (input.length > 8) throw desktopError('参考图最多 8 张');
+    let bytes = 0;
+    for (const item of input) {
+      const data = await readMedia(item, signal);
+      if (!data.mime.startsWith('image/')) throw desktopError('参考素材必须为图片');
+      bytes += data.bytes.length;
+      if (bytes > 80 * 1024 * 1024) throw desktopError('参考图合计超过 80 MB', 'DESKTOP_ASSET_SIZE', 413);
+      images.push(`data:${data.mime};base64,${data.bytes.toString('base64')}`);
+    }
+    return images;
+  }
+
+  async function getKey(selection) {
+    const { credential, baseUrl } = selection.connection;
+    const key = credential ? await credentials.get(credential) : '';
+    if (!key && !LOOPBACK.has(new URL(baseUrl).hostname)) throw desktopError('请填写连接的 API Key', 'DESKTOP_KEY_REQUIRED', 409);
+    return key || '';
+  }
+
+  async function discover({ baseUrl, protocol, key }, signal) {
+    const origin = new URL(baseUrl).origin;
+    if (!key && !LOOPBACK.has(new URL(baseUrl).hostname)) throw desktopError('请填写连接的 API Key', 'DESKTOP_KEY_REQUIRED', 409);
+    const headers = key ? (protocol === 'gemini' ? { 'x-goog-api-key': key } : protocol === 'anthropic' ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : { Authorization: `Bearer ${key}` }) : {};
+    const catalogUrl = joinCustomApiUrl(baseUrl, protocol === 'gemini' ? '/v1beta/models' : '/v1/models');
+    let nextPage = '';
+    const models = new Map();
+    for (let page = 0; page < 10; page++) {
+      const url = new URL(catalogUrl);
+      if (nextPage) url.searchParams.set(protocol === 'gemini' ? 'pageToken' : 'after_id', nextPage);
+      const response = await desktopRequest(url, { headers, signal, timeout: 20_000 }, origin);
+      if ([404, 405, 501].includes(response.status)) { await response.body?.cancel().catch(() => {}); break; }
+      const data = JSON.parse(await limitedResponse(response, 4 * 1024 * 1024));
+      const source = protocol === 'gemini' ? data.models : data.data;
+      for (const value of Array.isArray(source) ? source : []) {
+        const id = String(value.id || value.name || '').replace(/^models\//, '');
+        if (id && id.length <= 200) models.set(id, { id, label: String(value.displayName || value.display_name || id).slice(0, 120) });
+      }
+      const following = protocol === 'gemini' ? data.nextPageToken : protocol === 'anthropic' && data.has_more ? data.last_id : '';
+      if (!following || following === nextPage) break;
+      nextPage = following;
+    }
+    return [...models.values()];
+  }
+
+  function requestFor(selection, path, options) {
+    const origin = new URL(selection.connection.baseUrl).origin;
+    return desktopRequest(path, options, origin);
+  }
+
+  function modelConfig(selection) {
+    const { connection, model } = selection;
+    const binding = { model: model.model, endpointMode: model.adapter };
+    return { baseUrl: connection.baseUrl, protocol: connection.protocol, agent: binding,
+      image: { ...binding, generationPath: '/v1/images/generations', editPath: '/v1/images/edits' },
+      video: { ...binding, createPath: '/v1/videos', statusPath: '/v1/videos/{task_id}', contentPath: '/v1/videos/{task_id}/content' } };
+  }
+
+  async function agent(selection, messages, { signal, onEvent, tools = [] } = {}) {
+    const config = modelConfig(selection);
+    const request = buildCustomAgentRequest(config, await getKey(selection), messages, { tools });
+    if (!tools.length) delete request.body.tools;
+    for (const header of ['Authorization', 'x-api-key', 'x-goog-api-key']) {
+      if (['', 'Bearer '].includes(request.headers[header])) delete request.headers[header];
+    }
+    const response = await requestFor(selection, request.url, { method: 'POST', headers: request.headers, body: JSON.stringify(request.body), signal });
+    const collector = createCustomAgentCollector(config.protocol, config.agent.endpointMode, onEvent);
+    const result = await readCustomAgentResponse(response, collector, signal);
+    if (!result.content && !result.toolCalls.length) throw desktopError('上游未返回回复', 'DESKTOP_AGENT_EMPTY', 502);
+    return result;
+  }
+
+  async function platformInput(input, signal) {
+    const data = await readMedia(input, signal);
+    return { base64: data.bytes.toString('base64'), mime: data.mime, name: data.name || 'reference', type: 'reference' };
+  }
+
+  async function generate(task, signal) {
+    const { selection, parameters, kind, prompt } = task;
+    const config = modelConfig(selection);
+    const key = await getKey(selection);
+    const imageUrls = await inputImages(task.references, signal);
+    const model = selection.model;
+    if (kind === 'video' && model.adapter === 'gemini-video') {
+      const videoImage = value => {
+        const { bytes, mime } = dataMedia(value);
+        return { bytesBase64Encoded: bytes.toString('base64'), mimeType: mime };
+      };
+      if (imageUrls.length > 3) throw desktopError('Gemini 视频模板最多支持 3 张参考图');
+      const instance = { prompt };
+      if (task.feature === 'image-to-video' && imageUrls[0]) instance.image = videoImage(imageUrls[0]);
+      if (task.feature === 'reference-to-video') instance.referenceImages = imageUrls.map(value => ({ image: videoImage(value), referenceType: 'asset' }));
+      const url = joinCustomApiUrl(config.baseUrl, '/v1beta/models/{model}:predictLongRunning', { model: model.model });
+      const response = await requestFor(selection, url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify({ instances: [instance], parameters: { aspectRatio: parameters.ratio, durationSeconds: parameters.duration, resolution: parameters.resolution } }), signal });
+      const payload = JSON.parse(await limitedResponse(response, 1024 * 1024));
+      if (!/^models\/[A-Za-z0-9._-]+\/operations\/[A-Za-z0-9._-]+$/.test(payload.name || '')) throw desktopError('Gemini 未返回视频任务编号', 'DESKTOP_VIDEO_ID', 502);
+      return { status: 'processing', upstreamTaskId: payload.name, urls: [] };
+    }
+    if (model.adapter === 'openai-images') {
+      const ratios = { '1:1': '1024x1024', '3:2': '1536x1024', '2:3': '1024x1536' };
+      const size = parameters.ratio === 'auto' ? 'auto' : ratios[parameters.ratio];
+      if (!size || parameters.resolution !== '1K') throw desktopError('OpenAI Images 模板支持 1K 及 1:1、3:2、2:3 或自动比例');
+      const multipart = imageUrls.length > 0;
+      const url = joinCustomApiUrl(config.baseUrl, multipart ? config.image.editPath : config.image.generationPath);
+      const headers = key ? { Authorization: `Bearer ${key}` } : {};
+      const fields = { model: model.model, prompt, size, n: parameters.count, ...(parameters.quality ? { quality: parameters.quality } : {}) };
+      let body;
+      if (multipart) {
+        body = new FormData();
+        for (const [name, value] of Object.entries(fields)) body.set(name, String(value));
+        for (const [index, value] of imageUrls.entries()) {
+          const { bytes, mime } = dataMedia(value);
+          const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[mime];
+          if (!extension) throw desktopError('OpenAI Images 编辑模板支持 PNG、JPEG 和 WebP');
+          body.append('image[]', new Blob([bytes], { type: mime }), `reference-${index}.${extension}`);
+        }
+        if (task.feature === 'masked-edit') {
+          const source = imageUrls[0];
+          let mask = task.mask;
+          if (!mask && task.selectionInput) {
+            const structured = normalizeEditSelection(task.selectionInput.contract || task.selectionInput.contractVersion ? task.selectionInput : { contract: EDIT_SELECTION_CONTRACT, selectionMode: 'local', annotations: Array.isArray(task.selectionInput) ? task.selectionInput : [task.selectionInput] });
+            const derived = await buildEditSelectionMaskForSource(structured, source);
+            mask = derived.mask;
+          }
+          const normalized = await normalizeEditMask(mask, source, { preserveSoftEdges: true });
+          if (!normalized.openAiMask) throw desktopError('局部编辑需要有效选区或遮罩');
+          body.set('mask', new Blob([Buffer.from(normalized.openAiMask.base64, 'base64')], { type: 'image/png' }), 'mask.png');
+        }
+      } else {
+        headers['Content-Type'] = 'application/json';
+        body = JSON.stringify(fields);
+      }
+      return parseCustomMediaResult(JSON.parse(await limitedResponse(await requestFor(selection, url, { method: 'POST', body, headers, signal }), 128 * 1024 * 1024)), kind);
+    }
+    const request = buildCustomMediaRequest({ kind, prompt, parameters: { ...parameters, imageUrls }, snapshot: { config } }, key);
+    if (!key) delete request.headers.Authorization;
+    const response = await requestFor(selection, request.url, { method: 'POST', headers: request.headers, body: request.body, signal });
+    return parseCustomMediaResult(JSON.parse(await limitedResponse(response, 128 * 1024 * 1024)), kind);
+  }
+
+  async function poll(task, signal) {
+    const { selection, upstreamTaskId } = task;
+    const config = modelConfig(selection);
+    const key = await getKey(selection);
+    if (selection.model.adapter === 'gemini-video') {
+      const path = joinCustomApiUrl(config.baseUrl, `/v1beta/${upstreamTaskId}`);
+      const result = JSON.parse(await limitedResponse(await requestFor(selection, path, { headers: { 'x-goog-api-key': key }, signal }), 1024 * 1024));
+      if (result.error) throw desktopError('Gemini 视频生成失败', 'DESKTOP_VIDEO_FAILED', 502);
+      if (!result.done) return { status: 'processing', progress: Number(result.metadata?.progressPercent) || 0 };
+      const urls = (result.response?.generateVideoResponse?.generatedSamples || []).map(sample => sample.video?.uri).filter(Boolean);
+      if (!urls.length) throw desktopError('Gemini 未返回视频文件', 'DESKTOP_VIDEO_MISSING', 502);
+      return { status: 'completed', urls, authorize: true };
+    }
+    const url = joinCustomApiUrl(config.baseUrl, config.video.statusPath, { task_id: upstreamTaskId });
+    const result = parseCustomMediaResult(JSON.parse(await limitedResponse(await requestFor(selection, url, { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal }), 1024 * 1024)), 'video');
+    if (result.status === 'completed' && !result.urls.length) {
+      result.urls = [joinCustomApiUrl(config.baseUrl, config.video.contentPath, { task_id: upstreamTaskId })];
+      result.authorize = true;
+    }
+    return result;
+  }
+
+  async function probe(selection, signal) {
+    const { connection, model } = selection;
+    const config = modelConfig(selection);
+    const key = await getKey(selection);
+    const headers = key ? (connection.protocol === 'gemini' ? { 'x-goog-api-key': key } : connection.protocol === 'anthropic' ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : { Authorization: `Bearer ${key}` }) : {};
+    const suffix = connection.protocol === 'gemini' ? '/v1beta/models/{model}' : `/v1/models/${encodeURIComponent(model.model)}`;
+    const endpoint = joinCustomApiUrl(config.baseUrl, suffix, { model: model.model });
+    let response = await requestFor(selection, endpoint, { headers, signal, timeout: 20_000 });
+    if ([404, 405].includes(response.status) && connection.protocol !== 'gemini') {
+      await response.body?.cancel().catch(() => {});
+      response = await requestFor(selection, joinCustomApiUrl(config.baseUrl, '/v1/models'), { headers, signal, timeout: 20_000 });
+      const catalog = JSON.parse(await limitedResponse(response, 4 * 1024 * 1024));
+      if (!(catalog.data || []).some(row => row.id === model.model)) throw desktopError('此连接的模型目录中未找到该模型', 'DESKTOP_MODEL_NOT_LISTED', 404);
+      return { model: model.model, verification: 'catalog' };
+    }
+    await limitedResponse(response, 4 * 1024 * 1024);
+    return { model: model.model, verification: 'catalog' };
+  }
+  return { generate, poll, agent, probe, discover, download, inputImages, platformInput, readMedia };
+}

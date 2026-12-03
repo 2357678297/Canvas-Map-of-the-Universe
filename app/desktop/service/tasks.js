@@ -1,0 +1,253 @@
+import { randomUUID } from 'node:crypto';
+import { dataMedia, mediaId } from './assets.js';
+import { desktopError, MAX_ASSET_BYTES, MAX_IMAGE_BYTES } from './store.js';
+import { limitedResponse } from '../../server/services/custom-api-media.js';
+
+const active = new Set(['submitting', 'processing']);
+const keyPattern = /^[A-Za-z0-9_-]{1,160}$/;
+const array = value => Array.isArray(value) ? value.filter(Boolean) : [];
+
+export function referenceInputs(body) {
+  const structured = array(body.referenceImages);
+  const ids = array(body.imageIds);
+  const legacy = array(body.images).map(value => typeof value === 'string' && !/^(?:data:|https?:|\/)/i.test(value) ? { base64: value } : value);
+  const first = [...structured, ...ids];
+  return first.length ? first : legacy.length ? legacy : body.imageUrl ? [body.imageUrl] : [];
+}
+
+function videoInputs(body) {
+  const direct = array(body.imageUrls);
+  const references = array(body.referenceImageUrls);
+  const extras = [...new Set([...references, ...direct])];
+  return { references: extras, videoReferences: array(body.referenceVideoUrls), generatedFromReference: extras.length > 1 || body.feature === 'reference-to-video' };
+}
+
+function classify(kind, body) {
+  if (kind === 'video') {
+    const { references, videoReferences, generatedFromReference } = videoInputs(body);
+    return { feature: generatedFromReference || videoReferences.length ? 'reference-to-video' : references.length ? 'image-to-video' : 'text-to-video', references, videoReferences };
+  }
+  const references = referenceInputs(body);
+  const selectionInput = body.editSelection || body.selection || body.annotations;
+  const local = body.mask || selectionInput || ['brush', 'bbox', 'local'].includes(body.editMode);
+  const compose = body.operation === 'compose' || body.feature === 'image-compose';
+  const feature = local ? 'masked-edit' : compose ? 'image-compose' : references.length ? 'image-to-image' : 'text-to-image';
+  if ((local || compose || kind === 'edit') && !references.length) throw desktopError('请先选择要编辑的图片');
+  return { feature, references, videoReferences: [], selectionInput, mask: body.mask };
+}
+
+function parametersFor(task, values = {}) {
+  const video = task.kind === 'video';
+  const ratio = String(values.ratio || values.aspectRatio || values.aspect_ratio || task.parameters?.ratio || (video ? '16:9' : '1:1'));
+  const resolution = String(values.resolution || task.parameters?.resolution || (video ? '720p' : '1K'));
+  const count = Number(values.count ?? values.n ?? task.parameters?.count ?? 1);
+  const duration = Number(values.duration ?? task.parameters?.duration ?? 8);
+  const quality = String(values.quality || task.parameters?.quality || '');
+  if (!/^(?:\d{1,2}:\d{1,2}|auto|adaptive)$/.test(ratio) || !/^(?:1K|2K|4K|480p|720p|1080p)$/.test(resolution)) throw desktopError('比例或分辨率无效');
+  if (!Number.isInteger(count) || count < 1 || count > 4 || (video && count !== 1)) throw desktopError('生成数量无效');
+  if (video && (!Number.isInteger(duration) || duration < 1 || duration > 30)) throw desktopError('视频时长无效');
+  return { ratio, resolution, count, duration, ...(['auto', 'low', 'medium', 'high'].includes(quality) ? { quality } : {}) };
+}
+
+async function cloudJson(response) {
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw desktopError(String(data.error || data.message || '平台请求失败').slice(0, 350), String(data.code || `DESKTOP_PLATFORM_${response.status}`), response.status);
+  return data;
+}
+
+export function createTaskService({ store, assets, models, upstream, platform, recordUsage = () => {} }) {
+  const submissions = new Map();
+  const polls = new Map();
+  const controllers = new Map();
+  let stopping = false;
+  const get = id => store.read('task', id);
+  const requireTask = id => {
+    const row = get(id);
+    if (!row) throw desktopError('任务不存在', 'DESKTOP_TASK_MISSING', 404);
+    return row;
+  };
+  const update = (task, fields) => store.write('task', task.id, { ...task, ...fields, updatedAt: Date.now() });
+  const view = task => ({ id: task.id, taskId: task.id, ownerUserId: 'desktop', kind: task.kind, feature: task.feature, status: task.status, prompt: task.prompt, parameters: task.parameters, source: task.selection.source, model: task.selection.model?.label || task.selection.modelId, modelId: task.selection.modelId, progress: task.progress || 0, outputs: task.outputs || [], error: task.error, pollError: task.pollError });
+  async function account() { return (await platform?.status?.())?.account?.id || ''; }
+  for (const row of store.list('task')) {
+    if (row.status === 'submitting' && !row.upstreamTaskId) {
+      if (row.selection.source === 'platform' && row.kind === 'image' && row.entry === 'image' && !['masked-edit', 'image-compose'].includes(row.feature)) update(row, { status: 'processing', upstreamTaskId: row.id });
+      else update(row, { status: 'failed', error: { code: 'DESKTOP_SUBMISSION_UNKNOWN', message: '上一次提交中断，上游状态未知。请先核对上游记录。' } });
+    }
+    if (row.counted) queueUsage(row.id);
+  }
+  function queueUsage(id) {
+    try { Promise.resolve(recordUsage(id)).catch(() => {}); } catch { /* Existing task will be checked again on startup. */ }
+  }
+  function promptText(value) {
+    const prompt = String(value || '').trim();
+    if (!prompt || prompt.length > 32000) throw desktopError('提示词需为 1 到 32000 字符');
+    return prompt;
+  }
+  async function create(kind, body = {}) {
+    if (!['image', 'edit', 'video'].includes(kind)) throw desktopError('未知任务类型');
+    const keyed = String(body._taskId || body.idempotencyKey || '');
+    if (keyed && !keyPattern.test(keyed)) throw desktopError('请求标识无效');
+    if (keyed && get(keyed)) return get(keyed);
+    const operation = classify(kind, body);
+    const route = await models.select(operation.feature, body.modelId);
+    if (route.source === 'custom' && operation.videoReferences.length) throw desktopError('当前自有视频模板仅接受图片参考');
+    const platformAccount = route.source === 'platform' ? route.accountId || await account() : '';
+    if (route.source === 'platform' && !platformAccount) throw desktopError('请先连接平台账号', 'PLATFORM_LOGIN_REQUIRED', 401);
+    const id = keyed || randomUUID();
+    const task = { ...operation, id, kind: kind === 'edit' ? 'image' : kind, entry: kind, prompt: promptText(body.prompt), selection: route, platformAccount, status: 'confirmation_required', createdAt: Date.now(), parameters: parametersFor({ kind }, body), original: route.source === 'platform' ? body : undefined };
+    return store.once('task', keyed, id, () => store.write('task', id, task)).value || requireTask(id);
+  }
+  function edit(id, body) {
+    const row = requireTask(id);
+    if (row.status !== 'confirmation_required') throw desktopError('任务已确认，无法修改', 'DESKTOP_TASK_ALREADY_STARTED', 409);
+    return update(row, { prompt: promptText(body.prompt ?? row.prompt), parameters: parametersFor(row, body.parameters || body) });
+  }
+
+  async function platformRequest(task, path, body, signal) {
+    if (!platform?.request || task.platformAccount !== await account()) throw desktopError('请连接提交此任务的平台账号', 'PLATFORM_ACCOUNT_CHANGED', 401);
+    return cloudJson(await platform.request(path, { method: body ? 'POST' : 'GET', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, signal, expectedAccountId: task.platformAccount }));
+  }
+  async function uploadPlatformReferences(task, input, signal, video = false) {
+    const urls = [];
+    for (const image of input) {
+      const item = await upstream.platformInput(image, signal);
+      if (video ? !item.mime.startsWith('video/') : !item.mime.startsWith('image/')) throw desktopError(video ? '请选择视频参考素材' : '请选择图片参考素材');
+      const result = await platformRequest(task, '/api/desktop-studio/assets', item, signal);
+      const saved = result.item;
+      if (!saved?.id && !saved?.url) throw desktopError('平台未确认参考素材上传', 'DESKTOP_PLATFORM_REFERENCE', 502);
+      urls.push(saved.url || `/api/canvas/images/${encodeURIComponent(saved.id)}`);
+    }
+    return urls;
+  }
+  async function platformGenerate(task, signal) {
+    const body = { ...task.original, ...task.parameters, n: task.parameters.count, aspectRatio: task.parameters.ratio, prompt: task.prompt, modelId: task.selection.modelId, idempotencyKey: task.id };
+    delete body.referenceImages;
+    delete body.imageIds;
+    delete body.images;
+    delete body.imageUrl;
+    delete body.imageUrls;
+    delete body.referenceImageUrls;
+    delete body.referenceVideoUrls;
+    delete body.referenceVideoAssetIds;
+    if (task.kind === 'video') {
+      const urls = await uploadPlatformReferences(task, task.references, signal);
+      body.imageUrls = urls;
+      if (task.feature === 'reference-to-video') {
+        body.referenceImageUrls = urls;
+        body.referenceVideoUrls = await uploadPlatformReferences(task, task.videoReferences, signal, true);
+      }
+    } else {
+      body.referenceImages = await Promise.all(task.references.map(row => upstream.platformInput(row, signal)));
+      body.referenceMode = body.referenceImages.length > 0;
+      if (task.mask) body.mask = task.mask;
+      if (task.feature === 'image-compose') body.operation = 'compose';
+      if (task.selectionInput?.contract) body.editSelection = task.selectionInput;
+    }
+    const path = task.kind === 'video' ? '/api/generate/video' : task.entry === 'edit' || ['masked-edit', 'image-compose'].includes(task.feature) ? '/api/ai-edit' : '/api/generate/image2';
+    if (path === '/api/generate/image2') body._taskId = task.id;
+    const result = await platformRequest(task, path, body, signal);
+    if (Array.isArray(result.data) && result.data.length) return { status: 'completed', outputs: result.data };
+    if (task.kind === 'video' && result.taskId) return { status: 'processing', upstreamTaskId: result.taskId };
+    if (result.status === 'pending' && path === '/api/generate/image2') return { status: 'processing', upstreamTaskId: task.id };
+    throw desktopError(String(result.error || '平台未返回生成结果'), 'DESKTOP_PLATFORM_GENERATION', 502);
+  }
+  async function pollPlatform(task, signal) {
+    const id = encodeURIComponent(task.upstreamTaskId);
+    const result = await platformRequest(task, task.kind === 'video' ? `/api/generate/video/${id}` : `/api/generate/result/${id}`, undefined, signal);
+    if (['failed', 'cancelled'].includes(result.status)) throw desktopError(String(result.error || '平台生成失败'), 'DESKTOP_PLATFORM_GENERATION', 502);
+    const outputs = Array.isArray(result.data) ? result.data : result.item ? [result.item] : [];
+    if (outputs.length) return { status: 'completed', outputs };
+    if (result.status === 'finished' || result.status === 'completed') throw desktopError('平台生成结果已经移除', 'DESKTOP_PLATFORM_GENERATION', 404);
+    return { status: 'processing', progress: Number(result.progress) || 0 };
+  }
+  async function persistPlatformOutput(task, value, signal) {
+    const url = typeof value === 'string' ? value : value.originalUrl || value.url || value.publicUrl;
+    const assetId = mediaId(value?.assetId || value?.id || url);
+    if (!assetId && typeof url === 'string' && url.startsWith('data:')) return dataMedia(url);
+    if (assetId && (value?.assetId || !/^https?:/i.test(url || ''))) {
+      if (task.platformAccount !== await account()) throw desktopError('请连接提交此任务的平台账号', 'PLATFORM_ACCOUNT_CHANGED', 401);
+      const response = await platform.request(`/api/canvas/images/${encodeURIComponent(assetId)}`, { signal, expectedAccountId: task.platformAccount });
+      if (!response.ok) throw desktopError('平台素材下载失败', 'DESKTOP_PLATFORM_ASSET', response.status);
+      return { bytes: await limitedResponse(response, task.kind === 'video' ? MAX_ASSET_BYTES : MAX_IMAGE_BYTES), mime: response.headers.get('content-type') || (task.kind === 'video' ? 'video/mp4' : 'image/png') };
+    }
+    return upstream.download(url, undefined, signal);
+  }
+  async function applyResult(task, result, signal) {
+    const current = requireTask(task.id);
+    if (!active.has(current.status) || stopping) return current;
+    const fields = { status: result.status, progress: result.progress || 0, upstreamTaskId: result.upstreamTaskId || current.upstreamTaskId, pollError: undefined };
+    if (result.status !== 'completed') return update(current, fields);
+    const inputs = result.outputs || result.urls || [];
+    if (!inputs.length) throw desktopError('上游未返回可保存的文件', 'DESKTOP_OUTPUT_EMPTY', 502);
+    const outputs = [];
+    for (const [index, value] of inputs.entries()) {
+      if (signal.aborted) throw signal.reason;
+      const data = task.selection.source === 'platform' ? await persistPlatformOutput(task, value, signal) : String(value).startsWith('data:') ? dataMedia(value) : await upstream.download(value, task.selection, signal, result.authorize);
+      if (!data.mime.startsWith(`${task.kind}/`)) throw desktopError('上游结果类型与任务不匹配');
+      outputs.push(await assets.save({ ...data, id: `${task.id.slice(0, 100)}-output-${index + 1}`, source: 'generated' }));
+    }
+    if (stopping || !active.has(requireTask(task.id).status)) return requireTask(task.id);
+    return update(current, { ...fields, status: 'completed', progress: 100, outputs });
+  }
+  const errorFields = error => ({ code: error?.code || 'DESKTOP_GENERATION_FAILED', message: error?.status || error?.httpStatus ? error.message : '处理生成任务失败，请检查模型和参数' });
+  function launch(task) {
+    const controller = new AbortController();
+    controllers.set(task.id, controller);
+    const running = (async () => {
+      try {
+        const result = await (task.selection.source === 'platform' ? platformGenerate(task, controller.signal) : upstream.generate(task, controller.signal));
+        return await applyResult(task, result, controller.signal);
+      } catch (error) {
+        const current = requireTask(task.id);
+        return stopping || !active.has(current.status) ? current : update(current, { status: 'failed', error: errorFields(error) });
+      } finally { submissions.delete(task.id); controllers.delete(task.id); }
+    })();
+    submissions.set(task.id, running);
+    return running;
+  }
+  async function confirm(id, wait = false) {
+    const task = requireTask(id);
+    if (task.status !== 'confirmation_required') return wait && submissions.has(id) ? submissions.get(id) : task;
+    if (stopping || submissions.size >= 4) throw desktopError('执行任务过多，请稍后重试', 'DESKTOP_TASK_LIMIT', 429);
+    const row = update(task, { status: 'submitting', counted: true });
+    queueUsage(row.id);
+    const promise = launch(row);
+    return wait ? promise : row;
+  }
+  function cancel(id) {
+    const task = requireTask(id);
+    if (task.status === 'confirmation_required' || active.has(task.status)) {
+      const result = update(task, { status: 'cancelled', error: { message: '本地任务已停止。已提交的上游任务由服务商处理。' } });
+      controllers.get(id)?.abort();
+      return result;
+    }
+    return task;
+  }
+  async function status(id) {
+    const row = requireTask(id);
+    if (row.status !== 'processing' || !row.upstreamTaskId || stopping) return row;
+    if (polls.has(id)) return polls.get(id);
+    const controller = new AbortController();
+    controllers.set(id, controller);
+    const pending = (async () => {
+      try {
+        const result = await (row.selection.source === 'platform' ? pollPlatform(row, controller.signal) : upstream.poll(row, controller.signal));
+        return await applyResult(row, result, controller.signal);
+      } catch (error) {
+        const current = requireTask(id);
+        if (stopping || !active.has(current.status)) return current;
+        const terminal = ['CUSTOM_API_GENERATION_FAILED', 'DESKTOP_VIDEO_FAILED', 'DESKTOP_PLATFORM_GENERATION'].includes(error?.code);
+        return terminal ? update(current, { status: 'failed', error: errorFields(error) }) : update(current, { pollError: errorFields(error).message });
+      } finally { polls.delete(id); controllers.delete(id); }
+    })();
+    polls.set(id, pending);
+    return pending;
+  }
+  async function close() {
+    stopping = true;
+    for (const controller of controllers.values()) controller.abort();
+    await Promise.allSettled([...submissions.values(), ...polls.values()]);
+  }
+  return { create, edit, confirm, status, get, cancel, view, close, queueUsage };
+}

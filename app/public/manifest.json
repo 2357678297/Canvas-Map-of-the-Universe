@@ -1,0 +1,16 @@
+{
+  "name": "AI电商设计平台",
+  "short_name": "AI设计",
+  "description": "AI 电商图片生成与设计平台",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a0a1a",
+  "theme_color": "#7c3aed",
+  "icons": [
+    {
+      "src": "/favicon_32.png",
+      "sizes": "32x32",
+      "type": "image/png"
+    }
+  ]
+}

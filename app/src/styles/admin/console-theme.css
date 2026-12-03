@@ -1,0 +1,179 @@
+/* ==========================================
+   Admin Console v4 — 深灰 / 白字 / 高亮蓝 / 辅助提醒色
+   后台唯一配色来源：旧的 --admin-* / --rw-* / --adm-* 与站点 --ui-* 令牌
+   在后台范围内全部指向这里的 --c-*，组件里不再直接写颜色值。
+   ========================================== */
+
+.admin-page,
+.adm-overlay,
+.resource-drawer-layer {
+  --c-bg: #0b0e14;
+  --c-surface: #141925;
+  --c-surface-2: #1a2130;
+  --c-surface-3: #212a3b;
+  --c-sunken: #0f131c;
+  --c-border: #263046;
+  --c-border-soft: #1e2636;
+  --c-text: #f4f6fb;
+  --c-muted: #9aa4b8;
+  --c-faint: #6b768c;
+  --c-accent: #3b82f6;
+  --c-accent-hi: #60a5fa;
+  --c-accent-wash: rgba(59, 130, 246, .14);
+  --c-accent-line: rgba(59, 130, 246, .34);
+  --c-on-accent: #ffffff;
+  --c-ok: #34d399;
+  --c-ok-wash: rgba(52, 211, 153, .13);
+  --c-ok-line: rgba(52, 211, 153, .3);
+  --c-warn: #fbbf24;
+  --c-warn-wash: rgba(251, 191, 36, .13);
+  --c-warn-line: rgba(251, 191, 36, .3);
+  --c-danger: #f87171;
+  --c-danger-wash: rgba(248, 113, 113, .13);
+  --c-danger-line: rgba(248, 113, 113, .32);
+  --c-info: #a78bfa;
+  --c-info-wash: rgba(167, 139, 250, .13);
+  --c-info-line: rgba(167, 139, 250, .3);
+  --c-shadow: 0 10px 30px -12px rgba(0, 0, 0, .55);
+  --c-shadow-sm: 0 1px 2px rgba(0, 0, 0, .35);
+  --c-radius: 12px;
+  --c-radius-sm: 8px;
+  --c-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  /* 站点主题令牌：后台范围内固定为控制台配色，不随前台浅色 / 深色切换 */
+  --ui-background: var(--c-bg);
+  --ui-surface: var(--c-surface);
+  --ui-surface-raised: var(--c-surface-2);
+  --ui-surface-sunken: var(--c-sunken);
+  --ui-text: var(--c-text);
+  --ui-muted: var(--c-muted);
+  --ui-subtle: var(--c-faint);
+  --ui-border: var(--c-border);
+  --ui-action: var(--c-accent);
+  --ui-focus: var(--c-accent-hi);
+  --ui-warning: var(--c-warn);
+  --ui-success: var(--c-ok);
+  --ui-danger: var(--c-danger);
+
+  /* 全局样式遗留的通用变量 */
+  --bg: var(--c-bg);
+  --bg-soft: var(--c-surface-2);
+  --border: var(--c-border);
+  --text: var(--c-text);
+  --text-bright: var(--c-text);
+  --text-muted: var(--c-muted);
+  --text-dim: var(--c-muted);
+  --text-faint: var(--c-faint);
+  --accent: var(--c-accent);
+  --green: var(--c-ok);
+  --red: var(--c-danger);
+  --surface-elevated: var(--c-surface-2);
+
+  /* 从未定义、一直走浅色回退值的 --adm-* */
+  --adm-text: var(--c-text);
+  --adm-muted: var(--c-muted);
+  --adm-line: var(--c-border);
+  --adm-border: var(--c-border);
+  --adm-soft: var(--c-surface-2);
+  --adm-panel: var(--c-surface);
+
+  color-scheme: dark;
+}
+
+/* ─── 外壳：页面底色 ─── */
+:root .admin-page[data-console] {
+  background: var(--c-bg);
+  color: var(--c-text);
+}
+
+/* ─── 外壳：侧栏 + 顶栏 + 主区（两列网格，顶栏横跨主区） ─── */
+:root .admin-page[data-console] .admin-inner {
+  grid-template-columns: 236px minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  gap: 16px 20px;
+  transition: grid-template-columns .2s ease;
+}
+:root .admin-page[data-console].is-rail-collapsed .admin-inner {
+  grid-template-columns: 64px minmax(0, 1fr);
+}
+:root .admin-page[data-console] .admin-console-topbar {
+  grid-column: 2;
+  grid-row: 1;
+}
+:root .admin-page[data-console] .admin-side-rail {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+:root .admin-page[data-console] .admin-main {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+@media (max-width: 1100px) {
+  :root .admin-page[data-console] .admin-inner,
+  :root .admin-page[data-console].is-rail-collapsed .admin-inner {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+  }
+  :root .admin-page[data-console] .admin-side-rail { grid-column: 1; grid-row: 1; }
+  :root .admin-page[data-console] .admin-console-topbar { grid-column: 1; grid-row: 2; }
+  :root .admin-page[data-console] .admin-main { grid-column: 1; grid-row: 3; }
+}
+
+/* ─── 通用：滚动条、选区、焦点环 ─── */
+:root .admin-page[data-console] ::selection { background: var(--c-accent-line); color: var(--c-text); }
+:root .admin-page[data-console] :focus-visible { outline: 2px solid var(--c-accent-hi); outline-offset: 1px; }
+:root .admin-page[data-console] ::-webkit-scrollbar { width: 9px; height: 9px; }
+:root .admin-page[data-console] ::-webkit-scrollbar-thumb { background: var(--c-surface-3); border-radius: 9px; }
+:root .admin-page[data-console] ::-webkit-scrollbar-track { background: transparent; }
+
+/* ─── 顶栏 ─── */
+:root .admin-page[data-console] .admin-console-topbar {
+  position: sticky;
+  top: var(--nav-h, 64px);
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 56px;
+  padding: 10px 16px;
+  border: 1px solid var(--c-border-soft);
+  border-radius: var(--c-radius);
+  background: color-mix(in srgb, var(--c-bg) 82%, transparent);
+  backdrop-filter: blur(14px);
+}
+:root .admin-page[data-console] .admin-console-toggle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--c-muted);
+  font-size: 16px;
+  cursor: pointer;
+  transition: background-color .14s ease, color .14s ease;
+}
+:root .admin-page[data-console] .admin-console-toggle:hover { background: var(--c-surface-3); color: var(--c-text); }
+:root .admin-page[data-console] .admin-console-crumb { min-width: 0; }
+:root .admin-page[data-console] .admin-console-crumb h1 {
+  margin: 0;
+  color: var(--c-text);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+:root .admin-page[data-console] .admin-console-crumb h1 span { color: var(--c-faint); font-weight: 500; }
+:root .admin-page[data-console] .admin-console-crumb p {
+  margin: 2px 0 0;
+  overflow: hidden;
+  color: var(--c-faint);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 1100px) {
+  :root .admin-page[data-console] .admin-console-toggle { display: none; }
+}

@@ -1,0 +1,108 @@
+import { copyFile, lstat, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { isIP } from 'node:net'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { build as bundleService } from 'esbuild'
+import { build as buildRenderer } from 'vite'
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+const appRoot = fileURLToPath(new URL('../../', import.meta.url))
+const runtimeDir = join(root, 'runtime')
+const isRelease = process.env.WALANGX_DESKTOP_RELEASE === '1'
+
+function loadReleaseConfiguration() {
+  const operator = (process.env.WALANGX_DESKTOP_LEGAL_OPERATOR || '').trim()
+  const contact = (process.env.WALANGX_DESKTOP_PRIVACY_CONTACT || '').trim()
+  const version = (process.env.WALANGX_DESKTOP_TERMS_VERSION || '1.0').trim()
+  const effectiveDate = (process.env.WALANGX_DESKTOP_TERMS_EFFECTIVE_DATE || '').trim()
+  const date = new Date(`${effectiveDate}T00:00:00Z`)
+  const validDate = /^\d{4}-\d{2}-\d{2}$/.test(effectiveDate) && Number.isFinite(date.valueOf())
+    && date.toISOString().slice(0, 10) === effectiveDate
+  if (isRelease && (!operator || !contact || !validDate)) {
+    throw new Error('公开发行需要配置实际运营主体、隐私联系人和条款生效日期。')
+  }
+  if (!version || version.length > 60) throw new Error('条款版本无效。')
+  const endpoint = new URL(process.env.WALANGX_DESKTOP_USAGE_ENDPOINT || (isRelease
+    ? 'https://walangx.cn/api/desktop-studio/usage' : 'http://127.0.0.1:39177/api/desktop-studio/usage'))
+  const isLocal = !isRelease && endpoint.protocol === 'http:' && isIP(endpoint.hostname) === 4 && endpoint.hostname.startsWith('127.')
+  if ((isRelease ? endpoint.protocol !== 'https:' : !isLocal) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+    throw new Error('正式启用服务使用 HTTPS；开发版只连接本机回环启用服务。')
+  }
+  return {
+    release: isRelease,
+    usageEndpoint: endpoint.href,
+    terms: {
+      version: isRelease ? version : `dev-${version}`,
+      operator: isRelease ? operator : '开发测试版',
+      contact: isRelease ? contact : '开发测试请联系提供此安装包的人',
+      effectiveDate: isRelease ? effectiveDate : '仅用于本机验收',
+    },
+  }
+}
+
+const config = loadReleaseConfiguration()
+await mkdir(runtimeDir, { recursive: true })
+const runtimePath = await realpath(runtimeDir)
+const publicDir = await mkdtemp(join(runtimePath, 'public-'))
+try {
+  const source = join(appRoot, 'public')
+  const assets = [
+    'agent', 'model-icons', 'apple-touch-icon.svg', 'app-loading.css', 'bg.css',
+    'bg-dark.png', 'bg-light.png', 'favicon_32.png', 'favicon.png', 'favicon.svg',
+    'hero-bg.png', 'logo.png', 'manifest.json',
+  ]
+  for (const name of assets) await copyAsset(join(source, name), join(publicDir, name))
+  for (const [name, fallback] of [['背景.png', 'bg-dark.png'], ['横标logo.png', 'logo.png']]) {
+    const target = join(publicDir, name)
+    try {
+      await copyAsset(join(source, name), target)
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      await copyAsset(join(source, fallback), target)
+    }
+  }
+  await buildRenderer({
+    root: appRoot,
+    mode: 'desktop',
+    publicDir,
+    define: { 'import.meta.env.VITE_DESKTOP': 'true' },
+    plugins: [{
+      name: 'desktop-local-fonts',
+      enforce: 'pre',
+      transform(source, id) {
+        const file = id.split('?')[0]
+        if (!file.endsWith('.css') && !file.endsWith('.vue')) return null
+        const code = source.replace(/^[\t ]*@import url\(['"]https:\/\/fonts\.googleapis\.com\/[^\r\n]*?['"]\)[\t ]*;[\t ]*$/gm, '')
+        return code === source ? null : { code, map: null }
+      },
+    }],
+    build: { outDir: join(runtimeDir, 'workbench'), emptyOutDir: true },
+  })
+} finally {
+  const resolvedPublic = await realpath(publicDir)
+  if (dirname(resolvedPublic) === runtimePath) await rm(resolvedPublic, { recursive: true, force: true })
+}
+
+await bundleService({
+  entryPoints: [join(root, 'service', 'index.mjs')],
+  outfile: join(runtimeDir, 'service.mjs'),
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node24',
+  packages: 'external',
+  logLevel: 'warning',
+  banner: { js: "import { createRequire as requireFrom } from 'node:module'; const require = requireFrom(import.meta.url);" },
+})
+await writeFile(join(runtimeDir, 'release-config.json'), JSON.stringify(config, null, 2), 'utf8')
+
+async function copyAsset(source, target) {
+  const info = await lstat(source)
+  if (info.isFile()) {
+    await copyFile(source, target)
+    return
+  }
+  if (!info.isDirectory()) throw new Error('不支持打包符号链接等未受审查资产。')
+  await mkdir(target)
+  for (const name of await readdir(source)) await copyAsset(join(source, name), join(target, name))
+}

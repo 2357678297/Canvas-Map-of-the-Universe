@@ -1,0 +1,17 @@
+node_modules/
+dist/
+app/desktop/runtime/
+app/desktop/out/
+app/server/data/
+app/logs/
+.codex-work/
+.tmp/
+.env*
+*.log
+*.sqlite*
+*.pem
+*.pfx
+*.p12
+*.key
+*.zip
+*.exe
