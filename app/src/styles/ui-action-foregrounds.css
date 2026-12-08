@@ -1,20 +1,14 @@
 /* Foreground role for controls whose fill is the semantic action color. */
 .app-shell .prompt-card-badge:not(.video),
-.app-shell .prompt-card-gen,
-.app-shell .canvas-frame-action.primary,
 .app-shell .canvas-group-outline.selected > span,
 .app-shell .info-field-menu-grid button:hover,
 .app-shell .info-field-menu-grid button.active,
-.app-shell .cit-btn.primary,
 .app-shell .viewer-select-info .vsi-btn.primary,
 .app-shell .canvas-agent-action-buttons .primary,
 .app-shell .ga-brand-confirm,
 .app-shell .wp-chip.on,
-.app-shell .canvas-multi-bar-btn.accent,
 .app-shell .ctp-btn.primary,
 .app-shell .upscale-submit,
-.app-shell .ai-edit-seedream-resolution button.on,
-.app-shell .seedream-edit-mode-row button.on,
-.app-shell .seedream-edit-brush-tools button.on {
+.app-shell .ai-edit-seedream-resolution button.on {
   color: var(--ui-on-action, #fff) !important;
 }

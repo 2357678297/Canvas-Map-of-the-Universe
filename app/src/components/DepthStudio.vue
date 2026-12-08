@@ -326,8 +326,31 @@ async function resolveDuration(v) {
   return dur
 }
 
+/* 画布用色统一从主题变量读（--wb-depth-*），主题/自定义主题切换后自动失效重读 */
+let depthPalette = { key: '', values: null }
+function themePalette() {
+  const root = document.documentElement
+  const key = `${root.getAttribute('data-theme') || ''}|${root.dataset.customTheme || ''}`
+  if (depthPalette.key === key && depthPalette.values) return depthPalette.values
+  const cs = getComputedStyle(root)
+  const read = (name, fallback) => cs.getPropertyValue(name).trim() || fallback
+  depthPalette = {
+    key,
+    values: {
+      canvas: read('--wb-depth-canvas', '#0A0A0A'),
+      clear: read('--wb-depth-clear', '#000000'),
+      pose: read('--wb-depth-pose', '#A8C085'),
+      poseOnDepth: read('--wb-depth-pose-on', 'rgba(244,255,232,.95)'),
+      joint: read('--wb-depth-joint', '#F0E9DD'),
+      jointOnDepth: read('--wb-depth-joint-on', '#FFB547'),
+      face: read('--wb-depth-face', '#7CE0CD'),
+    },
+  }
+  return depthPalette.values
+}
+
 function drawDepthMap(c2d, depth, W, H, colormap) {
-  if (!depth) { c2d.fillStyle = '#0a0a0a'; c2d.fillRect(0, 0, W, H); return }
+  if (!depth) { c2d.fillStyle = themePalette().canvas; c2d.fillRect(0, 0, W, H); return }
   const { d, w, h } = depth
   const sc = scratchC
   if (sc.width !== w || sc.height !== h) { sc.width = w; sc.height = h }
@@ -348,9 +371,10 @@ function drawDepthMap(c2d, depth, W, H, colormap) {
 
 function drawPose(c2d, lm, W, H, s, onDepth) {
   if (!lm || !lm.length) return
+  const pal = themePalette()
   c2d.save()
   c2d.lineCap = 'round'; c2d.lineJoin = 'round'
-  c2d.strokeStyle = onDepth ? 'rgba(244,255,232,.95)' : '#a8c085'
+  c2d.strokeStyle = onDepth ? pal.poseOnDepth : pal.pose
   c2d.lineWidth = 3 * s
   c2d.shadowColor = 'rgba(0,0,0,.55)'; c2d.shadowBlur = 4 * s
   c2d.beginPath()
@@ -362,7 +386,7 @@ function drawPose(c2d, lm, W, H, s, onDepth) {
   }
   c2d.stroke()
   c2d.shadowBlur = 0
-  c2d.fillStyle = onDepth ? '#ffb547' : '#f0e9dd'
+  c2d.fillStyle = onDepth ? pal.jointOnDepth : pal.joint
   for (const p of lm) {
     if ((p.visibility ?? 1) < .3) continue
     c2d.beginPath(); c2d.arc(p.x * W, p.y * H, 3.2 * s, 0, 7); c2d.fill()
@@ -372,16 +396,17 @@ function drawPose(c2d, lm, W, H, s, onDepth) {
 
 function drawFace(c2d, lm, W, H, s) {
   if (!lm || !lm.length) return
+  const pal = themePalette()
   c2d.save()
-  c2d.shadowColor = 'rgba(124,224,205,.9)'; c2d.shadowBlur = 5 * s
-  c2d.fillStyle = '#7ce0cd'
+  c2d.shadowColor = pal.face; c2d.shadowBlur = 5 * s
+  c2d.fillStyle = pal.face
   c2d.beginPath()
   for (let i = 0; i < Math.min(468, lm.length); i++) {
     const p = lm[i]; if (!p) continue
     c2d.moveTo(p.x * W + 2 * s, p.y * H); c2d.arc(p.x * W, p.y * H, 2 * s, 0, 7)
   }
   c2d.fill()
-  c2d.fillStyle = '#ffb547'
+  c2d.fillStyle = pal.jointOnDepth
   c2d.beginPath()
   for (let i = 468; i < lm.length; i++) {
     const p = lm[i]; if (!p) continue
@@ -405,7 +430,7 @@ function renderFrame(frame, v, m, colormap) {
   if (!ctx2d) return
   const [W, H] = outSize(v)
   if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H }
-  ctx2d.fillStyle = '#000'; ctx2d.fillRect(0, 0, W, H)
+  ctx2d.fillStyle = themePalette().clear; ctx2d.fillRect(0, 0, W, H)
   const poseBlack = m === 'pose' && poseBg.value === 'black'
   const depthBg = m === 'depth' || m === 'depth_pose' || m === 'all'
   if (depthBg) drawDepthMap(ctx2d, frame?.depth, W, H, colormap)
@@ -687,53 +712,54 @@ defineExpose({})
 </template>
 
 <style scoped>
-.ds-overlay{position:fixed;inset:0;z-index:10100;background:rgba(0,0,0,.9);display:flex;align-items:center;justify-content:center;padding:20px}
-.ds-panel{width:min(1200px,100%);height:min(820px,100%);display:flex;flex-direction:column;border:1px solid rgba(255,255,255,.14);border-radius:14px;background:rgba(24,26,31,.97);color:#eef1f6;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.5)}
-.ds-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid rgba(255,255,255,.1)}
+/* 深浅两套都跟主题走：--wb-* / --ui-* 变量，不再写死颜色 */
+.ds-overlay{position:fixed;inset:0;z-index:10100;background:var(--wb-scrim-override,color-mix(in srgb,var(--wb-scrim) 94%,#000));display:flex;align-items:center;justify-content:center;padding:20px}
+.ds-panel{width:min(1200px,100%);height:min(820px,100%);display:flex;flex-direction:column;border:1px solid var(--wb-border-strong);border-radius:14px;background:var(--wb-float-bg);color:var(--ui-text);overflow:hidden;box-shadow:var(--wb-float-shadow)}
+.ds-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--wb-divider)}
 .ds-head strong{font-size:14px}
-.ds-kicker{display:block;font-size:9px;font-weight:800;letter-spacing:.18em;color:#7c8db5;margin-bottom:2px}
+.ds-kicker{display:block;font-size:9px;font-weight:800;letter-spacing:.18em;color:var(--ui-subtle);margin-bottom:2px}
 .ds-chips{display:flex;align-items:center;gap:8px}
-.ds-chip{padding:3px 9px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#9aa8c0;font-size:10px;font-weight:700}
-.ds-chip.is-ok{color:#72d9a6;border-color:rgba(66,197,138,.4)}
-.ds-chip.is-loading{color:#fbbf24;border-color:rgba(251,191,36,.4)}
-.ds-chip.is-fail{color:#fda4af;border-color:rgba(248,113,113,.4)}
-.ds-x{width:30px;height:30px;border:1px solid rgba(255,255,255,.14);border-radius:8px;background:rgba(255,255,255,.06);color:#eef1f6;font-size:16px;cursor:pointer}
-.ds-x:hover{background:rgba(255,255,255,.12)}
+.ds-chip{padding:3px 9px;border-radius:999px;border:1px solid var(--wb-border-strong);background:var(--wb-hover);color:var(--ui-muted);font-size:10px;font-weight:700}
+.ds-chip.is-ok{color:var(--ui-success);border-color:color-mix(in srgb,var(--ui-success) 40%,transparent)}
+.ds-chip.is-loading{color:var(--ui-warning);border-color:color-mix(in srgb,var(--ui-warning) 40%,transparent)}
+.ds-chip.is-fail{color:var(--ui-danger);border-color:color-mix(in srgb,var(--ui-danger) 40%,transparent)}
+.ds-x{width:30px;height:30px;border:1px solid var(--wb-border-strong);border-radius:8px;background:var(--wb-hover);color:var(--ui-text);font-size:16px;cursor:pointer}
+.ds-x:hover{background:color-mix(in srgb,var(--ui-text) 14%,transparent)}
 .ds-body{flex:1;display:flex;min-height:0}
-.ds-side{width:250px;flex:0 0 auto;padding:14px;border-right:1px solid rgba(255,255,255,.1);display:flex;flex-direction:column;gap:9px;overflow-y:auto}
-.ds-label{display:flex;justify-content:space-between;font-size:9px;font-weight:800;letter-spacing:.08em;color:#7c8db5;text-transform:uppercase}
-.ds-label b{color:#c3cbd8}
+.ds-side{width:250px;flex:0 0 auto;padding:14px;border-right:1px solid var(--wb-divider);display:flex;flex-direction:column;gap:9px;overflow-y:auto}
+.ds-label{display:flex;justify-content:space-between;font-size:9px;font-weight:800;letter-spacing:.08em;color:var(--ui-subtle);text-transform:uppercase}
+.ds-label b{color:var(--ui-text)}
 .ds-modes{display:grid;gap:5px}
-.ds-modes button{height:32px;padding:0 10px;border:1px solid rgba(255,255,255,.12);border-radius:9px;background:rgba(255,255,255,.04);color:#c3cbd8;font-size:11px;font-weight:650;cursor:pointer;text-align:left}
-.ds-modes button.on{border-color:rgba(90,157,255,.6);background:rgba(0,47,167,.3);color:#dfeaff}
-.ds-modes button:hover{background:rgba(255,255,255,.08)}
+.ds-modes button{height:32px;padding:0 10px;border:1px solid var(--wb-border-strong);border-radius:9px;background:var(--wb-hover);color:var(--ui-muted);font-size:11px;font-weight:650;cursor:pointer;text-align:left}
+.ds-modes button.on{border-color:var(--ui-action);background:var(--wb-selected);color:var(--ui-text)}
+.ds-modes button:hover{background:color-mix(in srgb,var(--ui-text) 12%,transparent)}
 .ds-side select,.ds-side input[type="range"]{width:100%}
-.ds-side select{height:30px;border:1px solid rgba(255,255,255,.14);border-radius:8px;background:#1a1d23;color:#eef1f6;font-size:11px}
-.ds-side input[type="range"]{accent-color:#5a9dff}
+.ds-side select{height:30px;border:1px solid var(--wb-border-strong);border-radius:8px;background:var(--ui-surface-sunken);color:var(--ui-text);font-size:11px}
+.ds-side input[type="range"]{accent-color:var(--ui-action)}
 .ds-actions{display:flex;flex-direction:column;gap:6px;margin-top:6px}
-.ds-btn{height:36px;border-radius:9px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#eef1f6;font-size:12px;font-weight:700;cursor:pointer}
-.ds-btn.primary{background:#002FA7;border-color:#315ccc;color:#fff}
-.ds-btn.primary:hover{background:#164ac2}
+.ds-btn{height:36px;border-radius:9px;border:1px solid var(--wb-border-strong);background:var(--wb-hover);color:var(--ui-text);font-size:12px;font-weight:700;cursor:pointer}
+.ds-btn.primary{background:var(--ui-action);border-color:var(--ui-action);color:var(--ui-on-action)}
+.ds-btn.primary:hover{background:var(--wb-action-hover)}
 .ds-btn.primary:disabled{opacity:.5;cursor:not-allowed}
-.ds-btn.danger{border-color:rgba(248,113,113,.5);color:#fda4af}
+.ds-btn.danger{border-color:color-mix(in srgb,var(--ui-danger) 50%,transparent);color:var(--ui-danger)}
 .ds-btn:hover{filter:brightness(1.1)}
 .ds-phase{margin-top:4px}
-.ds-phase-bar{height:6px;border-radius:3px;background:rgba(255,255,255,.1);overflow:hidden;margin-bottom:4px}
-.ds-phase-bar i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#5a9dff,#9fbcff);transition:width .25s}
-.ds-phase span{font-size:10px;color:#9aa8c0}
-.ds-dur{margin:2px 0 0;font-size:9px;color:#64748b}
-.ds-stage{position:relative;flex:1;min-width:0;background:#07080a;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.ds-phase-bar{height:6px;border-radius:3px;background:var(--wb-hover);overflow:hidden;margin-bottom:4px}
+.ds-phase-bar i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--ui-action),color-mix(in srgb,var(--ui-action) 55%,#fff));transition:width .25s}
+.ds-phase span{font-size:10px;color:var(--ui-muted)}
+.ds-dur{margin:2px 0 0;font-size:9px;color:var(--ui-subtle)}
+.ds-stage{position:relative;flex:1;min-width:0;background:var(--wb-depth-clear);display:flex;align-items:center;justify-content:center;overflow:hidden}
 .ds-video{max-width:100%;max-height:100%;object-fit:contain}
 .ds-canvas{max-width:100%;max-height:100%;object-fit:contain}
 .ds-hide{display:none}
-.ds-stage-hint{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:6px 12px;border-radius:999px;background:rgba(0,0,0,.62);border:1px solid rgba(255,255,255,.12);font-size:11px;color:#c3cbd8;pointer-events:none;white-space:nowrap}
-.ds-stage-hint b{color:#fbbf24;font-weight:700}
-.ds-log{position:absolute;left:10px;bottom:10px;right:10px;max-height:110px;overflow-y:auto;padding:8px 10px;border-radius:10px;background:rgba(0,0,0,.66);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10px;line-height:1.5;pointer-events:none}
-.ds-log-line span{color:#566278;margin-right:8px}
-.ds-log-line.is-ok{color:#72d9a6}.ds-log-line.is-warn{color:#fbbf24}.ds-log-line.is-err{color:#fda4af}.ds-log-line.is-dim{color:#8fa0c0}.ds-log-line.is-info{color:#cfe2ff}
+.ds-stage-hint{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:6px 12px;border-radius:999px;background:color-mix(in srgb,var(--wb-scrim) 92%,transparent);border:1px solid var(--wb-border-strong);font-size:11px;color:var(--ui-muted);pointer-events:none;white-space:nowrap}
+.ds-stage-hint b{color:var(--ui-warning);font-weight:700}
+.ds-log{position:absolute;left:10px;bottom:10px;right:10px;max-height:110px;overflow-y:auto;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--wb-scrim) 96%,transparent);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10px;line-height:1.5;pointer-events:none}
+.ds-log-line span{color:var(--ui-subtle);margin-right:8px}
+.ds-log-line.is-ok{color:var(--ui-success)}.ds-log-line.is-warn{color:var(--ui-warning)}.ds-log-line.is-err{color:var(--ui-danger)}.ds-log-line.is-dim{color:var(--ui-muted)}.ds-log-line.is-info{color:var(--ui-link)}
 @media (max-width:760px){
   .ds-body{flex-direction:column}
-  .ds-side{width:100%;flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid rgba(255,255,255,.1)}
+  .ds-side{width:100%;flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--wb-divider)}
   .ds-side>*{flex:1 1 40%}
   .ds-actions{flex-direction:row}
 }

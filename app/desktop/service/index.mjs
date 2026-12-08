@@ -1,14 +1,17 @@
 import express from 'express';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createCanvasProjectRoutes } from '../../server/routes/canvas-projects.js';
 import { createCanvasProjectService } from '../../server/services/canvas-project-service.js';
 import { createDesktopPlatform } from '../platform/platform.mjs';
 import { createSyncRouter } from '../platform/sync.mjs';
 import { createAssetsRouter, dataMedia } from './assets.js';
 import { registerChat } from './chat.js';
-import { createModelService, normalizeBase } from './models.js';
+import { connectionForModel, createModelService, normalizeBase } from './models.js';
+import { createPromptLibrary } from './prompts.js';
+import { createPromptCovers } from './prompt-covers.js';
+import { downloadRemoteMedia } from './media-proxy.js';
 import { desktopError, openAssets, openStore } from './store.js';
 import { createTaskService } from './tasks.js';
 import { createUpstream } from './upstream.js';
@@ -25,7 +28,7 @@ function openVault(store, sealSecret, openSecret) {
   };
 }
 
-export async function startDesktopService({ dataDir, sessionToken, sealSecret, openSecret, recordCreativeTask, openExternal, cloudOrigin, platform: providedPlatform }) {
+export async function startDesktopService({ dataDir, sessionToken, sealSecret, openSecret, recordCreativeTask, openExternal, cloudOrigin, platform: providedPlatform, promptLibraryFile }) {
   if (!dataDir || typeof sessionToken !== 'string' || sessionToken.length < 24 || typeof sealSecret !== 'function' || typeof openSecret !== 'function') throw new Error('Desktop service configuration incomplete');
   dataDir = resolve(dataDir);
   const store = openStore(dataDir);
@@ -33,6 +36,14 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
   const assets = openAssets(dataDir, store);
   const platform = providedPlatform || createDesktopPlatform({ vault: credentials, openExternal, cloudOrigin });
   const projects = createCanvasProjectService({ dataDir, ownsAsset: (_userId, id) => Boolean(assets.get(id)) });
+  const prompts = createPromptLibrary({ file: promptLibraryFile });
+  const covers = createPromptCovers({ dir: join(dataDir, 'prompt-covers'), allowedHosts: prompts.coverHosts });
+  const storage = {
+    async summary() { return { ...assets.folders.summary(assets.list()), coverCache: await covers.usage() }; },
+    choose: assets.folders.choose,
+    reveal: assets.folders.reveal,
+    clearCovers: covers.clear,
+  };
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -43,12 +54,33 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
     res.set('X-Content-Type-Options', 'nosniff');
     return next();
   });
+  let activeWrites = 0;
+  let restartHeld = false;
+  function liveUpdateBlockReason() {
+    if (store.hasActiveGeneration()) return 'generation';
+    return activeWrites > 0 ? 'busy' : '';
+  }
+  app.use((req, res, next) => {
+    if (restartHeld) return res.status(503).json({ ok: false, error: '工作台正在应用更新，请稍候', code: 'DESKTOP_UPDATING' });
+    if (['GET', 'HEAD'].includes(req.method)) return next();
+    activeWrites++;
+    let released = false;
+    const release = () => { if (!released) { released = true; activeWrites--; } };
+    res.once('finish', release);
+    res.once('close', release);
+    return next();
+  });
   app.use(express.json({ limit: '125mb' }));
   let cachedCatalog;
   let inFlightCatalog;
+  const noPlatform = { models: [], routes: {} };
+  async function signedInPlatformAccount() {
+    const status = await platform.status().catch(() => null);
+    return status?.connected && status.account?.id ? status.account : null;
+  }
   async function loadPlatformCatalog() {
-    const { account } = await platform.status();
-    if (!account?.id) return { models: [], routes: {} };
+    const account = await signedInPlatformAccount();
+    if (!account) return noPlatform;
     if (cachedCatalog?.id === account.id && Date.now() - cachedCatalog.time < 20_000) return cachedCatalog.data;
     if (inFlightCatalog?.id === account.id) return inFlightCatalog.promise;
     const requested = {
@@ -57,11 +89,14 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
         try {
           const options = { expectedAccountId: account.id };
           const [catalog, route] = await Promise.all(['/api/models', '/api/function-routes'].map(path => platform.request(path, options).then(json)));
-          if ((await platform.status()).account?.id !== account.id) return { models: [], routes: {} };
+          if ((await signedInPlatformAccount())?.id !== account.id) return noPlatform;
           const data = { ...catalog, models: catalog.models || [], routes: route.routes || {}, accountId: account.id };
           cachedCatalog = { id: account.id, time: Date.now(), data };
           return data;
-        } catch { return cachedCatalog?.id === account.id ? cachedCatalog.data : { models: [], routes: {} }; }
+        } catch {
+          if ((await signedInPlatformAccount())?.id !== account.id) return noPlatform;
+          return cachedCatalog?.id === account.id ? cachedCatalog.data : { ...noPlatform, accountId: account.id };
+        }
       })(),
     };
     inFlightCatalog = requested;
@@ -70,7 +105,9 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
   const models = createModelService({ store, credentials, getPlatformCatalog: loadPlatformCatalog });
   const upstream = createUpstream({ assets, credentials, store });
   const tasks = createTaskService({ store, assets, models, upstream, platform, recordUsage: recordCreativeTask });
-  const media = await createAssetsRouter({ assets, dataDir, readRemote: upstream.download });
+  const media = await createAssetsRouter({
+    assets, dataDir, readRemote: (url, { signal }) => downloadRemoteMedia(url, { signal, timeout: 30_000 }),
+  });
   const janitor = setInterval(() => void models.clearUnusedCredentials().catch(() => {}), 60_000);
   janitor.unref();
 
@@ -113,14 +150,51 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
   app.post('/api/desktop/platform/open', async (_req, res) => res.json(await platform.openApproval() || { ok: true }));
   app.post('/api/desktop/platform/logout', async (_req, res) => { cachedCatalog = undefined; res.json(await platform.disconnect()); });
   app.get('/api/desktop/settings', (_req, res) => res.json({ ok: true, ...models.settings() }));
+  app.get('/api/desktop/call-scripts', (_req, res) => res.json({ ok: true, ...models.callScripts.list() }));
+  app.get('/api/desktop/call-scripts/export', (req, res) => res.json(models.callScripts.export(typeof req.query.id === 'string' ? req.query.id : '')));
+  app.put('/api/desktop/call-scripts/:id', async (req, res) => res.json({ ok: true, script: await models.callScripts.save(req.params.id, req.body) }));
+  app.delete('/api/desktop/call-scripts/:id', async (req, res) => { await models.callScripts.remove(req.params.id); res.json({ ok: true }); });
+  app.post('/api/desktop/call-scripts/import', async (req, res) => res.json({ ok: true, ...await models.callScripts.import(req.body) }));
+  // 提示词封面按数据集 ID 查找，只由本机服务在指定的封面源取图。
+  app.get('/api/desktop/prompts/cover/:id', async (req, res) => {
+    const item = prompts.itemById(req.params.id);
+    if (!item?.coverUrl) return res.status(404).json({ error: '该提示词没有封面' });
+    try {
+      const result = await covers.get(item.id, item.coverUrl);
+      res.setHeader('Content-Type', result.mime);
+      res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+      return res.send(result.bytes);
+    } catch (cause) {
+      const status = cause?.code === 'COVER_HOST_BLOCKED' ? 415 : 502;
+      return res.status(status).json({ error: cause?.message || '封面获取失败' });
+    }
+  });
+  app.get('/api/desktop/prompts/recommendations', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, cards: await prompts.recommendations(req.query.exclude, covers.cachedIds) });
+  });
+  // 提示词库：本机 JSON（与站上同源），离线可用
+  app.get('/api/desktop/prompts', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(prompts.query({
+      page: req.query.page,
+      pageSize: req.query.pageSize,
+      q: req.query.q,
+      source: req.query.source,
+      tag: req.query.tag,
+    }));
+  });
+  app.put('/api/desktop/channels/:id', async (req, res) => res.json({ ok: true, channel: await models.saveChannel(req.params.id, req.body || {}) }));
+  app.delete('/api/desktop/channels/:id', async (req, res) => { await models.removeChannel(req.params.id); res.json({ ok: true }); });
   app.put('/api/desktop/connections/:id', async (req, res) => res.json({ ok: true, connection: await models.save(req.params.id, req.body || {}) }));
   app.delete('/api/desktop/connections/:id', async (req, res) => { await models.remove(req.params.id); res.json({ ok: true }); });
   app.post('/api/desktop/connections/:id/discover', async (req, res) => {
     const previous = models.get(req.params.id);
     const baseUrl = normalizeBase(req.body?.baseUrl ?? previous?.baseUrl);
-    const protocol = String(req.body?.protocol || previous?.protocol || '');
-    if (!['openai', 'anthropic', 'gemini'].includes(protocol)) throw error('请选择 API 协议', 'DESKTOP_MODEL_CONFIG_INVALID', 400);
-    const key = req.body?.key ?? (previous?.baseUrl === baseUrl && previous?.protocol === protocol && previous.credential ? await credentials.get(previous.credential) : '');
+    const protocol = String(req.body?.protocol ?? previous?.protocol ?? '');
+    if (!['openai', 'anthropic', 'gemini'].includes(protocol)) throw error('请选择模型列表格式', 'DESKTOP_MODEL_CONFIG_INVALID', 400);
+    const matches = previous?.baseUrl === baseUrl && (previous.channelId || previous.protocol === protocol);
+    const key = req.body?.key ?? (matches && previous.credential ? await credentials.get(previous.credential) : '');
     if (typeof key !== 'string' || key.length > 4096 || /[\r\n\0]/.test(key)) throw error('API Key 格式无效', 'DESKTOP_MODEL_CONFIG_INVALID', 400);
     res.json({ ok: true, models: await upstream.discover({ baseUrl, protocol, key: key.trim() }) });
   });
@@ -128,7 +202,7 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
     const connection = models.get(req.params.id);
     const model = connection?.models.find(row => row.id === req.body?.modelId);
     if (!model) throw error('请保存后选择要探测的模型', 'DESKTOP_MODEL_CONFIG_INVALID', 400);
-    res.json({ ok: true, ...await upstream.probe({ connection, model }) });
+    res.json({ ok: true, ...await upstream.probe({ connection: connectionForModel(connection, model), model }) });
   });
   app.put('/api/desktop/routes/:feature', (req, res) => res.json({ ok: true, route: models.saveRoute(req.params.feature, req.body || {}) }));
   app.get(['/api/models', '/api/models/available', '/api/models/recommend'], async (req, res) => {
@@ -147,7 +221,7 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
   app.post(taskBases.map(path => `${path}/:id/cancel`), (req, res) => res.json({ ok: true, task: tasks.view(tasks.cancel(req.params.id)) }));
   app.post('/api/generate/image2', async (req, res) => {
     const task = await tasks.create('image', req.body);
-    const running = await tasks.confirm(task.id);
+    const running = await tasks.confirm(task.id, false, { waitForImageSlot: true });
     if (running.status === 'completed') return res.json({ ok: true, data: running.outputs });
     if (running.status === 'failed') throw error(running.error?.message, running.error?.code, 502);
     return res.json({ ok: true, status: 'pending', taskId: running.id });
@@ -243,7 +317,14 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
   void sync.retry();
   const port = server.address().port;
   let closing;
-  return { origin: `http://127.0.0.1:${port}`, port, close() {
+  const channelSettings = { export: models.exportChannels, import: models.importChannels };
+  const { callScripts } = models;
+  return { origin: `http://127.0.0.1:${port}`, port, storage, channelSettings, callScripts, liveUpdateBlockReason, holdForLiveRestart() {
+    if (restartHeld) return 'busy';
+    const reason = liveUpdateBlockReason();
+    if (!reason) restartHeld = true;
+    return reason;
+  }, close() {
     closing ||= (async () => {
       clearInterval(janitor);
       media.close();

@@ -12,9 +12,6 @@ export const CANVAS_TOOL_DEFS = [
   { id: 'watermark', label: '水印', batch: false, params: ['watermarkMode', 'text', 'fontSize', 'color', 'textOpacity', 'wmDataUrl', 'imageOpacity', 'wmWidth'] },
   { id: 'merge', label: '拼接', batch: false, multiSource: true, params: ['direction', 'gap', 'cols'] },
   { id: 'grid-split', label: '宫格切割', batch: false, params: ['rows', 'cols'] },
-  // 云端：两个独立入口，语义切割≠图层分解
-  { id: 'sam3-cut', label: '语义切割', batch: false, server: true, params: ['tags', 'autoSemantic'] },
-  { id: 'layer-decompose', label: '图层分解', batch: false, server: true, params: ['layers'] },
 ]
 
 export function defaultToolParams(toolId) {
@@ -39,8 +36,6 @@ export function defaultToolParams(toolId) {
     case 'image-watermark': return { wmDataUrl: '', opacity: 50, wmWidth: 20 }
     case 'merge': return { direction: 'vertical', gap: 0, cols: 2 }
     case 'grid-split': return { rows: 2, cols: 2 }
-    case 'sam3-cut': return { tags: '', autoSemantic: true, mode: 'whole' } // whole=完整个体 fine=精细零件
-    case 'layer-decompose': return { layers: 4 } // Qwen 单次 max 4
     default: return {}
   }
 }

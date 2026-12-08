@@ -1,5 +1,8 @@
 <template>
-  <div class="app-shell" :class="[theme, { 'enter-done': enterDone }]" :style="wallpaperShellStyle">
+  <div class="app-shell" :class="[theme, { 'enter-done': enterDone, 'desktop-canvas-shell': isDesktopStudio }]" :style="wallpaperShellStyle">
+    <div class="workspace-canvas-backdrop" aria-hidden="true">
+      <div class="canvas-hint-dots" :class="{ 'is-light': theme === 'light' }"></div>
+    </div>
     <div class="enter-overlay" :class="{ 'enter-active': entering }"></div>
     <svg style="position:fixed;z-index:-1;pointer-events:none;visibility:hidden" aria-hidden="true">
       <defs>
@@ -35,11 +38,21 @@
         <symbol id="wc-icon-alert" viewBox="0 0 24 24"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5M12 17h.01"/></symbol>
         <symbol id="wc-icon-fullscreen" viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5"/></symbol>
         <symbol id="wc-icon-video-prompt" viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-2v8l-4-2M7 9h6M7 13h4"/></symbol>
+        <symbol id="wc-icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+        <symbol id="wc-icon-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></symbol>
+        <symbol id="wc-icon-eraser" viewBox="0 0 24 24"><path d="m8 20-4-4a2 2 0 0 1 0-3l8-8a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3l-7 7H8Zm1-12 8 8M11 20h10"/></symbol>
+        <symbol id="wc-icon-undo" viewBox="0 0 24 24"><path d="M4 10h10a5 5 0 1 1 0 10h-4M9 5l-5 5 5 5"/></symbol>
+        <symbol id="wc-icon-redo" viewBox="0 0 24 24"><path d="M20 10H10a5 5 0 1 0 0 10h4m1-15 5 5-5 5"/></symbol>
+        <symbol id="wc-icon-merge" viewBox="0 0 24 24"><path d="M11 4H4v16h7m2-16h7v16h-7M12 4v16"/></symbol>
+        <symbol id="wc-icon-dpi" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 6v4m5-4v6m5-6v4"/></symbol>
+        <symbol id="wc-icon-watermark" viewBox="0 0 24 24"><path d="M12 3c-3.5 4.6-6 7.6-6 11a6 6 0 0 0 12 0c0-3.4-2.5-6.4-6-11Z"/><path d="M9 14a3 3 0 0 0 3 3"/></symbol>
+        <symbol id="wc-icon-transparency" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16M12 4v16M8 8h.01M16 16h.01"/></symbol>
+        <symbol id="wc-icon-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a17 17 0 0 0 0 18 17 17 0 0 0 0-18Z"/></symbol>
       </defs>
     </svg>
     <header class="topbar">
       <div class="topbar-left">
-        <div class="topbar-logo"><img :src="theme === 'light' ? '/横标logo.png' : '/logo.png'" class="logo-img" alt="哇浪"><span class="topbar-sub">无限画布 · AI 生图工作台</span></div>
+        <div class="topbar-logo" data-sg-surface="soft" data-sg-track data-sg-optics><img src="/favicon.png" class="logo-img" alt="哇浪"><span class="topbar-sub sg-legacy-label">Vel · 无限画布 · Ai本地创意工具</span><span class="sg-brand-short">Vel</span></div>
         <div v-if="user" class="project-switcher project-switcher-host" @click.stop>
           <button
             type="button"
@@ -59,9 +72,9 @@
           </button>
 
           <Teleport to="body">
-          <div v-if="projectMenuOpen" class="project-popover dock-project-popover" :style="projectPopoverStyle()" @click.stop>
+          <div v-if="projectMenuOpen" id="dock-project-popover" class="project-popover dock-project-popover" :style="dockFloatStyle(350)" aria-label="画布项目" @click.stop @scroll.passive="closeProjectActionMenu">
             <div class="project-popover-head">
-              <div><strong>画布项目</strong><span>{{ canvasProjects.length }} 个</span></div>
+              <div><strong>画布项目</strong><span>{{ canvasProjects.length }} 个</span><span v-if="isDesktopStudio" class="project-storage-local">本地储存</span></div>
               <div class="project-head-actions">
                 <button
                   type="button"
@@ -104,6 +117,7 @@
                   type="button"
                   class="project-main"
                   :class="{ batch: projectBatchMode }"
+                  :aria-current="isDesktopStudio && project.id === activeProjectId ? 'true' : undefined"
                   :disabled="projectBusy"
                   @click="projectBatchMode ? toggleCanvasProjectSelection(project) : switchCanvasProject(project.id)"
                 >
@@ -124,7 +138,7 @@
                     <strong v-else>{{ project.name }}</strong>
                     <small>{{ project.nodeCount || 0 }} 节点 · {{ formatProjectTime(project.updatedAt) }}</small>
                   </span>
-                  <span v-if="project.id === activeProjectId" class="project-current">当前</span>
+                  <span v-if="!isDesktopStudio && project.id === activeProjectId" class="project-current">当前</span>
                 </button>
                 <button
                   v-if="!projectBatchMode"
@@ -163,69 +177,56 @@
               <button type="button" class="quiet" @click="closeProjectBatchMode">取消</button>
               <button type="button" class="danger" :disabled="projectBusy || !selectedCanvasProjectCount" @click="batchDeleteCanvasProjects">删除 {{ selectedCanvasProjectCount }}</button>
             </div>
-            <div v-else class="project-popover-foot">
-              <span>{{ isDesktopStudio ? '项目保存在本机，可按项目开启同步' : '项目仅保存结构数据' }}</span>
+            <div v-else-if="!isDesktopStudio" class="project-popover-foot">
+              <span>项目仅保存结构数据</span>
             </div>
           </div>
         </Teleport>
         </div>
       </div>
-      <div class="topbar-right">
-        <button v-if="isDesktopStudio" class="theme-btn studio-settings-button" type="button" title="桌面设置" aria-label="桌面设置" @click="showStudioSettings = true">设置</button>
+      <div class="topbar-right" data-sg-surface="soft" data-sg-track data-sg-optics>
+        <span v-if="desktopVersionText" class="topbar-version" :title="desktopVersionTitle">{{ desktopVersionText }}</span>
+        <button v-if="isDesktopStudio" type="button" class="theme-btn studio-github-button" aria-label="GitHub 仓库" title="在浏览器中打开 GitHub 仓库" @click="openDesktopRepository">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.043-1.61-4.043-1.61-.546-1.387-1.333-1.756-1.333-1.756-1.09-.745.083-.731.083-.731 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.81 1.305 3.495.998.108-.776.418-1.305.76-1.605-2.665-.3-5.467-1.334-5.467-5.931 0-1.31.469-2.381 1.236-3.221-.124-.303-.536-1.524.117-3.176 0 0 1.008-.322 3.301 1.23a11.5 11.5 0 0 1 3.003-.404c1.02.005 2.045.138 3.003.404 2.292-1.552 3.297-1.23 3.297-1.23.656 1.653.244 2.874.12 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.628-5.479 5.924.43.372.824 1.102.824 2.222 0 1.606-.015 2.898-.015 3.293 0 .32.216.694.825.576A12.002 12.002 0 0 0 24 12.297c0-6.627-5.373-12-12-12Z"/></svg>
+        </button>
+        <button v-if="isDesktopStudio" class="theme-btn studio-settings-button" type="button" title="桌面设置" aria-label="桌面设置" @click="showStudioSettings = true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
         <button v-if="isAffiliate" type="button" class="theme-btn topbar-affiliate-btn" title="代理中心" aria-label="代理中心" @click="openAffiliateCenter">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="7" r="3"/><path d="M5 21v-1.5a4.5 4.5 0 0 1 4.5-4.5h5a4.5 4.5 0 0 1 4.5 4.5V21M19 7h2M20 6v2M4 7H2M3 6v2"/></svg>
         </button>
-        <button class="theme-btn" @click="toggleTheme">{{ theme === 'dark' ? '☀' : '☾' }}</button>
+        <button type="button" class="theme-btn" :aria-label="theme === 'dark' ? '切换浅色' : '切换深色'" :title="theme === 'dark' ? '切换浅色' : '切换深色'" @click="toggleTheme">
+          <span class="sg-legacy-label" aria-hidden="true">{{ theme === 'dark' ? '☀' : '☾' }}</span>
+          <svg class="sg-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><template v-if="theme === 'dark'"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></template><path v-else d="M20.5 14A8.5 8.5 0 0 1 10 3.5 8.5 8.5 0 1 0 20.5 14Z"/></svg>
+        </button>
         <div class="wp-wrap" @click.stop>
-          <button class="theme-btn" title="切换壁纸" @click="showWallpaper = !showWallpaper">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><circle cx="8.5" cy="9.5" r="1.4"/><path d="M21 15l-5.2-5.2a1.4 1.4 0 0 0-2 0L4 19"/></svg>
+          <button class="theme-btn" title="主题管理" aria-label="主题管理" :aria-expanded="showWallpaper" @click="showWallpaper = !showWallpaper">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 2.1 2.1 0 0 0 1.7-3.3 2.1 2.1 0 0 1 1.7-3.3H18a3 3 0 0 0 3-3 9 9 0 0 0-9-8.4Z"/><circle cx="7.6" cy="10.4" r="1.1"/><circle cx="10.4" cy="7" r="1.1"/><circle cx="14.6" cy="7.6" r="1.1"/></svg>
           </button>
-          <div class="wp-pop" v-if="showWallpaper">
-            <div class="wp-h">
-              <strong>壁纸</strong>
-              <button type="button" class="wp-x" @click="showWallpaper=false">×</button>
-            </div>
-            <div class="wp-grid">
-              <button
-                v-for="item in allWallpapers"
-                :key="item.id"
-                type="button"
-                class="wp-item"
-                :class="{ on: wallpaperId === item.id }"
-                :title="item.name"
-                @click="selectWallpaper(item.id)"
-              >
-                <span class="wp-thumb" :style="wallpaperThumbStyle(item)"></span>
-                <span class="wp-name">{{ item.name }}</span>
-                <button
-                  v-if="isAdmin && item.custom"
-                  type="button"
-                  class="wp-del"
-                  title="删除预设"
-                  @click.stop="removeWallpaperPreset(item.id)"
-                >×</button>
-              </button>
-            </div>
-            <div class="wp-actions">
-              <button type="button" class="wp-chip" @click="cycleWallpaper">下一张</button>
-              <button type="button" class="wp-chip" @click="resetWallpaper">默认</button>
-            </div>
-            <div v-if="isAdmin" class="wp-admin">
-              <div class="wp-admin-title">管理员 · 添加预设</div>
-              <input class="wp-inp" v-model="wallpaperDraftName" placeholder="名称（可选）" maxlength="24" />
-              <input class="wp-inp" v-model="wallpaperDraftUrl" placeholder="图片 URL，如 /bj.png 或 https://..." />
-              <div class="wp-admin-row">
-                <label class="wp-file">
-                  本地上传
-                  <input type="file" accept="image/*" @change="onWallpaperFile" />
-                </label>
-                <button type="button" class="wp-chip on" :disabled="!wallpaperDraftUrl" @click="addWallpaperPreset">保存预设</button>
-              </div>
-              <p class="wp-hint">纯前端 localStorage 记忆；自定义图建议小于 1.5MB</p>
-            </div>
-          </div>
+          <ThemeManagerPanel
+            :open="showWallpaper"
+            :wallpapers="allWallpapers"
+            :current-wallpaper-id="wallpaperId"
+            :is-admin="isAdmin"
+            @close="showWallpaper = false"
+            @select-wallpaper="selectWallpaper"
+            @cycle-wallpaper="cycleWallpaper"
+            @reset-wallpaper="resetWallpaper"
+            @add-wallpaper="addWallpaperPresetFromPanel"
+            @remove-wallpaper="removeWallpaperPreset"
+          />
         </div>
         <button class="theme-btn" @click="packDownload" style="font-size:13px;padding:0 6px" :disabled="!selectedIds.length" title="打包下载"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg></button>
+        <button
+          v-if="canRestartDesktopStudio"
+          type="button"
+          class="theme-btn studio-restart-button"
+          aria-label="重启程序"
+          :title="desktopRestarting ? '正在重启…' : '重启程序'"
+          :disabled="desktopRestarting"
+          :aria-busy="desktopRestarting"
+          @click="restartDesktopStudio"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-1.9 6.1M20 5v6h-6"/></svg>
+        </button>
                 <template v-if="user && !isDesktopStudio">
 	        <span class="topbar-name">{{ user?.name || user?.email || '用户' }}</span>
 	        <button type="button" class="topbar-muted topbar-recharge" aria-label="查看充值套餐" title="查看充值套餐" @click="showChatRecharge">{{ creditTotal.toLocaleString() }} credits</button>
@@ -268,15 +269,20 @@
         </div>
         <button class="theme-btn" @click="logout" style="padding:0 6px" title="退出登录"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></button>
         </template>
-        <button v-else-if="!isDesktopStudio" class="theme-btn" @click="goHomeForAuth" style="font-size:12px;padding:0 10px">登录</button>
+        <button v-else-if="!isDesktopStudio" class="theme-btn" type="button" @click="goHomeForAuth" style="font-size:12px;padding:0 10px" title="登录" aria-label="登录"><span class="sg-legacy-label">登录</span><svg class="sg-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.4"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></svg></button>
         </div>
     </header>
     <DesktopStudioSettings v-if="isDesktopStudio && showStudioSettings" :project-id="activeProjectId" :theme="theme"
-      :before-sync="saveDesktopStudioProject" @close="showStudioSettings = false" @changed="loadModels"
-      @project-changed="refreshDesktopStudioProject" />
+      :before-sync="saveDesktopStudioProject" :canvas-plugins="desktopCanvasPlugins" :prompt-source="desktopPromptSource"
+      @close="showStudioSettings = false" @changed="loadModels" @platform-status="desktopPlatformConnected = $event"
+      @project-changed="refreshDesktopStudioProject" @theme="theme !== $event && toggleTheme()" @appearance="showWallpaper = true"
+      @toggle-plugin="setDesktopCanvasPlugin" @prompt-source="setDesktopPromptSource" @open-prompts="switchPage(pageNames.indexOf('案例'))" />
+    <DesktopMediaImportDialog v-if="mediaLinkTarget" :busy="mediaLinkBusy" :error="mediaLinkError"
+      @close="closeMediaLinkImport" @import="importCanvasMediaLink" />
+    <CanvasImageInfoDialog v-if="imageInfoTarget" :card="imageInfoTarget.card" :asset-id="imageInfoTarget.assetId" @close="imageInfoTarget = null" />
     <main class="main-area">
       <section class="page active" data-page="workspace" style="position:relative">
-        <div class="pb row">
+        <div ref="canvasLayoutSlot" class="pb row">
           <!-- 左侧坞：浪浪入口 -->
           <div class="ws-dock" :class="{ 'dock-assistant-open': showGlobalAssistant }">
             <div
@@ -299,7 +305,10 @@
             id="grid-result-zone"
             ref="canvasViewport"
             tabindex="0"
-            :class="{ 'is-panning': canvasPanning, 'is-space': canvasSpaceDown, 'is-marquee': !!canvasMarquee, 'is-drop-target': canvasDropActive, 'is-canvas-motion': canvasMotionActive }"
+            :class="{ 'is-panning': canvasPanning, 'is-space': canvasSpaceDown, 'is-marquee': !!canvasMarquee, 'is-drop-target': canvasDropActive, 'is-canvas-motion': canvasMotionActive, 'show-prompt-info': promptInfoPinned, 'node-tips-dismissed': nodeTipsDismissed }"
+            @pointerover="restoreNodeTooltip"
+             @focusin="restoreNodeTooltip"
+             @pointerdown.capture="blurPromptLabelOutside"
             @pointerdown="onCanvasPointerDown"
             @pointermove="onCanvasPointerMove"
             @pointerup="onCanvasPointerUp"
@@ -315,7 +324,6 @@
             @drop.prevent="onCanvasDrop"
           >
             <CanvasHintBackground
-              :theme="theme"
               :show-hint="showCanvasEmptyHint"
               :drag-active="canvasDropActive"
             />
@@ -326,12 +334,15 @@
               :tool-expanded="contextToolExpanded"
               :picked-count="canvasPickIds.length"
               :grouped="!!selectedCanvasGroup"
+              :show-url-import="isDesktopStudio"
               @upload="contextUploadImage"
+              @import-url="openMediaLinkImport"
               @toggle-node="contextNodeExpanded = !contextNodeExpanded"
               @choose-node="chooseContextNode"
               @toggle-tool="contextToolExpanded = !contextToolExpanded"
               @paste="pasteFromClipboard"
               @import-workflow="importGroupWorkflowFromContext"
+              @reset-card-size="resetContextCardSize"
               @group="groupPickedCards"
               @ungroup="ungroupSelectedCards"
               @create-frame="createFrameFromPicked"
@@ -372,7 +383,6 @@
               :style="canvasMarqueeStyle"
             ></div>
             <div ref="canvasWorld" class="canvas-world" :class="{ 'has-prompt-floating': cards.some(isPromptCard) }" :style="canvasWorldStyle">
-              <div class="canvas-grid-bg" aria-hidden="true"></div>
               <div
                 v-for="frame in canvasFrames"
                 :key="frame.id"
@@ -382,9 +392,10 @@
                 :data-frame-id="frame.id"
               >
                 <div class="canvas-frame-ui" :style="canvasFrameUiStyle(frame)">
-                  <div class="canvas-frame-head" @pointerdown.stop="onFramePointerDown($event, frame, 'move')">
+                  <CanvasNodeBar class="canvas-frame-head" kind="frame" label="画板操作" @pointerdown.stop="onFramePointerDown($event, frame, 'move')">
                     <input
                       v-model="frame.title"
+                      class="node-bar-field canvas-frame-title"
                       maxlength="40"
                       aria-label="画板标题"
                       @pointerdown.stop
@@ -392,50 +403,33 @@
                       @keydown.enter.prevent="$event.currentTarget.blur()"
                       @keydown.esc.prevent="$event.currentTarget.blur()"
                     />
-                    <span class="canvas-frame-count">{{ frameChildIds(cards, frame.id).length }} 项</span>
+                    <span class="node-bar-count">{{ frameChildIds(cards, frame.id).length }} 项</span>
                     <CustomSelect
                       v-model="frame.ratio"
-                      class="canvas-frame-ratio"
+                      class="canvas-frame-ratio node-bar-select"
                       :options="canvasFrameRatioOptions"
                       aria-label="画板比例"
                       compact
                       :menu-width="148"
                       @change="applyFrameRatio(frame)"
                     />
-                    <button
-                      type="button"
-                      class="canvas-frame-action"
-                      :class="{ active: isFrameDrawing(frame.id) }"
-                      :aria-pressed="isFrameDrawing(frame.id)"
-                      title="在画板上绘制"
-                      @pointerdown.stop="blurFrameTitleEditor($event.target)"
-                      @click.stop="toggleFrameDrawing(frame)"
-                    ><svg aria-hidden="true"><use href="#wc-icon-edit" /></svg><span>画笔</span></button>
-                    <button
-                      type="button"
-                      class="canvas-frame-action primary"
-                      :disabled="isFrameExporting(frame.id)"
-                      title="合成画板并生成图片节点"
-                      @pointerdown.stop="blurFrameTitleEditor($event.target)"
-                      @click.stop="exportCanvasFrame(frame)"
-                    ><svg aria-hidden="true"><use href="#wc-icon-image" /></svg><span>{{ isFrameExporting(frame.id) ? '生成中' : '生成图片' }}</span></button>
-                    <button type="button" class="canvas-frame-action" title="适应内容" @pointerdown.stop="blurFrameTitleEditor($event.target)" @click.stop="fitFrameToContent(frame)">适应</button>
-                    <button type="button" class="canvas-frame-action icon danger" title="删除画板，保留内部节点" aria-label="删除画板" @pointerdown.stop="blurFrameTitleEditor($event.target)" @click.stop="removeCanvasFrame(frame.id)"><svg aria-hidden="true"><use href="#wc-icon-trash" /></svg></button>
-                  </div>
-                  <div v-if="isFrameDrawing(frame.id)" class="canvas-frame-draw-tools" @pointerdown.stop>
-                    <div class="canvas-frame-tool-switch" aria-label="绘制工具">
-                      <button type="button" :class="{ active: frameDrawingTool(frame) === 'brush' }" @click.stop="setFrameDrawingTool(frame, 'brush')">画笔</button>
-                      <button type="button" :class="{ active: frameDrawingTool(frame) === 'eraser' }" @click.stop="setFrameDrawingTool(frame, 'eraser')">橡皮</button>
-                    </div>
-                    <label class="canvas-frame-color" title="笔触颜色"><input type="color" :value="frameDrawingColor(frame)" @input="setFrameDrawingColor(frame, $event.target.value)" /><span>颜色</span></label>
-                    <label class="canvas-frame-width"><span>粗细</span><input type="range" min="1" max="48" step="1" :value="frameDrawingWidth(frame)" @input="setFrameDrawingWidth(frame, $event.target.value)" /><b>{{ frameDrawingWidth(frame) }}</b></label>
-                    <button type="button" :disabled="!frameCanUndo(frame)" @click.stop="undoFrameDrawing(frame)">撤销</button>
-                    <button type="button" :disabled="!frameCanRedo(frame)" @click.stop="redoFrameDrawing(frame)">重做</button>
-                    <button type="button" :disabled="!frameStrokes(frame).length" @click.stop="clearFrameDrawing(frame)">清空</button>
-                    <label class="canvas-frame-color" title="画板背景"><input type="color" :value="frameBackgroundColor(frame)" @input="setFrameBackground(frame, $event.target.value)" /><span>背景</span></label>
-                    <button type="button" :class="{ active: frame.background === 'transparent' }" @click.stop="toggleFrameTransparent(frame)">透明</button>
-                    <button type="button" @click.stop="toggleFrameExportScale(frame)">{{ frameExportScale(frame) }}x</button>
-                  </div>
+                    <CanvasNodeAction icon="edit" label="在画板上绘制" :aria-pressed="isFrameDrawing(frame.id)" @pointerdown.stop="blurFrameTitleEditor($event.target)" @click.stop="toggleFrameDrawing(frame)" />
+                    <CanvasNodeAction icon="image" :label="isFrameExporting(frame.id) ? '生成中…' : '生成图片'" detail="合成画板并生成图片节点" tone="primary" :disabled="isFrameExporting(frame.id)" @pointerdown.stop="blurFrameTitleEditor($event.target)" @click.stop="exportCanvasFrame(frame)" />
+                    <CanvasNodeAction icon="frame" label="适应内容" @pointerdown.stop="blurFrameTitleEditor($event.target)" @click.stop="fitFrameToContent(frame)" />
+                    <CanvasNodeAction icon="trash" label="删除画板" detail="保留画板内的节点" tone="danger" @pointerdown.stop="blurFrameTitleEditor($event.target)" @click.stop="removeCanvasFrame(frame.id)" />
+                  </CanvasNodeBar>
+                  <CanvasNodeBar v-if="isFrameDrawing(frame.id)" class="canvas-frame-draw-tools" kind="frame-draw" label="画板绘制操作" @pointerdown.stop>
+                    <CanvasNodeAction icon="edit" label="画笔" :aria-pressed="frameDrawingTool(frame) === 'brush'" @click.stop="setFrameDrawingTool(frame, 'brush')" />
+                    <CanvasNodeAction icon="eraser" label="橡皮" :aria-pressed="frameDrawingTool(frame) === 'eraser'" @click.stop="setFrameDrawingTool(frame, 'eraser')" />
+                    <label class="node-bar-field canvas-frame-color" title="笔触颜色"><input type="color" aria-label="笔触颜色" :value="frameDrawingColor(frame)" @input="setFrameDrawingColor(frame, $event.target.value)" /><span>笔触</span></label>
+                    <label class="node-bar-field canvas-frame-width"><span>粗细</span><input type="range" min="1" max="48" step="1" :value="frameDrawingWidth(frame)" @input="setFrameDrawingWidth(frame, $event.target.value)" /><b>{{ frameDrawingWidth(frame) }}</b></label>
+                    <CanvasNodeAction icon="undo" label="撤销笔迹" :disabled="!frameCanUndo(frame)" @click.stop="undoFrameDrawing(frame)" />
+                    <CanvasNodeAction icon="redo" label="重做笔迹" :disabled="!frameCanRedo(frame)" @click.stop="redoFrameDrawing(frame)" />
+                    <CanvasNodeAction icon="trash" label="清空笔迹" tone="danger" :disabled="!frameStrokes(frame).length" @click.stop="clearFrameDrawing(frame)" />
+                    <label class="node-bar-field canvas-frame-color" title="画板背景"><input type="color" aria-label="画板背景" :value="frameBackgroundColor(frame)" @input="setFrameBackground(frame, $event.target.value)" /><span>背景</span></label>
+                    <CanvasNodeAction icon="transparency" label="透明背景" :aria-pressed="frame.background === 'transparent'" @click.stop="toggleFrameTransparent(frame)" />
+                    <CanvasNodeAction label="切换导出倍率" :detail="`当前 ${frameExportScale(frame)}×`" size="label" @click.stop="toggleFrameExportScale(frame)">{{ frameExportScale(frame) }}×</CanvasNodeAction>
+                  </CanvasNodeBar>
                 </div>
                 <svg
                   class="canvas-frame-drawing"
@@ -508,7 +502,7 @@
                 <template v-else-if="isImportShapeCard(c)">
                   <div class="canvas-import-shape" :style="canvasImportShapeStyle(c)"></div>
                 </template>
-                <template v-else-if="isSeedreamOperationCard(c) || (isMediaEditHostCard(c) && aiEditOperationCardId === c.id)">
+                <template v-else-if="isSeedreamOperationCard(c) || (!showModal && isMediaEditHostCard(c) && aiEditOperationCardId === c.id)">
                   <div v-if="isSeedreamOperationCard(c)" class="seedream-operation-body">
                     <div class="seedream-operation-head" title="拖动交互编辑节点">
                       <span class="seedream-operation-drag" aria-hidden="true">⠿</span>
@@ -521,7 +515,9 @@
                       <span><small>输出参数</small><b>{{ c.resolution || '2K' }} · {{ seedreamUiOperation(c) === 'compose' ? seedreamComposeRatio(c) : (c.r || c.ratio || '1:1') }}</b></span>
                     </div>
                     <p class="seedream-operation-hint">多图融合、单图编辑和双图参照编辑统一在下方工作区完成。</p>
-                    <button type="button" class="seedream-operation-run" :disabled="seedreamOperationBusy(c)" @click.stop="c._fusionActionId ? focusChatFusionWorkspace({ id: c._fusionActionId, workspace: { frameId: c._seedreamFrameId } }) : openSeedreamOperationEditor(c)">{{ seedreamOperationBusy(c) ? '处理中…' : (c._fusionActionId ? '查看共享画板' : '打开交互编辑') }}</button>
+                    <CanvasNodeBar kind="edit-open" label="交互编辑入口" class="canvas-node-bar--embedded" @pointerdown.stop>
+                      <CanvasNodeAction icon="edit" size="label" tone="primary" :label="seedreamOperationBusy(c) ? '处理中…' : (c._fusionActionId ? '查看共享画板' : '打开交互编辑')" :disabled="seedreamOperationBusy(c)" @click.stop="c._fusionActionId ? focusChatFusionWorkspace({ id: c._fusionActionId, workspace: { frameId: c._seedreamFrameId } }) : openSeedreamOperationEditor(c)">{{ seedreamOperationBusy(c) ? '处理中…' : (c._fusionActionId ? '查看共享画板' : '打开交互编辑') }}</CanvasNodeAction>
+                    </CanvasNodeBar>
                     <p v-if="c.error" class="seedream-operation-error">{{ normalizeGenerationFailureMessage(c.error) }}</p>
                   </div>
                   <div v-else class="media-edit-host-preview"><img :src="c.url" alt="当前媒体" draggable="false" /><span>当前媒体 · 编辑结果将回写此节点</span></div>
@@ -533,11 +529,11 @@
                       </div>
                       <button type="button" class="seedream-edit-addon-close" title="关闭编辑面板" @click.stop="closeSeedreamEditorAddon">×</button>
                     </div>
-                    <div class="seedream-edit-scope-row" role="group" aria-label="交互编辑模式">
-                      <button type="button" :class="{ on: aiEditWorkspaceMode === 'compose' }" @click.stop="setAiEditWorkspaceMode('compose', c)">多图融合</button>
-                      <button type="button" :class="{ on: aiEditWorkspaceMode === 'single' }" @click.stop="setAiEditWorkspaceMode('single', c)">单图编辑</button>
-                      <button type="button" :class="{ on: aiEditWorkspaceMode === 'dual' }" @click.stop="setAiEditWorkspaceMode('dual', c)">双图参照编辑</button>
-                    </div>
+                    <CanvasNodeBar kind="edit-scope" label="交互编辑模式" class="canvas-node-bar--embedded">
+                      <CanvasNodeAction icon="layers" label="多图融合" :aria-pressed="aiEditWorkspaceMode === 'compose'" @click.stop="setAiEditWorkspaceMode('compose', c)" />
+                      <CanvasNodeAction icon="image" label="单图编辑" :aria-pressed="aiEditWorkspaceMode === 'single'" @click.stop="setAiEditWorkspaceMode('single', c)" />
+                      <CanvasNodeAction icon="merge" label="双图参照编辑" :aria-pressed="aiEditWorkspaceMode === 'dual'" @click.stop="setAiEditWorkspaceMode('dual', c)" />
+                    </CanvasNodeBar>
                     <div v-if="aiEditWorkspaceMode === 'compose'" class="seedream-compose-editor seedream-compose-editor-addon" @pointerdown.stop>
                       <div class="seedream-compose-editor-head">
                         <span class="seedream-operation-label">融合编排</span>
@@ -572,12 +568,12 @@
                         </div>
                       </div>
                     </div>
-                    <div v-if="aiEditWorkspaceMode !== 'compose'" class="seedream-edit-mode-row" role="group" aria-label="局部编辑方式">
-                      <button type="button" :class="{ on: aiEditMode === 'full' }" @click.stop="setAiEditMode('full')">全图</button>
-                      <button type="button" :class="{ on: aiEditMode === 'brush' }" @click.stop="setAiEditMode('brush')">涂抹</button>
-                      <button v-if="aiEditSupportsBBox" type="button" :class="{ on: aiEditMode === 'bbox' }" @click.stop="setAiEditMode('bbox')">框选</button>
-                      <span v-else class="seedream-edit-capability-note">当前模型仅支持涂抹</span>
-                    </div>
+                    <CanvasNodeBar v-if="aiEditWorkspaceMode !== 'compose'" kind="edit-mode" label="局部编辑方式" class="canvas-node-bar--embedded">
+                      <CanvasNodeAction icon="image" label="全图" :aria-pressed="aiEditMode === 'full'" @click.stop="setAiEditMode('full')" />
+                      <CanvasNodeAction icon="edit" label="涂抹" :aria-pressed="aiEditMode === 'brush'" @click.stop="setAiEditMode('brush')" />
+                      <CanvasNodeAction v-if="aiEditSupportsBBox" icon="frame" label="框选" :aria-pressed="aiEditMode === 'bbox'" @click.stop="setAiEditMode('bbox')" />
+                      <span v-else class="node-bar-caption">局部编辑仅支持涂抹</span>
+                    </CanvasNodeBar>
                     <button v-if="isMediaEditHostCard(c) && aiEditImageRefs.length < (aiEditWorkspaceMode === 'compose' ? 10 : 2)" type="button" class="seedream-operation-add-ref" @click.stop="aiEditReferencePickerOpen = !aiEditReferencePickerOpen">＋ 添加参考图</button>
                      <div v-if="(aiEditWorkspaceMode === 'dual' || (isMediaEditHostCard(c) && aiEditWorkspaceMode === 'compose')) && aiEditReferencePickerOpen" class="seedream-edit-ref-picker">
                       <button v-for="refCard in aiEditReferenceCandidates" :key="refCard.id" type="button" @click.stop="addAiEditReference(refCard)"><img :src="refCard.url" alt="" /><span>{{ refCard.title || '参考图' }}</span></button>
@@ -618,21 +614,21 @@
                           <b>＋</b><span>添加图 2</span><small>连接另一张参考图进行对照编辑</small>
                         </button>
                       </div>
-                      <div v-if="aiEditMode === 'brush'" class="seedream-edit-brush-tools">
-                        <button type="button" :class="{ on: !aiEditBrushErase }" @click.stop="aiEditBrushErase = false">画笔</button>
-                        <button type="button" :class="{ on: aiEditBrushErase }" @click.stop="aiEditBrushErase = true">橡皮</button>
-                        <button type="button" :disabled="!aiEditBrushDirtyFor(aiEditActiveImageIndex)" @click.stop="clearAiEditBrush(aiEditActiveImageIndex)">清除{{ aiEditActiveImageLabel }}</button>
-                        <label>粗细 <input v-model.number="aiEditBrushSize" type="range" min="8" max="72" step="1" /><b>{{ aiEditBrushSize }}</b></label>
-                      </div>
-                      <div v-else class="seedream-edit-selection-status"><span>{{ aiEditSelectionValid ? `${aiEditActiveImageLabel}区域已框选` : `直接在${aiEditActiveImageLabel}拖动框选目标区域` }}</span><button v-if="aiEditSelectionValid" type="button" @click.stop="clearAiEditSelection">重新框选</button></div>
+                      <CanvasNodeBar v-if="aiEditMode === 'brush'" kind="edit-draw" label="局部编辑绘制操作" class="canvas-node-bar--embedded">
+                        <CanvasNodeAction icon="edit" label="画笔" :aria-pressed="!aiEditBrushErase" @click.stop="aiEditBrushErase = false" />
+                        <CanvasNodeAction icon="eraser" label="橡皮" :aria-pressed="aiEditBrushErase" @click.stop="aiEditBrushErase = true" />
+                        <CanvasNodeAction icon="trash" :label="`清除${aiEditActiveImageLabel}涂抹`" :disabled="!aiEditBrushDirtyFor(aiEditActiveImageIndex)" @click.stop="clearAiEditBrush(aiEditActiveImageIndex)" />
+                        <label class="node-bar-field canvas-frame-width">粗细 <input v-model.number="aiEditBrushSize" type="range" min="8" max="72" step="1" /><b>{{ aiEditBrushSize }}</b></label>
+                      </CanvasNodeBar>
+                      <CanvasNodeBar v-else kind="edit-selection" label="框选操作" class="canvas-node-bar--embedded">
+                        <span class="node-bar-caption" :title="`拖动${aiEditActiveImageLabel}可框选目标区域`">{{ aiEditSelectionValid ? `${aiEditActiveImageLabel}区域已框选` : `在${aiEditActiveImageLabel}拖动框选` }}</span>
+                        <CanvasNodeAction v-if="aiEditSelectionValid" icon="frame" label="重新框选" @click.stop="clearAiEditSelection" />
+                      </CanvasNodeBar>
                     </div>
                     <textarea :value="aiEditWorkspaceMode === 'compose' ? (isMediaEditHostCard(c) ? mediaEditPromptValue(c) : (c.promptText || '')) : aiEditPrompt" class="seedream-edit-prompt" placeholder="描述需要替换、编辑或融合的内容…" @input="setSeedreamEditorPrompt(c, $event.target.value)" @pointerdown.stop></textarea>
-                    <div class="prompt-card-strip seedream-edit-parameter-strip" role="group" aria-label="AI 编辑参数" @pointerdown.stop>
-                      <div class="pc-dd pc-dd-model" :class="{ open: promptDdKey === ddKey(c.id, 'edit-model') }">
-                        <button type="button" class="pc-chip pc-chip-model seedream-edit-model-chip" @click.stop="togglePromptDd(c.id, 'edit-model')" :title="aiEditSelectedModelLabel">
-                          <img v-if="modelIconPath(aiEditSelectedModelId)" class="pc-chip-ico" :src="modelIconPath(aiEditSelectedModelId)" alt="" />
-                          <span class="pc-chip-val">{{ aiEditSelectedModelShortLabel }}</span><span class="pc-chip-lab">编辑模型</span>
-                        </button>
+                    <CanvasNodeBar kind="edit-parameters" label="交互编辑参数" class="canvas-node-bar--embedded" @pointerdown.stop>
+                      <div class="pc-dd" :class="{ open: promptDdKey === ddKey(c.id, 'edit-model') }">
+                        <CanvasNodeAction icon="sliders" label="编辑模型" size="label" :detail="aiEditSelectedModelLabel" :aria-expanded="promptDdKey === ddKey(c.id, 'edit-model')" @click.stop="togglePromptDd(c.id, 'edit-model')">{{ aiEditSelectedModelShortLabel }}</CanvasNodeAction>
                         <div v-if="promptDdKey === ddKey(c.id, 'edit-model')" class="pc-dd-menu pc-dd-menu-model seedream-edit-model-menu" @pointerdown.stop>
                           <p v-if="!aiEditModelOptions.length" class="pc-dd-empty">暂无可用编辑模型，请在后台功能路由配置。</p>
                           <button v-for="model in aiEditModelOptions" :key="model.id" type="button" class="pc-dd-item pc-dd-item-model" :class="{ on: aiEditSelectedModelId === model.id }" @click.stop="setAiEditModel(model.id); closePromptDd()">
@@ -640,30 +636,25 @@
                           </button>
                         </div>
                       </div>
-                      <i class="pc-sep" aria-hidden="true"></i>
                       <div class="pc-dd" :class="{ open: promptDdKey === ddKey(c.id, 'edit-resolution') }">
-                        <button type="button" class="pc-chip" @click.stop="togglePromptDd(c.id, 'edit-resolution')"><span class="pc-chip-val">{{ resolution || '2K' }}</span><span class="pc-chip-lab">分辨率</span></button>
+                        <CanvasNodeAction label="分辨率" size="label" :aria-expanded="promptDdKey === ddKey(c.id, 'edit-resolution')" @click.stop="togglePromptDd(c.id, 'edit-resolution')">{{ resolution || '2K' }}</CanvasNodeAction>
                         <div v-if="promptDdKey === ddKey(c.id, 'edit-resolution')" class="pc-dd-menu pc-dd-menu-row" @pointerdown.stop>
                           <button v-for="item in aiEditResolutionOptions" :key="item.value" type="button" class="pc-dd-item" :class="{ on: resolution === item.value }" @click.stop="setSeedreamEditResolution(c, item.value); closePromptDd()">{{ item.short }}K</button>
                         </div>
                       </div>
-                      <i class="pc-sep" aria-hidden="true"></i>
                       <div class="pc-dd" :class="{ open: promptDdKey === ddKey(c.id, 'edit-ratio') }">
-                        <button type="button" class="pc-chip" @click.stop="togglePromptDd(c.id, 'edit-ratio')"><span class="pc-chip-val">{{ aiEditWorkspaceMode === 'compose' ? seedreamComposeRatio(c) : aiEditRatio }}</span><span class="pc-chip-lab">比例</span></button>
+                        <CanvasNodeAction label="比例" size="label" :aria-expanded="promptDdKey === ddKey(c.id, 'edit-ratio')" @click.stop="togglePromptDd(c.id, 'edit-ratio')">{{ aiEditWorkspaceMode === 'compose' ? seedreamComposeRatio(c) : aiEditRatio }}</CanvasNodeAction>
                         <div v-if="promptDdKey === ddKey(c.id, 'edit-ratio')" class="pc-dd-menu seedream-edit-ratio-menu" @pointerdown.stop>
                           <button v-for="item in (aiEditWorkspaceMode === 'compose' ? seedreamComposeRatioOptions : aiEditRatioOptions)" :key="item" type="button" class="pc-dd-item" :class="{ on: (aiEditWorkspaceMode === 'compose' ? seedreamComposeRatio(c) : aiEditRatio) === item }" @click.stop="aiEditWorkspaceMode === 'compose' ? setSeedreamComposeRatio(c, item) : setSeedreamEditRatio(c, item); closePromptDd()">{{ item }}</button>
                         </div>
                       </div>
-                      <i class="pc-sep" aria-hidden="true"></i>
-                      <div class="pc-dd seedream-edit-cost-cell">
-                        <button type="button" class="pc-chip" disabled><span class="pc-chip-val">{{ billingCompact(aiEditBillingPreview) }}</span><span class="pc-chip-lab">预计扣费</span></button>
-                      </div>
-                    </div>
-                    <div class="seedream-edit-addon-foot">
-                      <span>{{ billingText(aiEditBillingPreview) }}</span>
-                      <button v-if="aiEditWorkspaceMode === 'compose'" type="button" class="seedream-edit-run" :disabled="seedreamOperationBusy(c) || !seedreamOperationCanRun(c)" @click.stop="runSeedreamOperation(c)">{{ seedreamOperationBusy(c) ? '融合中…' : (isMediaEditHostCard(c) ? '融合并覆盖媒体' : '生成融合结果') }}</button>
-                      <button v-else type="button" class="seedream-edit-run" :disabled="!aiEditModelReady || aiEditBusy || !aiEditPrompt.trim() || (aiEditWorkspaceMode === 'dual' && aiEditImageRefs.length < 2) || (aiEditMode === 'bbox' && !aiEditAllSelectionsValid)" @click.stop="doAiLocalEdit">{{ aiEditBusy ? '编辑中…' : (isMediaEditHostCard(c) ? '精修并覆盖媒体' : '生成新节点') }}</button>
-                    </div>
+                      <span class="node-bar-count" title="预计扣费">{{ billingCompact(aiEditBillingPreview) }}</span>
+                    </CanvasNodeBar>
+                    <CanvasNodeBar kind="edit-run" label="提交交互编辑" class="canvas-node-bar--embedded">
+                      <span class="node-bar-count">{{ billingText(aiEditBillingPreview) }}</span>
+                      <CanvasNodeAction v-if="aiEditWorkspaceMode === 'compose'" icon="play" tone="primary" :label="seedreamOperationBusy(c) ? '融合中…' : (isMediaEditHostCard(c) ? '融合并覆盖媒体' : '生成融合结果')" :disabled="seedreamOperationBusy(c) || !seedreamOperationCanRun(c)" @click.stop="runSeedreamOperation(c)" />
+                      <CanvasNodeAction v-else icon="sparkles" tone="primary" :label="aiEditBusy ? '编辑中…' : (isMediaEditHostCard(c) ? '精修并覆盖媒体' : '生成新节点')" :disabled="!aiEditModelReady || aiEditBusy || !aiEditPrompt.trim() || (aiEditWorkspaceMode === 'dual' && aiEditImageRefs.length < 2) || (aiEditMode === 'bbox' && !aiEditAllSelectionsValid)" @click.stop="doAiLocalEdit" />
+                    </CanvasNodeBar>
                   </div>
                 </template>
                 <template v-else-if="isCanvasImportToolCard(c)">
@@ -681,40 +672,32 @@
                     <p v-if="c.regionProgress && Number(c.regionProgress.total) > 0 && importToolRunning(c)" class="cit-region">已处理 {{ Number(c.regionProgress.processed) || 0 }} / {{ Number(c.regionProgress.total) || 0 }} 个区域</p>
                     <p v-if="c.error" class="cit-error">{{ c.error }}</p>
                     <p v-if="canvasImportToolErrorMessage" class="cit-error">{{ canvasImportToolErrorMessage }}</p>
-                    <div v-if="importToolRunning(c)" class="cit-inputs" @pointerdown.stop>
-                      <button v-if="importToolRunning(c)" type="button" class="cit-btn danger" @click.stop="cancelCanvasImportTool(c)">取消</button>
-                    </div>
+                    <CanvasNodeBar v-if="importToolRunning(c)" kind="import-cancel" label="图片拆解任务" class="canvas-node-bar--embedded" @pointerdown.stop>
+                      <CanvasNodeAction icon="close" label="取消拆解" tone="danger" @click.stop="cancelCanvasImportTool(c)" />
+                    </CanvasNodeBar>
                     <div v-else class="cit-single" @pointerdown.stop>
                       <img v-if="canvasImportToolInbound(c).length" class="cit-single-thumb" :src="canvasImportToolInbound(c)[0].url" alt="" />
                       <div class="cit-single-main">
-                        <template v-if="canvasImportToolInbound(c).length">
-                          <span class="cit-single-label">拆解输入</span>
-    <button type="button" class="cit-btn primary" :disabled="importToolRunning(c) || canvasImportToolInbound(c).length > 1" @click.stop="runImportFromSelectedMedia(c)">开始拆解</button>
-                          <button type="button" class="cit-btn" :disabled="importToolRunning(c)" @click.stop="pickCanvasImportToolFile(c)">更换图片</button>
-                        </template>
-                        <template v-else-if="canvasImportToolSelectedMedia(c).length">
-                          <span class="cit-single-label">已选媒体</span>
-  <button type="button" class="cit-btn primary" :disabled="importToolRunning(c) || canvasImportToolSelectedMedia(c).length > 1" @click.stop="runImportFromSelectedMedia(c)">连接并拆解</button>
-                          <button type="button" class="cit-btn" :disabled="importToolRunning(c)" @click.stop="pickCanvasImportToolFile(c)">上传其他图片</button>
-                        </template>
-                        <template v-else>
-                          <button type="button" class="cit-btn primary" :disabled="importToolRunning(c)" @click.stop="pickCanvasImportToolFile(c)">上传图片</button>
-                        </template>
+                        <span class="cit-single-label">{{ canvasImportToolInbound(c).length ? '拆解输入' : canvasImportToolSelectedMedia(c).length ? '已选媒体' : '选择输入图片' }}</span>
+                        <CanvasNodeBar kind="import-input" label="图片拆解输入" class="canvas-node-bar--embedded">
+                          <CanvasNodeAction v-if="canvasImportToolInbound(c).length || canvasImportToolSelectedMedia(c).length" icon="grid-cut" tone="primary" :label="canvasImportToolInbound(c).length ? '开始拆解' : '连接并拆解'" :disabled="(canvasImportToolInbound(c).length || canvasImportToolSelectedMedia(c).length) > 1" @click.stop="runImportFromSelectedMedia(c)" />
+                          <CanvasNodeAction icon="upload" :label="canvasImportToolInbound(c).length ? '更换图片' : canvasImportToolSelectedMedia(c).length ? '上传其他图片' : '上传图片'" @click.stop="pickCanvasImportToolFile(c)" />
+                        </CanvasNodeBar>
                       </div>
                     </div>
-                    <div v-if="!importToolRunning(c)" class="cit-secondary" @pointerdown.stop>
-                      <button type="button" class="cit-link" :disabled="importToolRunning(c)" @click.stop="requestImportPageAssets(c)">网页素材</button>
-                      <button type="button" class="cit-link" :disabled="importToolRunning(c)" @click.stop="requestImportRegionScreenshot(c)">区域截图兜底</button>
-                    </div>
+                    <CanvasNodeBar v-if="!importToolRunning(c)" kind="import-source" label="其他拆解来源" class="canvas-node-bar--embedded" @pointerdown.stop>
+                      <CanvasNodeAction icon="globe" label="网页素材" @click.stop="requestImportPageAssets(c)" />
+                      <CanvasNodeAction icon="frame" label="区域截图兜底" @click.stop="requestImportRegionScreenshot(c)" />
+                    </CanvasNodeBar>
                     <div v-if="c.resultCardIds?.length" class="cit-result" @pointerdown.stop>
                       <span>已拆解 {{ c.resultCardIds.length }} 个节点</span>
                       <small class="cit-result-note">按完整语义对象裁出矩形区域；透明主体请先选中结果再抠图</small>
-                      <div class="cit-result-actions">
-                        <button type="button" class="cit-btn" @click.stop="selectCanvasImportResults(c)">选中结果</button>
-                        <button type="button" class="cit-btn" :disabled="!canvasImportMattingTargets(c).length" @click.stop="canvasImportToolMatting(c)">抠图</button>
-                        <button type="button" class="cit-btn" :disabled="!canvasImportBgCompleteCandidates(c).length" @click.stop="canvasImportToolBgComplete(c)">背景补齐</button>
-                        <button type="button" class="cit-btn" @click.stop="canvasImportToolExport(c)">导出切图包</button>
-                      </div>
+                      <CanvasNodeBar kind="import-results" label="拆解结果操作" class="canvas-node-bar--embedded">
+                        <CanvasNodeAction icon="check" label="选中结果" @click.stop="selectCanvasImportResults(c)" />
+                        <CanvasNodeAction icon="wand" label="抠图" :disabled="!canvasImportMattingTargets(c).length" @click.stop="canvasImportToolMatting(c)" />
+                        <CanvasNodeAction icon="image" label="背景补齐" :disabled="!canvasImportBgCompleteCandidates(c).length" @click.stop="canvasImportToolBgComplete(c)" />
+                        <CanvasNodeAction icon="download" label="导出切图包" @click.stop="canvasImportToolExport(c)" />
+                      </CanvasNodeBar>
                     </div>
                     <div v-if="canvasImportMattingPending && canvasImportMattingPending.toolId === c.id" class="cit-matting" @pointerdown.stop>
                       <div class="cit-matting-head">
@@ -722,10 +705,10 @@
                         <span class="cit-matting-meta">{{ canvasImportMattingPending.modelLabel }} · {{ canvasImportMattingPending.count }} 张 · 预计 {{ canvasImportMattingPending.estimatedCredits || 0 }} 积分</span>
                       </div>
                       <p class="cit-matting-note">将调用 SAM3 语义分割，为选中结果生成透明 PNG；原结果不会被覆盖。</p>
-                      <div class="cit-matting-actions">
-                        <button type="button" class="cit-btn danger" :disabled="canvasImportMattingPending.busy" @click.stop="canvasImportToolMattingCancel">取消</button>
-                        <button type="button" class="cit-btn primary" :disabled="canvasImportMattingPending.busy" @click.stop="canvasImportToolMattingConfirm(c)">{{ canvasImportMattingPending.busy ? '抠图中…' : '确认抠图' }}</button>
-                      </div>
+                      <CanvasNodeBar kind="import-matting" label="确认抠图操作" class="canvas-node-bar--embedded">
+                        <CanvasNodeAction icon="close" label="取消抠图" :disabled="canvasImportMattingPending.busy" @click.stop="canvasImportToolMattingCancel" />
+                        <CanvasNodeAction icon="check" tone="primary" :label="canvasImportMattingPending.busy ? '抠图中…' : '确认抠图'" :disabled="canvasImportMattingPending.busy" @click.stop="canvasImportToolMattingConfirm(c)" />
+                      </CanvasNodeBar>
                     </div>
                   </div>
                 </template>
@@ -757,17 +740,21 @@
                         <strong>AI 描述失败</strong>
                         <span>{{ c.error || '未能生成描述，请重试' }}</span>
                         <small>任务没有继续扣费，可检查素材后重新提交</small>
-                        <div class="media-description-task-actions">
-                          <button type="button" class="secondary" @pointerdown.stop @click.stop="removeCard(c.id)">删除</button>
-                          <button type="button" class="primary" :disabled="!mediaDescriptionTaskSource(c) || isMediaDescriptionBusy(mediaDescriptionTaskSourceId(c))" @pointerdown.stop @click.stop="retryMediaDescriptionTask(c)">重新描述</button>
-                        </div>
+                        <CanvasNodeBar kind="description-retry" label="AI 描述失败操作" class="canvas-node-bar--embedded" @pointerdown.stop>
+                          <CanvasNodeAction icon="trash" label="删除描述节点" tone="danger" @click.stop="removeCard(c.id)" />
+                          <CanvasNodeAction icon="refresh" label="重新描述" tone="primary" :disabled="!mediaDescriptionTaskSource(c) || isMediaDescriptionBusy(mediaDescriptionTaskSourceId(c))" @click.stop="retryMediaDescriptionTask(c)" />
+                        </CanvasNodeBar>
                       </div>
                     </div>
                     <template v-else>
-                    <div class="prompt-card-head" title="拖动卡片">
+                    <div class="prompt-card-head" :class="{ 'is-renaming': isPromptLabelEditing(c) }" title="拖动卡片">
                       <div class="prompt-card-title">
-                        <span class="prompt-card-drag" aria-hidden="true">⠿</span>
-                        <span class="prompt-card-badge">提示词</span>
+                        <svg class="prompt-card-drag" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
+                          <circle cx="5.5" cy="4" r="1.15"/><circle cx="10.5" cy="4" r="1.15"/>
+                          <circle cx="5.5" cy="8" r="1.15"/><circle cx="10.5" cy="8" r="1.15"/>
+                          <circle cx="5.5" cy="12" r="1.15"/><circle cx="10.5" cy="12" r="1.15"/>
+                        </svg>
+                        <span class="prompt-card-type">提示词</span>
                         <span
                           v-if="!isPromptLabelEditing(c)"
                           class="prompt-card-label-display"
@@ -775,7 +762,8 @@
                           role="button"
                           tabindex="0"
                           title="双击编辑标签"
-                          aria-label="提示词自定义标签，双击编辑"
+                          :aria-label="`${c.promptLabel || '自定义标签'}，编辑提示词名称`"
+                          @pointerdown.stop
                           @dblclick.stop.prevent="startPromptLabelEdit(c)"
                           @keydown.enter.stop.prevent="startPromptLabelEdit(c)"
                           @keydown.space.stop.prevent="startPromptLabelEdit(c)"
@@ -812,8 +800,9 @@
                         class="prompt-card-ta"
                         :class="{ 'is-rich': promptRichPreviewVisible(c), 'is-readonly': !isPromptCardEditing(c) }"
                         :data-prompt-card-id="c.id"
-                                                  :readonly="!isPromptCardEditing(c)"
-                         :tabindex="isPromptCardEditing(c) ? 0 : -1"
+                        aria-label="提示词内容"
+                        :readonly="!isPromptCardEditing(c)"
+                        :tabindex="isPromptCardEditing(c) ? 0 : -1"
                         :value="c.promptText || ''"
                         :placeholder="isVideoPromptCard(c) ? '描述画面，输入 @ 指定参考图或视频…' : '描述画面，输入 @ 指定参考图…'"
                         @input="onPromptCardText(c, $event)"
@@ -854,159 +843,6 @@
                       </div>
                     </div>
 
-                    <div class="prompt-card-controlbar" role="group" aria-label="节点控制条">
-                      <div class="prompt-card-output-switch" role="group" aria-label="生成类型">
-                        <button type="button" :class="{ active: !isVideoPromptCard(c) }" :aria-pressed="!isVideoPromptCard(c)" @pointerdown.stop @click.stop="setPromptCardOutputKind(c, 'image')">图片</button>
-                        <button type="button" :class="{ active: isVideoPromptCard(c) }" :aria-pressed="isVideoPromptCard(c)" @pointerdown.stop @click.stop="setPromptCardOutputKind(c, 'video')">视频</button>
-                      </div>
-                    <div class="prompt-card-strip prompt-params-collapse" role="group" aria-label="生成参数" @pointerdown.stop>
-                      <div class="pc-dd pc-dd-params" :class="{ open: promptDdKey === ddKey(c.id, 'params') }" @keydown.esc.stop="closePromptDd()">
-                        <button
-                          type="button"
-                          class="pc-chip pc-params-trigger"
-                          aria-haspopup="dialog"
-                          :aria-expanded="promptDdKey === ddKey(c.id, 'params')"
-                          :aria-controls="`prompt-params-${c.id}`"
-                          :title="promptCardParamsSummary(c)"
-                          @click.stop="togglePromptDd(c.id, 'params')"
-                        >
-                          <span class="pc-params-icon" aria-hidden="true"><i></i><i></i><i></i></span>
-                          <span class="pc-params-trigger-copy"><strong>参数</strong><small>{{ promptCardParamsSummary(c) }}</small></span>
-                          <span class="pc-params-chevron" aria-hidden="true"></span>
-                        </button>
-
-                        <div
-                          v-if="promptDdKey === ddKey(c.id, 'params')"
-                          :id="`prompt-params-${c.id}`"
-                          class="pc-dd-menu pc-params-menu"
-                          role="dialog"
-                          aria-label="生成参数设置"
-                          @pointerdown.stop
-                        >
-                          <div class="pc-params-head"><strong>生成参数</strong><button type="button" aria-label="收起参数" @click.stop="closePromptDd()">×</button></div>
-
-                          <section class="pc-param-group pc-param-group-model">
-                            <span class="pc-param-label">模型</span>
-                            <div class="pc-param-options pc-param-model-options">
-                              <button
-                                v-for="m in promptCardModels(c)"
-                                :key="m.id"
-                                type="button"
-                                :class="{ on: promptCardModelId(c) === m.id }"
-                                :title="resolveCatalogModelLabel(m.id, models)"
-                                @click.stop="setPromptCardField(c, 'modelId', m.id, { close: false })"
-                              >
-                                <img v-if="modelIconPath(m.id, m)" :src="modelIconPath(m.id, m)" alt="" />
-                                <span>{{ resolveCatalogModelLabel(m.id, models) }}</span>
-                              </button>
-                              <span v-if="!promptCardModels(c).length" class="pc-param-empty">暂无可用模型</span>
-                            </div>
-                          </section>
-
-                          <section v-if="promptCardSupportsQuality(c)" class="pc-param-group">
-                            <span class="pc-param-label">质量</span>
-                            <div class="pc-param-options">
-                              <button v-for="qualityKey in promptCardQualityOptions(c)" :key="qualityKey" type="button" :class="{ on: promptCardQuality(c) === qualityKey }" @click.stop="setPromptCardField(c, 'quality', qualityKey, { close: false })">{{ IMAGE_QUALITY_LABELS[qualityKey] }}</button>
-                            </div>
-                          </section>
-
-                          <section class="pc-param-group">
-                            <span class="pc-param-label">比例</span>
-                            <div v-if="!isVideoPromptCard(c) || !videoPromptFollowsSource(c)" class="pc-param-options">
-                              <button v-for="r in promptRatioOptionsFor(c)" :key="r" type="button" :class="{ on: (c.ratio || ratio) === r }" @click.stop="setPromptCardField(c, 'ratio', r, { close: false })">{{ r }}</button>
-                            </div>
-                            <span v-else class="pc-param-follow">跟随首帧</span>
-                          </section>
-
-                          <section v-if="!isVideoPromptCard(c)" class="pc-param-group">
-                            <span class="pc-param-label">张数</span>
-                            <div class="pc-param-options">
-                              <button v-for="n in countOptions" :key="n" type="button" :class="{ on: normalizeImageCount(c.cnt, cnt) === String(n) }" @click.stop="setPromptCardField(c, 'cnt', n, { close: false })">{{ n }}</button>
-                            </div>
-                          </section>
-
-                          <section v-else class="pc-param-group pc-param-duration-group">
-                            <span class="pc-param-label">时长</span>
-                            <div class="pc-param-duration">
-                              <strong>{{ promptDurationValue(c) }}s</strong>
-                              <input class="pc-duration-range" type="range" :min="promptDurationRange(c).min" :max="promptDurationRange(c).max" :step="promptDurationRange(c).step" :value="promptDurationValue(c)" :aria-label="`视频时长 ${promptDurationRange(c).min} 到 ${promptDurationRange(c).max} 秒`" @pointerdown.stop @input="setPromptDuration(c, $event.target.value)" />
-                            </div>
-                          </section>
-
-                          <section class="pc-param-group">
-                            <span class="pc-param-label">分辨率</span>
-                            <div class="pc-param-options">
-                              <button v-for="item in promptResolutionOptions(c)" :key="item.value" type="button" :class="{ on: (c.resolution || resolution) === item.value }" @click.stop="setPromptCardField(c, 'resolution', item.value, { close: false })">{{ item.label }}</button>
-                            </div>
-                          </section>
-
-                          <section v-if="isVideoPromptCard(c) && videoPromptSupportsAudio(c)" class="pc-param-group">
-                            <span class="pc-param-label">音频</span>
-                            <div class="pc-param-options">
-                              <button type="button" :class="{ on: c.generateAudio !== false }" @click.stop="setPromptCardField(c, 'generateAudio', c.generateAudio === false, { close: false })">{{ c.generateAudio === false ? '关闭' : '开启' }}</button>
-                            </div>
-                          </section>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div v-if="inboundInfoPreviewOf(c.id).length" class="prompt-card-info-links" @pointerdown.stop>
-                      <span class="prompt-card-info-links-lab">信息</span>
-                      <button
-                        v-for="item in inboundInfoPreviewOf(c.id)"
-                        :key="item.linkId"
-                        type="button"
-                        class="prompt-card-info-link"
-                        :title="item.text || item.title || '产品信息'"
-                        @click.stop="removeInboundLink(item.linkId, c.id)"
-                      >
-                        <strong>{{ item.title || '自由信息' }}</strong>
-                        <span>×</span>
-                      </button>
-                    </div>
-
-                    <button type="button" class="prompt-card-gen" @pointerdown.stop @click.stop="closePromptDd(); generateFromPromptCard(c)">
-                      <span class="prompt-card-gen-copy"><b>{{ isVideoPromptCard(c) ? '生成视频' : '生成' }}</b><small v-if="promptCardBillingNumber(c)">+{{ promptCardBillingNumber(c) }}</small><small v-else-if="promptCardBillingStateLabel(c)" class="is-state">{{ promptCardBillingStateLabel(c) }}</small></span>
-                    </button>
-                    </div>
-                    <div
-                      v-if="inboundPreviewOf(c.id).length || inboundVideoPreviewOf(c.id).length"
-                      class="prompt-card-reference-orb"
-                      role="group"
-                      :aria-label="`参考素材，共 ${inboundPreviewOf(c.id).length + inboundVideoPreviewOf(c.id).length} 项`"
-                      @pointerdown.stop
-                    >
-                      <span class="prompt-card-refs-lab">参考</span>
-                      <div class="prompt-card-refs-rail">
-                        <button
-                          v-for="item in inboundPreviewOf(c.id)"
-                          :key="item.linkId"
-                          type="button"
-                          class="prompt-card-ref-thumb"
-                          :class="{ mentioned: promptMentionsOf(c).includes(item.index - 1) }"
-                          :title="'图' + item.index + ' · 点击移除'"
-                          :aria-label="'移除参考图 ' + item.index"
-                          @click.stop="removeInboundLink(item.linkId, c.id)"
-                        >
-                          <img v-if="item.url" :src="item.url" alt="" @error="onPromptReferenceImageError(item)" />
-                          <span v-else class="prompt-card-ref-ph">{{ item.index }}</span>
-                          <i class="prompt-card-ref-idx">{{ item.index }}</i>
-                        </button>
-                        <button
-                          v-for="item in inboundVideoPreviewOf(c.id)"
-                          :key="item.linkId"
-                          type="button"
-                          class="prompt-card-ref-thumb video"
-                          :title="'参考视频 ' + item.index + ' · 点击移除'"
-                          :aria-label="'移除参考视频 ' + item.index"
-                          @click.stop="removeInboundLink(item.linkId, c.id)"
-                        >
-                          <video v-if="item.url" :src="item.url" muted preload="metadata"></video>
-                          <span v-else class="prompt-card-ref-ph">V</span>
-                          <i class="prompt-card-ref-idx">{{ item.index }}</i>
-                        </button>
-                      </div>
-                    </div>
                     </template>
                   </div>
                 </template>
@@ -1086,12 +922,10 @@
                         @pointerdown.stop
                         @wheel.stop
                       ></textarea>
-                      <div class="info-field-actions">
-                        <button type="button" class="info-field-add" @mousedown.prevent @click.stop="openInfoFieldMenu(c)">
-                          <span aria-hidden="true">＋</span> 添加字段 <kbd>@</kbd>
-                        </button>
-                        <span v-if="c.infoFields && c.infoFields.length">{{ c.infoFields.length }} 项</span>
-                      </div>
+                      <CanvasNodeBar kind="info-fields" label="信息字段操作" class="canvas-node-bar--embedded info-fields-bar">
+                        <CanvasNodeAction icon="plus" label="添加字段" detail="也可以输入 @" size="label" :aria-expanded="isInfoFieldMenuOpen(c)" @mousedown.prevent @click.stop="openInfoFieldMenu(c)">添加字段</CanvasNodeAction>
+                        <span v-if="c.infoFields && c.infoFields.length" class="node-bar-count">{{ c.infoFields.length }} 项</span>
+                      </CanvasNodeBar>
                       <div
                         v-if="isInfoFieldMenuOpen(c)"
                         class="info-field-menu"
@@ -1126,7 +960,9 @@
                       <span class="canvas-blank-upload-icon"><svg aria-hidden="true"><use href="#wc-icon-upload" /></svg></span>
                       <strong>待上传媒体</strong>
                       <small v-if="c.error">{{ c.error }}</small>
-                      <button type="button" @pointerdown.stop @click.stop="openBlankCanvasUpload(c)">上传媒体</button>
+                      <CanvasNodeBar kind="upload-inline" label="媒体待上传" class="canvas-node-bar--embedded" @pointerdown.stop>
+                        <CanvasNodeAction icon="upload" label="上传媒体" size="label" tone="primary" @click.stop="openBlankCanvasUpload(c)">上传媒体</CanvasNodeAction>
+                      </CanvasNodeBar>
                     </div>
                   </div>
                 </template>
@@ -1155,18 +991,9 @@
                     @ended="stopVideoWindowPlayback(c.id)"
                     @error="onCanvasCardVideoError(c)"
                   ></video>
-                  <button
-                    v-if="c.url && !c._mediaBroken && !isVideoWindowPlaying(c.id)"
-                    type="button"
-                    class="canvas-video-window-play"
-                    title="在画布节点内播放"
-                    aria-label="窗口播放"
-                    @pointerdown.stop
-                    @click.stop="playVideoInWindow(c)"
-                  >
-                    <svg aria-hidden="true"><use href="#wc-icon-play" /></svg>
-                    <span>窗口播放</span>
-                  </button>
+                  <CanvasNodeBar v-if="c.url && !c._mediaBroken && !isVideoWindowPlaying(c.id)" kind="video-playback" label="视频窗口播放" class="canvas-node-bar--embedded video-playback-bar" @pointerdown.stop>
+                    <CanvasNodeAction icon="play" label="窗口播放" detail="在画布节点内播放" tone="primary" @click.stop="playVideoInWindow(c)" />
+                  </CanvasNodeBar>
                   <div class="wc-preview canvas-video-fallback" v-if="!c.url || c._mediaBroken">
                     <div v-if="c.loading" class="wc-loading-wrap"><DotMatrixLoader :color="canvasLoadingDotColor" :cellSize="10" :gap="2" :dotSize="3" /></div>
                     <div v-else class="wc-err">
@@ -1176,15 +1003,15 @@
                       <small>{{ c._source === 'video-generate' ? '可从节点工具栏重新生成或删除' : '可从节点工具栏删除' }}</small>
                     </div>
                   </div>
-                  <span v-if="c.loading" class="canvas-video-uploading">{{ videoGenerationBusyLabel(c) }}</span>
+                  <span v-if="c.loading" class="canvas-video-uploading">{{ isDesktopStudio && c._uploading ? '正在保存到本机…' : videoGenerationBusyLabel(c) }}</span>
                   <button
                     v-if="c._uploadError && c.url"
                     type="button"
                     class="canvas-media-upload-error"
-                    title="重新上传到云端"
+                    :title="isDesktopStudio ? c._uploadError : '重新上传到云端'"
                     @pointerdown.stop
                     @click.stop="retryCanvasMediaUpload(c)"
-                  >上传失败，点击重试</button>
+                  >{{ isDesktopStudio ? '本机保存失败，点击重试' : '上传失败，点击重试' }}</button>
                 </template>
                 <template v-else>
                   <img
@@ -1219,136 +1046,197 @@
                     v-if="c._uploadError && c.url"
                     type="button"
                     class="canvas-media-upload-error"
-                    title="重新上传到云端"
+                    :title="isDesktopStudio ? c._uploadError : '重新上传到云端'"
                     @pointerdown.stop
                     @click.stop="retryCanvasMediaUpload(c)"
-                  >上传失败，点击重试</button>
+                  >{{ isDesktopStudio ? '本机保存失败，点击重试' : '上传失败，点击重试' }}</button>
                 </template>
-                <button type="button" class="canvas-link-handle out" :title="isVideoCard(c) ? '拖出视频链接（松在空白处创建视频提示词）' : (isInfoCard(c) ? '拖到提示词卡，输出完整文本' : (isSeedreamOperationCard(c) ? '拖出 Seedream 结果链接' : '拖出链接（松在空白处可生成提示词卡）'))" @pointerdown.stop="onLinkHandlePointerDown($event, c, 'out')"></button>
-                <button v-if="!isInfoCard(c)" type="button" class="canvas-link-handle in" title="作为链接目标" @pointerdown.stop="onLinkHandlePointerDown($event, c, 'in')"></button>
+                <button type="button" class="canvas-link-handle out" :title="isVideoCard(c) ? '拖出视频链接（松在空白处创建视频提示词）' : (isInfoCard(c) ? '拖到提示词卡，输出完整文本' : (isSeedreamOperationCard(c) ? '拖出 Seedream 结果链接' : '拖出链接（松在空白处可生成提示词卡）'))" @pointerdown.stop="onLinkHandlePointerDown($event, c, 'out')">
+                  <span class="canvas-link-handle-hit-area" aria-hidden="true"></span>
+                </button>
+                <button v-if="!isInfoCard(c)" type="button" class="canvas-link-handle in" title="作为链接目标" @pointerdown.stop="onLinkHandlePointerDown($event, c, 'in')">
+                  <span class="canvas-link-handle-hit-area" aria-hidden="true"></span>
+                </button>
                 <button
                   type="button"
                   class="canvas-node-resize-handle"
-                  title="拖动自由调整宽高；双击恢复默认尺寸"
+                  title="拖动调整宽高，双击恢复自适应比例"
                   aria-label="调整节点宽度和高度"
+                  aria-keyshortcuts="Home"
                   @pointerdown.stop.prevent="startCanvasCardResize($event, c)"
                   @dblclick.stop.prevent="resetCanvasCardSize(c)"
                   @keydown="onCanvasCardResizeKeydown($event, c)"
-                ><span aria-hidden="true"></span></button>
+                ></button>
               </div>
             </div>
-            <div
-              v-if="
-                activeCard &&
-                activeToolbarStyle &&
-                !showCanvasMultiBar &&
-                !(isInfoCard(activeCard) && isInfoFieldMenuOpen(activeCard))
-              "
-              class="wc-toolbar wc-toolbar-float"
-              ref="activeToolbarEl"
-              :class="{ show: toolbarVisible }"
-              :style="activeToolbarStyle"
-              @pointerdown.stop
-              @pointerup.stop
-              @wheel.stop.prevent
-              @dblclick.stop
-            >
-              <template v-if="isSeedreamOperationCard(activeCard)">
-                <button type="button" class="wc-tool accent" title="执行 Seedream 操作" aria-label="执行 Seedream 操作" :disabled="seedreamOperationBusy(activeCard) || !seedreamOperationCanRun(activeCard)" @click.stop="runSeedreamOperation(activeCard)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-play" /></svg></span><span class="wc-tool-label">{{ seedreamOperationBusy(activeCard) ? '处理中' : '执行' }}</span>
-                </button>
-                <button type="button" class="wc-tool" title="删除 Seedream 操作卡" aria-label="删除 Seedream 操作卡" @click.stop="removeCard(activeCard.id)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-trash" /></svg></span><span class="wc-tool-label">删除</span>
-                </button>
-              </template>
-              <template v-else-if="isPromptCard(activeCard)">
-                <!-- 单卡「生成」只保留卡内主按钮，避免与 prompt-card-gen 重复 -->
-                <button v-if="pickedPromptCount > 1" type="button" class="wc-tool accent" title="批量生成已选提示词卡" aria-label="批量生成已选提示词卡" @click.stop="generateFromPickedPromptCards">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-sparkles" /></svg></span><span class="wc-tool-label">批量{{ pickedPromptCount }}</span>
-                </button>
-                <button type="button" class="wc-tool" title="再从相同参考开一张提示词卡" aria-label="再从相同参考开一张提示词卡" @click.stop="forkMoreFromPromptCard(activeCard)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-copy-plus" /></svg></span><span class="wc-tool-label">再开</span>
-                </button>
+             <div
+               v-if="activeCard && activeToolbarStyle && !showCanvasMultiBar && !(isInfoCard(activeCard) && isInfoFieldMenuOpen(activeCard))"
+               ref="activeToolbarEl"
+               class="wc-toolbar-float"
+               data-canvas-bar-anchor
+               :data-anchor-id="activeCard.id"
+               :class="{ show: toolbarVisible }"
+               :style="activeToolbarStyle"
+               @pointerdown.stop
+               @pointerup.stop
+               @wheel.stop
+               @dblclick.stop
+             >
+               <CanvasNodeBar :kind="selectedNodeBarKind" :label="selectedNodeBarLabel" class="canvas-primary-bar">
+                 <template v-if="isPromptCard(activeCard)">
+                   <template v-if="!mediaDescriptionTaskRunning(activeCard) && !mediaDescriptionTaskFailed(activeCard)">
+                     <CanvasNodeAction icon="image" label="图片模式" :aria-pressed="!isVideoPromptCard(activeCard)" @click.stop="setPromptCardOutputKind(activeCard, 'image')" />
+                     <CanvasNodeAction icon="video-prompt" label="视频模式" :aria-pressed="isVideoPromptCard(activeCard)" @click.stop="setPromptCardOutputKind(activeCard, 'video')" />
+                     <CanvasNodeAction
+                       icon="sliders"
+                       label="生成参数"
+                       class="canvas-prompt-settings-trigger"
+                       :detail="promptCardParamsSummary(activeCard)"
+                       aria-haspopup="dialog"
+                       :aria-expanded="promptParamsOpen"
+                       :aria-controls="promptParamsOpen ? `prompt-params-${activeCard.id}` : undefined"
+                       @click.stop="togglePromptDd(activeCard.id, 'params', $event.currentTarget)"
+                     />
+                     <CanvasNodeAction
+                       icon="sparkles"
+                       tone="primary"
+                       :label="isVideoPromptCard(activeCard) ? '生成视频' : '生成图片'"
+                       :detail="promptCardBillingNumber(activeCard) ? `+${promptCardBillingNumber(activeCard)} 积分` : promptCardBillingStateLabel(activeCard)"
+                       @click.stop="closePromptDd(); generateFromPromptCard(activeCard)"
+                     />
+                     <CanvasNodeAction icon="copy-plus" label="再开提示词卡" detail="使用相同的参考素材" @click.stop="forkMoreFromPromptCard(activeCard)" />
+                   </template>
+                   <CanvasNodeAction icon="trash" label="删除提示词卡" tone="danger" @click.stop="removeCard(activeCard.id)" />
+                 </template>
+                 <template v-else-if="isSeedreamOperationCard(activeCard)">
+                   <CanvasNodeAction icon="play" tone="primary" :label="seedreamOperationBusy(activeCard) ? '处理中…' : '执行 Seedream 操作'" :disabled="seedreamOperationBusy(activeCard) || !seedreamOperationCanRun(activeCard)" @click.stop="runSeedreamOperation(activeCard)" />
+                   <CanvasNodeAction icon="trash" label="删除 Seedream 操作卡" tone="danger" @click.stop="removeCard(activeCard.id)" />
+                 </template>
+                 <template v-else-if="isInfoCard(activeCard)">
+                   <span class="node-bar-caption">拖右侧接点连接提示词</span>
+                   <CanvasNodeAction icon="trash" label="删除产品信息" tone="danger" @click.stop="removeCard(activeCard.id)" />
+                 </template>
+                 <template v-else-if="activeCard._blankUpload && isMediaCard(activeCard)">
+                   <CanvasNodeAction icon="upload" label="上传媒体" detail="上传图片或视频" tone="primary" @click.stop="openBlankCanvasUpload(activeCard)" />
+                   <CanvasNodeAction icon="trash" label="删除媒体卡" tone="danger" @click.stop="removeCard(activeCard.id)" />
+                 </template>
+                 <template v-else-if="isVideoCard(activeCard)">
+                   <CanvasNodeAction icon="wand" tone="primary" :label="isMediaDescriptionBusy(activeCard.id) ? '描述中…' : 'AI 描述视频'" :detail="billingCompact(mediaDescriptionBillingPreview)" :disabled="!activeCard.url || activeCard.loading || !mediaDescriptionModel || isMediaDescriptionBusy(activeCard.id)" @click.stop="describeMediaToPrompt(activeCard)" />
+                   <CanvasNodeAction icon="layers" label="深度转译" detail="生成深度图或姿态骨架控制视频" :disabled="!activeCard.url || activeCard.loading" @click.stop="openDepthStudio(activeCard)" />
+                   <CanvasNodeAction icon="fullscreen" label="全屏观看" :disabled="!activeCard.url || activeCard.loading" @click.stop="fullscreenVideoCard(activeCard)" />
+                   <CanvasNodeAction icon="download" label="下载视频" :disabled="!activeCard.url || activeCard.loading" @click.stop="downloadCard(activeCard)" />
+                   <CanvasNodeAction icon="trash" label="删除视频节点" tone="danger" @click.stop="removeCard(activeCard.id)" />
+                 </template>
+                 <template v-else-if="isImageNode(activeCard)">
+                   <CanvasNodeAction v-if="isDesktopStudio" icon="info" label="信息" tone="primary" aria-haspopup="dialog" :disabled="!activeCard.url || activeCard.loading" @click.stop="openCanvasImageInfo(activeCard)" />
+                    <CanvasNodeAction v-else icon="play" label="从此生成" tone="primary" @click.stop="generateFromCard(activeCard)" />
+                   <CanvasNodeAction
+                     icon="wand"
+                     :label="isMediaDescriptionBusy(activeCard.id) ? '描述中…' : 'AI 描述'"
+                     :detail="billingCompact(mediaDescriptionBillingPreview)"
+                     aria-label="AI 描述图片"
+                     :disabled="isMediaDescriptionBusy(activeCard.id) || !mediaDescriptionModel || !activeCard.url || activeCard.loading"
+                     @click.stop="describeMediaToPrompt(activeCard)"
+                   />
+                   <CanvasNodeAction
+                     v-if="activeCard._req || activeCard.generationParams"
+                     icon="refresh"
+                     label="重新生成"
+                     detail="使用原参数重新生成到新节点"
+                     @click.stop="regenerateCard(activeCard)"
+                   />
+                   <CanvasNodeAction icon="edit" label="AI 编辑" tone="primary" :disabled="!activeCard.url || activeCard.loading" @click.stop="openCanvasAiEdit(activeCard)" />
+                   <CanvasNodeAction icon="download" label="下载" @click.stop="viewCard(activeCard)" />
+                   <CanvasNodeAction v-if="cardSegPack(activeCard).psd" icon="layout" label="下载本组 PSD" tone="primary" @click.stop="downloadSegPack(activeCard, 'psd')" />
+                   <CanvasNodeAction v-if="cardSegPack(activeCard).zip" icon="file" label="下载本组 ZIP" @click.stop="downloadSegPack(activeCard, 'zip')" />
+                   <CanvasNodeAction icon="upscale" label="4K超分" :disabled="activeCard.loading" @click.stop="upscaleCard(activeCard)" />
+                   <CanvasNodeAction icon="trash" label="删除" aria-label="删除图片卡" tone="danger" @click.stop="removeCard(activeCard.id)" />
+                 </template>
+                 <CanvasNodeAction v-else icon="trash" label="删除节点" tone="danger" @click.stop="removeCard(activeCard.id)" />
+               </CanvasNodeBar>
+               <CanvasReferenceBar
+                 v-if="promptToolbarHasReferences"
+                 :images="inboundPreviewOf(activeCard.id)"
+                 :videos="inboundVideoPreviewOf(activeCard.id)"
+                 :info="inboundInfoPreviewOf(activeCard.id)"
+                 :mentioned="promptMentionsOf(activeCard)"
+                 @remove="removeInboundLink($event, activeCard.id)"
+                 @image-error="onPromptReferenceImageError"
+               />
+             </div>
+             <template v-if="promptParamsOpen">
+               <Teleport v-if="!isVideoPromptCard(activeCard)" to="body">
+                 <CanvasImageSettings
+                   :id="`prompt-params-${activeCard.id}`"
+                   :anchor="promptParamsAnchor"
+                   :viewport="canvasViewport"
+                   :settings="promptImageSettings(activeCard)"
+                   :models="promptCardModels(activeCard).map(m => ({ id: m.id, label: resolveCatalogModelLabel(m.id, models), icon: modelIconPath(m.id, m) }))"
+                   :model-id="promptCardModelId(activeCard)"
+                   @change="(field, value) => setPromptImageSetting(activeCard, field, value)"
+                   @size="applyPromptImageDimensions(activeCard, $event)"
+                   @close="closePromptDd({ returnFocus: true })"
+                 />
+               </Teleport>
+               <CanvasVideoSettings
+                 v-else
+                 :id="`prompt-params-${activeCard.id}`"
+                 :anchor="promptParamsAnchor"
+                 :viewport="canvasViewport"
+                 label="生成参数设置"
+                 @close="closePromptDd({ returnFocus: true })"
+               >
+                 <div class="pc-params-head"><strong>生成参数</strong><button type="button" aria-label="收起参数" @click.stop="closePromptDd({ returnFocus: true })">×</button></div>
 
-                <button type="button" class="wc-tool danger" title="删除" aria-label="删除提示词卡" @click.stop="removeCard(activeCard.id)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-trash" /></svg></span><span class="wc-tool-label">删除</span>
-                </button>
-              </template>
-              <template v-else-if="isInfoCard(activeCard)">
-                <span class="wc-toolbar-note">拖右侧蓝点连接提示词</span>
-                <button type="button" class="wc-tool danger" title="删除产品信息" aria-label="删除产品信息" @click.stop="removeCard(activeCard.id)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-trash" /></svg></span><span class="wc-tool-label">删除</span>
-                </button>
-              </template>
-              <template v-else-if="activeCard._blankUpload && isMediaCard(activeCard)">
-                <button type="button" class="wc-tool accent" title="上传图片或视频" aria-label="上传媒体" @click.stop="openBlankCanvasUpload(activeCard)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-upload" /></svg></span><span class="wc-tool-label">上传媒体</span>
-                </button>
-                <button type="button" class="wc-tool danger" title="删除媒体卡" aria-label="删除媒体卡" @click.stop="removeCard(activeCard.id)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-trash" /></svg></span><span class="wc-tool-label">删除</span>
-                </button>
-              </template>
-              <template v-else-if="isVideoCard(activeCard)">
-                <button type="button" class="wc-tool accent has-billing" title="使用 AI 分析视频并生成可编辑提示词" aria-label="AI 描述视频" :disabled="!activeCard.url || activeCard.loading || !mediaDescriptionModel || isMediaDescriptionBusy(activeCard.id)" @click.stop="describeMediaToPrompt(activeCard)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-wand" /></svg></span><span class="wc-tool-label">{{ isMediaDescriptionBusy(activeCard.id) ? '描述中' : 'AI 描述' }}</span><em class="wc-tool-billing">{{ billingCompact(mediaDescriptionBillingPreview) }}</em>
-                </button>
-                <button type="button" class="wc-tool" title="深度转译：生成黑白深度图/姿态骨架控制视频" aria-label="深度转译" :disabled="!activeCard.url || activeCard.loading" @click.stop="openDepthStudio(activeCard)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-layers" /></svg></span><span class="wc-tool-label">深度转译</span>
-                </button>
-                <button type="button" class="wc-tool" title="全屏观看" aria-label="全屏观看" :disabled="!activeCard.url || activeCard.loading" @click.stop="fullscreenVideoCard(activeCard)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-fullscreen" /></svg></span><span class="wc-tool-label">全屏</span>
-                </button>
-                <button type="button" class="wc-tool" title="下载视频" aria-label="下载视频" :disabled="!activeCard.url || activeCard.loading" @click.stop="downloadCard(activeCard)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-download" /></svg></span><span class="wc-tool-label">下载</span>
-                </button>
-                <button type="button" class="wc-tool danger" title="删除视频节点" aria-label="删除视频节点" @click.stop="removeCard(activeCard.id)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-trash" /></svg></span><span class="wc-tool-label">删除</span>
-                </button>
-              </template>
-              <template v-else>
-                <button type="button" class="wc-tool accent" title="从此生成" aria-label="从此生成" @click.stop="generateFromCard(activeCard)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-play" /></svg></span><span class="wc-tool-label">从此生成</span>
-                </button>
-                <button type="button" class="wc-tool reverse has-billing" title="使用 AI 分析图片并生成可编辑提示词" aria-label="AI 描述图片" :disabled="isMediaDescriptionBusy(activeCard.id) || !mediaDescriptionModel || !activeCard.url || activeCard.loading" @click.stop="describeMediaToPrompt(activeCard)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-wand" /></svg></span><span class="wc-tool-label">{{ isMediaDescriptionBusy(activeCard.id) ? '描述中' : 'AI 描述' }}</span><em class="wc-tool-billing">{{ billingCompact(mediaDescriptionBillingPreview) }}</em>
-                </button>
-                <button v-if="activeCard._req || activeCard.generationParams" type="button" class="wc-tool" title="使用原参数重新生成到新节点" aria-label="使用原参数重新生成到新节点" @click.stop="regenerateCard(activeCard)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-refresh" /></svg></span><span class="wc-tool-label">重生成</span>
-                </button>
-                <button type="button" class="wc-tool accent" title="AI 编辑" aria-label="AI 编辑" :disabled="!activeCard.url || activeCard.loading" @click.stop="openCanvasAiEdit(activeCard)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-edit" /></svg></span><span class="wc-tool-label">AI编辑</span>
-                </button>
-                <button type="button" class="wc-tool" title="下载" aria-label="下载" @click.stop="viewCard(activeCard)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-download" /></svg></span><span class="wc-tool-label">下载</span>
-                </button>
-                <button
-                  v-if="cardSegPack(activeCard).psd"
-                  type="button"
-                  class="wc-tool accent"
-                  title="下载本组 PSD（可反复）"
-                  aria-label="下载本组 PSD"
-                  @click.stop="downloadSegPack(activeCard, 'psd')"
-                >
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-file" /></svg></span><span class="wc-tool-label">PSD</span>
-                </button>
-                <button
-                  v-if="cardSegPack(activeCard).zip"
-                  type="button"
-                  class="wc-tool"
-                  title="下载本组 ZIP（可反复）"
-                  aria-label="下载本组 ZIP"
-                  @click.stop="downloadSegPack(activeCard, 'zip')"
-                >
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-file" /></svg></span><span class="wc-tool-label">ZIP</span>
-                </button>
-                <button type="button" class="wc-tool" title="4K超分" aria-label="4K超分" :disabled="activeCard.loading" @click.stop="upscaleCard(activeCard)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-upscale" /></svg></span><span class="wc-tool-label">4K超分</span>
-                </button>
-                <button type="button" class="wc-tool danger" title="删除" aria-label="删除图片卡" @click.stop="removeCard(activeCard.id)">
-                  <span class="wc-tool-glyph" aria-hidden="true"><svg><use href="#wc-icon-trash" /></svg></span><span class="wc-tool-label">删除</span>
-                </button>
-              </template>
-            </div>
+                 <section class="pc-param-group pc-param-group-model">
+                   <span class="pc-param-label">模型</span>
+                   <div class="pc-param-options pc-param-model-options">
+                     <button
+                       v-for="m in promptCardModels(activeCard)"
+                       :key="m.id"
+                       type="button"
+                       :class="{ on: promptCardModelId(activeCard) === m.id }"
+                       :title="resolveCatalogModelLabel(m.id, models)"
+                       @click.stop="setPromptCardField(activeCard, 'modelId', m.id, { close: false })"
+                     >
+                       <img v-if="modelIconPath(m.id, m)" :src="modelIconPath(m.id, m)" alt="" />
+                       <span>{{ resolveCatalogModelLabel(m.id, models) }}</span>
+                     </button>
+                     <span v-if="!promptCardModels(activeCard).length" class="pc-param-empty">暂无可用模型</span>
+                   </div>
+                 </section>
+
+                 <section class="pc-param-group">
+                   <span class="pc-param-label">比例</span>
+                   <div v-if="!videoPromptFollowsSource(activeCard)" class="pc-param-options">
+                     <button v-for="r in promptRatioOptionsFor(activeCard)" :key="r" type="button" :class="{ on: (activeCard.ratio || ratio) === r }" @click.stop="setPromptCardField(activeCard, 'ratio', r, { close: false })">{{ r }}</button>
+                   </div>
+                   <span v-else class="pc-param-follow">跟随首帧</span>
+                 </section>
+
+                 <section class="pc-param-group pc-param-duration-group">
+                   <span class="pc-param-label">时长</span>
+                   <div class="pc-param-duration">
+                     <strong>{{ promptDurationValue(activeCard) }}s</strong>
+                     <input class="pc-duration-range" type="range" :min="promptDurationRange(activeCard).min" :max="promptDurationRange(activeCard).max" :step="promptDurationRange(activeCard).step" :value="promptDurationValue(activeCard)" :aria-label="`视频时长 ${promptDurationRange(activeCard).min} 到 ${promptDurationRange(activeCard).max} 秒`" @pointerdown.stop @input="setPromptDuration(activeCard, $event.target.value)" />
+                   </div>
+                 </section>
+
+                 <section class="pc-param-group">
+                   <span class="pc-param-label">分辨率</span>
+                   <div class="pc-param-options">
+                     <button v-for="item in promptResolutionOptions(activeCard)" :key="item.value" type="button" :class="{ on: (activeCard.resolution || resolution) === item.value }" @click.stop="setPromptCardField(activeCard, 'resolution', item.value, { close: false })">{{ item.label }}</button>
+                   </div>
+                 </section>
+
+                 <section v-if="isVideoPromptCard(activeCard) && videoPromptSupportsAudio(activeCard)" class="pc-param-group">
+                   <span class="pc-param-label">音频</span>
+                   <div class="pc-param-options">
+                     <button type="button" :class="{ on: activeCard.generateAudio !== false }" @click.stop="setPromptCardField(activeCard, 'generateAudio', activeCard.generateAudio === false, { close: false })">{{ activeCard.generateAudio === false ? '关闭' : '开启' }}</button>
+                   </div>
+                 </section>
+               </CanvasVideoSettings>
+             </template>
             <CanvasMultiBar
               v-if="showCanvasMultiBar && canvasMultiBarStyle"
               ref="canvasMultiBarEl"
@@ -1380,7 +1268,7 @@
             <div
               v-if="toolsMenuOpen"
               class="canvas-tool-panel"
-              :class="{ 'has-active-tool': !!activeToolId, 'is-cloud-tool': !!activeToolId && !!CANVAS_TOOL_DEFS.find((tool) => tool.id === activeToolId)?.server }"
+              :class="{ 'has-active-tool': !!activeToolId }"
               ref="toolsPanelEl"
               :style="toolsPanelStyle"
               @pointerdown.stop
@@ -1388,36 +1276,31 @@
               @wheel.stop
               @dblclick.stop
             >
-              <div class="ctp-control-row">
-                <strong class="ctp-control-title">{{ toolsPanelTitle }}</strong>
-                <div class="ctp-control-scroll" role="toolbar" :aria-label="toolsPanelTitle">
-                  <template v-for="t in toolsMenuItems" :key="t.id">
-                    <div v-if="t.groupedTools" class="ctp-control-group" :class="{ active: canvasToolMenuItemActive(t) }">
-                      <svg aria-hidden="true"><use href="#wc-icon-sliders" /></svg>
-                      <CustomSelect
-                        class="ctp-control-group-select"
-                        :model-value="canvasToolMenuItemValue(t)"
-                        :options="t.options"
-                        placeholder="基础处理"
-                        aria-label="基础处理"
-                        :menu-width="176"
-                        :max-menu-height="240"
-                        compact
-                        @update:model-value="selectCanvasToolGroup"
-                      />
-                    </div>
-                    <button
-                      v-else
-                      type="button"
-                      class="ctp-control-item"
-                      :class="{ active: activeToolId === t.id, cloud: t.server }"
-                      :title="t.label"
-                      @click.stop="selectCanvasTool(t.id)"
-                    ><svg aria-hidden="true"><use :href="canvasToolIcon(t)" /></svg><span>{{ t.label }}</span></button>
-                  </template>
-                </div>
-                <button type="button" class="ctp-x" title="关闭图片工具" aria-label="关闭图片工具" @click.stop="closeToolsMenu">×</button>
-              </div>
+              <CanvasNodeBar class="ctp-control-row" kind="image-tools" :label="toolsPanelTitle">
+                <strong class="node-bar-caption">{{ toolsPanelTitle }}</strong>
+                <template v-for="t in toolsMenuItems" :key="t.id">
+                  <CustomSelect
+                    v-if="t.groupedTools"
+                    class="ctp-control-group-select node-bar-select"
+                    :model-value="canvasToolMenuItemValue(t)"
+                    :options="t.options"
+                    placeholder="基础处理"
+                    aria-label="基础处理"
+                    :menu-width="176"
+                    :max-menu-height="240"
+                    compact
+                    @update:model-value="selectCanvasToolGroup"
+                  />
+                  <CanvasNodeAction
+                    v-else
+                    :icon="canvasToolIcon(t)"
+                    :label="t.label"
+                    :aria-pressed="activeToolId === t.id"
+                    @click.stop="selectCanvasTool(t.id)"
+                  />
+                </template>
+                <CanvasNodeAction icon="close" label="关闭图片工具" @click.stop="closeToolsMenu" />
+              </CanvasNodeBar>
               <div v-if="activeToolId" class="ctp-form">
                 <div class="ctp-form-title">{{ activeToolLabel }}</div>
                 <template v-if="activeToolId==='compress' || activeToolId==='format'">
@@ -1510,51 +1393,14 @@
                   </div>
                   <p class="ctp-hint">按原图像素等分，结果按从左到右、从上到下的顺序生成到画布。</p>
                 </template>
-                <template v-else-if="activeToolId==='sam3-cut'">
-                  <div class="sam3-flow">
-                    <div class="sam3-step">0. 切分模式</div>
-                    <div class="sam3-mode" role="group" aria-label="切分模式">
-                      <button type="button" class="ctp-btn" :class="toolParams.mode!=='fine' ? 'primary' : 'ghost'" @click.stop="toolParams.mode='whole'">完整个体</button>
-                      <button type="button" class="ctp-btn" :class="toolParams.mode==='fine' ? 'primary' : 'ghost'" @click.stop="toolParams.mode='fine'">精细零件</button>
-                    </div>
-                    <p class="ctp-hint">{{ toolParams.mode==='fine' ? '精细：零件/局部 mask，适合 logo、按钮' : '完整个体：合并碎片，优先整只/整机（推荐电商主体）' }}</p>
-                    <div class="sam3-step">1. 自动语义</div>
-                    <button type="button" class="ctp-btn primary" style="width:100%" :disabled="sam3Busy || toolsBusy" @click.stop="runSam3DetectTags">
-                      {{ sam3Busy ? '识别中…' : (sam3TagList.length ? '重新识别标签' : '自动识别标签') }}
-                    </button>
-                    <div class="sam3-step" style="margin-top:10px">2. 多标签筛选</div>
-                    <div v-if="!sam3TagList.length" class="ctp-hint">先点识别；或手填整类英文如 dog / phone / earbuds</div>
-                    <div v-else class="sam3-tag-list">
-                      <label v-for="(tg, i) in sam3TagList" :key="tg.en + '-' + i" class="sam3-tag-row ctp-check">
-                        <input type="checkbox" v-model="tg.selected" />
-                        <span class="sam3-en">{{ tg.en }}</span>
-                        <span class="sam3-zh" v-if="tg.zh">{{ tg.zh }}</span>
-                      </label>
-                      <div class="sam3-tag-acts">
-                        <button type="button" class="ctp-btn ghost" @click.stop="sam3SelectAll(true)">全选</button>
-                        <button type="button" class="ctp-btn ghost" @click.stop="sam3SelectAll(false)">全不选</button>
-                      </div>
-                    </div>
-                    <label style="margin-top:8px">手填补充（仅英文）
-                      <textarea v-model="toolParams.tags" rows="2" placeholder="dog&#10;phone&#10;earbuds" style="width:100%;resize:vertical"></textarea>
-                    </label>
-                    <p class="ctp-hint">3. 「应用」→ 按标签轮调 SAM3{{ toolParams.mode==='fine' ? '' : ' + 合并碎片' }} → 画布出卡 + PSD</p>
-                  </div>
-                </template>
-                <template v-else-if="activeToolId==='layer-decompose'">
-                  <label>层数 2–4
-                    <input type="number" min="2" max="4" v-model.number="toolParams.layers" />
-                  </label>
-                  <p class="ctp-hint">Qwen 图层分解 · 单次最多 4 层 · 1024 · 自然语言排除</p>
-                </template>
-                <div class="ctp-billing" :class="{ free: activeToolBillingPreview.freeCount > 0 && activeToolBillingPreview.cost === 0 }">
-                  <span>{{ activeToolBillingTitle }}</span>
-                  <strong>{{ billingText(activeToolBillingPreview) }}</strong>
+                <div class="ctp-billing free">
+                  <span>本地工具</span>
+                  <strong>{{ billingText(localToolBillingPreview) }}</strong>
                 </div>
-                <div class="ctp-actions">
-                  <button type="button" class="ctp-btn ghost" @click.stop="activeToolId=''">收起参数</button>
-                  <button type="button" class="ctp-btn primary" :disabled="toolsBusy || (activeToolId === 'sam3-cut' && sam3Busy)" @click.stop="runActiveCanvasTool">{{ toolsBusy ? '处理中…' : (activeToolId === 'grid-split' ? ('切割 ' + (toolParams.rows * toolParams.cols) + ' 张') : '应用') }}</button>
-                </div>
+                <CanvasNodeBar kind="image-tool-apply" label="图片工具操作" class="canvas-node-bar--embedded">
+                  <CanvasNodeAction icon="close" label="收起参数" @click.stop="activeToolId=''" />
+                  <CanvasNodeAction icon="check" tone="primary" size="label" :label="toolsBusy ? '处理中…' : (activeToolId === 'grid-split' ? ('切割 ' + (toolParams.rows * toolParams.cols) + ' 张') : '应用')" :disabled="toolsBusy" @click.stop="runActiveCanvasTool">{{ toolsBusy ? '处理中…' : (activeToolId === 'grid-split' ? ('切割 ' + (toolParams.rows * toolParams.cols) + ' 张') : '应用') }}</CanvasNodeAction>
+                </CanvasNodeBar>
               </div>
             </div>
             <CanvasHud
@@ -1562,6 +1408,7 @@
               :can-redo="canvasHistoryState.canRedo"
               :zoom-pct="canvasZoomPct"
               :snap="gridSnapEnabled"
+              :prompt-info-pinned="promptInfoPinned"
               :mini-map="showCanvasMiniMap"
               :hud-style="canvasHudStyle"
               @undo="undoCanvasHistory"
@@ -1571,6 +1418,7 @@
               @fit="fitCanvas"
               @reset="resetCanvas"
               @toggle-snap="toggleGridSnap"
+              @toggle-prompt-info="togglePromptInfoPinned"
               @toggle-map="showCanvasMiniMap = !showCanvasMiniMap"
             />
             <CanvasMiniMap
@@ -1587,7 +1435,7 @@
              <div class="canvas-drop-overlay" v-if="canvasDropActive" aria-hidden="true">
               <div class="canvas-drop-panel">
                 <strong>松开即可加入画布</strong>
-                <span>静默上传 · 绑定账号 · 36 小时有效 · 图片 {{ CANVAS_MAX_IMAGES }} 张 / 视频 {{ CANVAS_MAX_VIDEOS }} 个</span>
+                <span>{{ isDesktopStudio ? '保存到本机 · 导入不上传云端' : '静默上传 · 绑定账号 · 36 小时有效' }} · 图片 {{ CANVAS_MAX_IMAGES }} 张 / 视频 {{ CANVAS_MAX_VIDEOS }} 个</span>
               </div>
             </div>
           </div>
@@ -1624,7 +1472,7 @@
       </section>
 
       <section class="page cases-page" data-page="cases">
-        <PromptLibraryView embedded :theme="theme" :on-use="applyPromptLibraryItem" />
+        <PromptLibraryView embedded :theme="theme" :default-source="isDesktopStudio ? desktopPromptSource : ''" :on-use="applyPromptLibraryItem" />
       </section>
 
       <section class="page" data-page="pricing">
@@ -1671,12 +1519,6 @@
         <div v-if="showGlobalAssistant" class="global-assistant" :class="[theme, { 'ga-fullscreen-host': assistantFullscreen }]">
           <div class="ga-panel" :class="{ 'ga-panel--drag': assistantDragOver, 'ga-fullscreen': assistantFullscreen }" @dragenter.prevent="onAssistantDragEnter" @dragover.prevent="onAssistantDragOver" @dragleave.prevent="onAssistantDragLeave" @drop.prevent="onAssistantDrop">
             <div class="ga-head">
-              <div class="ga-identity">
-                <span class="ga-logo" aria-hidden="true"><img src="/agent/lalang/expressions/happy.png?v=20260712-lalang" alt="" /></span>
-                <div class="ga-id-copy">
-                  <strong>浪浪<span v-if="lalangInstanceBadge" class="ga-inst-pill" :class="{ 'is-debug': lalangDebugMode }">{{ lalangInstanceBadge }}</span></strong>
-                </div>
-              </div>
               <div class="ga-actions">
                 <button v-if="isAdmin" type="button" class="ga-icon-btn" :class="{ 'is-preview-on': lalangCardPreviewActive }" :title="lalangCardPreviewActive ? '移除消息卡预览' : '消息卡预览 · 注入各场景示例卡'" :aria-label="lalangCardPreviewActive ? '移除消息卡预览' : '消息卡预览'" @click="toggleLalangCardPreviews">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M7 13h7"/><path d="M7 16.5h4"/></svg>
@@ -1731,14 +1573,15 @@
             <div v-if="!chatMsgs.length" class="assistant-session-presets" aria-label="会话任务预设">
               <div class="assistant-session-presets-head">
                 <div><span>新会话</span><strong>从一个想法开始</strong></div>
-                <button type="button" title="换一批任务预设" aria-label="换一批任务预设" @click="cycleAssistantPresetBatch">↻</button>
+                <button type="button" title="换一批任务预设" aria-label="换一批任务预设" :aria-disabled="isDesktopStudio && assistantPresetsLoading" @click="cycleAssistantPresetBatch">↻</button>
               </div>
-              <div class="assistant-session-presets-list">
-                <button v-for="item in visibleAssistantPresetCards" :key="item.value" type="button" class="assistant-preset-card" :class="{ on: assistantTaskPreset === item.value }" @click="applyAssistantPreset(item)">
+              <div class="assistant-session-presets-list" :aria-busy="assistantPresetsLoading">
+                <button v-for="item in visibleAssistantPresetCards" :key="item.value" type="button" class="assistant-preset-card" :class="{ on: (isDesktopStudio ? activeAssistantTaskPreset : assistantTaskPreset) === item.value, 'no-thumb': !item.image || failedPresetThumbs.has(item.value) }" :title="item.label" @click="applyAssistantPreset(item)">
                   <span class="assistant-preset-copy"><strong>{{ item.label }}</strong><small>{{ item.description }}</small></span>
-                  <img :src="item.image" alt="" @error="onPresetThumbError" />
+                  <img v-if="item.image && !failedPresetThumbs.has(item.value)" :src="item.image" alt="" decoding="async" @error="failedPresetThumbs.add(item.value)" />
                 </button>
               </div>
+              <p v-if="isDesktopStudio && (assistantPresetError || !visibleAssistantPresetCards.length)" class="assistant-preset-status" role="status">{{ assistantPresetError || '正在加载案例…' }}</p>
             </div>
             <div v-if="!chatMsgs.length" class="chat-empty">
               <h2 class="assistant-welcome-greeting" data-text="你好，我是创意智能体">你好，我是创意智能体</h2>
@@ -2124,7 +1967,7 @@
             </div>
         </div>
           </div>
-            <div v-if="showGlobalAssistant" class="assistant-asset-float" :class="{ open: assistantAssetLibraryOpen }"><SharedAssetLibrary :open="assistantAssetLibraryOpen" :items="sharedAssetLibraryItems" :busy="sharedAssetLibraryBusy" :action-busy="sharedAssetLibraryActionBusy" :error="sharedAssetLibraryError" :use-limit="Math.max(0, 5 - attachFiles.length)" :used-ids="attachFiles.map(file => String(file.assetId || ''))" title="资产库" select-label="添加到对话" :allow-video="true" @close="assistantAssetLibraryOpen = false" @select-batch="attachSharedAssetsToChat" @delete-batch="deleteSharedAssets" @preview="previewSharedAsset" /></div>
+            <div v-if="assistantAssetLibraryOpen" class="assistant-asset-float open" :style="dockFloatStyle(400)"><SharedAssetLibrary :open="assistantAssetLibraryOpen" :items="sharedAssetLibraryItems" :busy="sharedAssetLibraryBusy" :action-busy="sharedAssetLibraryActionBusy" :error="sharedAssetLibraryError" :use-limit="Math.max(0, 5 - attachFiles.length)" :used-ids="attachFiles.map(file => String(file.assetId || ''))" title="资产库" select-label="添加到对话" :allow-video="true" @close="assistantAssetLibraryOpen = false" @select-batch="attachSharedAssetsToChat" @delete-batch="deleteSharedAssets" @preview="previewSharedAsset" /></div>
         </div>
       </Teleport>
       <Teleport to="body">
@@ -2359,19 +2202,28 @@
         </div>
       </section>
     </main>
-    <nav class="dock" :class="{ 'dock-assistant-open': showGlobalAssistant }">
-      <div class="dock-tip" v-if="hoverTip">{{ hoverTip }}</div>
-      <div class="dock-account-actions">
-        <button class="d-btn checkin" @click="checkin" @mouseenter="hoverTip='签到'" @mouseleave="hoverTip=''" v-if="!checkedIn">签到</button>
-        <button class="d-btn redeem" @click="openRedeem" @mouseenter="hoverTip='卡密兑换'" @mouseleave="hoverTip=''">兑换</button>
-      </div>
-      <div class="d-sep"></div>
-      <template v-for="(d,i) in docks" :key="i"><div class="d-sep" v-if="i===2 || i===docks.length-1"></div><button class="d-btn" :class="{ on: isDockActive(i) }" @click="switchPage(i)" @mouseenter="hoverTip=pageNames[i]" @mouseleave="hoverTip=''" v-html="d"></button></template>
-      <div class="d-sep"></div>
-      <button v-if="user" type="button" class="d-btn dock-project-btn" :class="{ on: projectMenuOpen }" title="项目" aria-label="打开项目" @click.stop="toggleProjectMenu" @mouseenter="hoverTip='项目'" @mouseleave="hoverTip=''">
+    <nav ref="workbenchDock" class="dock" aria-label="工作台工具坞" data-sg-surface="soft" data-sg-track data-sg-optics :class="{ 'dock-assistant-open': showGlobalAssistant }">
+      <div class="dock-tip" v-if="hoverTip && !projectMenuOpen && !assistantAssetLibraryOpen" aria-hidden="true">{{ hoverTip }}</div>
+      <template v-if="showAccountDock">
+        <div class="dock-account-actions">
+          <button v-if="!checkedIn" type="button" class="d-btn checkin" aria-label="签到" title="签到" @click="checkin" @mouseenter="hoverTip='签到'" @mouseleave="hoverTip=''">
+            <span class="sg-legacy-label">签到</span><svg class="sg-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="14" rx="3"/><path d="M8 4v4m8-4v4M4 10h16m-12 5 2.5 2.5 5-5"/></svg>
+          </button>
+          <button type="button" class="d-btn redeem" aria-label="卡密兑换" title="卡密兑换" @click="openRedeem" @mouseenter="hoverTip='卡密兑换'" @mouseleave="hoverTip=''">
+            <span class="sg-legacy-label">兑换</span><svg class="sg-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4V7Zm10 1.5v1m0 2v1m0 2v1"/></svg>
+          </button>
+        </div>
+        <div class="d-sep" aria-hidden="true"></div>
+      </template>
+      <template v-for="{ icon, index, label, accountOnly } in visibleDockPages" :key="label">
+        <div v-if="accountOnly" class="d-sep" aria-hidden="true"></div>
+        <button type="button" class="d-btn" :class="{ on: isDockActive(index) }" :aria-current="isDockActive(index) ? 'page' : undefined" :aria-label="label" :title="label" @click="switchPage(index)" @mouseenter="hoverTip=label" @mouseleave="hoverTip=''" v-html="icon"></button>
+      </template>
+      <div v-if="isDesktopStudio || user" class="d-sep" aria-hidden="true"></div>
+      <button v-if="isDesktopStudio || user" type="button" class="d-btn dock-project-btn" :class="{ on: projectMenuOpen }" title="项目" aria-label="打开项目" :aria-expanded="projectMenuOpen" :aria-controls="projectMenuOpen ? 'dock-project-popover' : undefined" @click.stop="toggleProjectMenu" @mouseenter="hoverTip='项目'" @mouseleave="hoverTip=''">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h6l2 2h9v10h-17z"/><path d="M3.5 9h17"/></svg>
       </button>
-      <button v-if="user" type="button" class="d-btn dock-asset-btn" :class="{ on: assistantAssetLibraryOpen }" title="资产库" aria-label="打开资产库" @click.stop="openAssistantLibraryFromDock" @mouseenter="hoverTip='资产库'" @mouseleave="hoverTip=''">
+      <button v-if="isDesktopStudio || user" type="button" class="d-btn dock-asset-btn" :class="{ on: assistantAssetLibraryOpen }" title="资产库" aria-label="打开资产库" :aria-expanded="assistantAssetLibraryOpen" @click.stop="openAssistantLibraryFromDock" @mouseenter="hoverTip='资产库'" @mouseleave="hoverTip=''">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="13" height="13" rx="2"/><path d="M7.5 4h11a2 2 0 0 1 2 2v11"/><path d="m6 16 3-3 3.5 3.5"/></svg>
       </button>
     </nav>
@@ -2398,7 +2250,7 @@
 			      </div>
 			    </div>
     <div class="modal-overlay" v-if="showModal" @click.self="onModalBackdrop()">
-      <div class="modal" :class="{ 'modal-ai-edit': modalMode==='ai-edit', 'modal-upscale': modalMode==='4k' }" role="dialog" aria-modal="true" :aria-label="modalMode === 'redeem' ? '卡密兑换' : modalMode==='ai-edit' ? 'AI 编辑' : modalMode==='4k' ? '4K 超分' : '提示'">
+      <div class="modal" :class="{ 'modal-ai-edit': modalMode==='ai-edit', 'modal-ai-edit-spatial': modalMode==='ai-edit' && aiEditMode!=='full', 'modal-upscale': modalMode==='4k' }" role="dialog" aria-modal="true" :aria-label="modalMode === 'redeem' ? '卡密兑换' : modalMode==='ai-edit' ? 'AI 编辑' : modalMode==='4k' ? '4K 超分' : '提示'">
         <div class="modal-h">
           <span>{{ modalMode==='checkin' ? '🎉 签到成功' : modalMode==='redeem' ? '卡密兑换' : modalMode==='ai-edit' ? 'AI 编辑' : modalMode==='4k' ? '4K 超分' : modalMode==='chain-regen' ? '链路再生成' : modalMode==='canvas-import-delete' ? '删除图片拆解工具' : modalMode==='canvas-import-extension-install' ? '安装网页素材扩展' : '提示' }}</span>
           <button @click="onModalBackdrop()" class="modal-x">✕</button>
@@ -2496,71 +2348,77 @@
               </div>
               <div class="ai-edit-mode-block">
                 <div class="ai-edit-mode" role="group" aria-label="编辑模式">
-                  <button type="button" class="ai-edit-mode-btn" :class="{on:aiEditMode==='full'}" @click="setAiEditMode('full')">全图</button>
-                  <button type="button" class="ai-edit-mode-btn" :class="{on:aiEditMode==='brush'}" @click="setAiEditMode('brush')">涂抹</button>
-                  <button v-if="aiEditSupportsBBox" type="button" class="ai-edit-mode-btn" :class="{on:aiEditMode==='bbox'}" @click="setAiEditMode('bbox')">框选区域</button>
+                  <button type="button" class="ai-edit-mode-btn" :class="{on:aiEditMode==='full'}" :aria-pressed="aiEditMode==='full'" :disabled="aiEditBusy" @click="setAiEditMode('full')">全图</button>
+                  <button type="button" class="ai-edit-mode-btn" :class="{on:aiEditMode==='brush'}" :aria-pressed="aiEditMode==='brush'" :disabled="aiEditBusy" @click="setAiEditMode('brush')">涂抹</button>
+                  <button v-if="aiEditSupportsBBox" type="button" class="ai-edit-mode-btn" :class="{on:aiEditMode==='bbox'}" :aria-pressed="aiEditMode==='bbox'" :disabled="aiEditBusy" @click="setAiEditMode('bbox')">框选区域</button>
                 </div>
-                <p class="ai-edit-mode-hint">{{ aiEditMode==='brush' ? '仅修改橙色涂抹区域' : aiEditMode==='bbox' ? '仅修改框选区域' : '直接按指令修改整张图片' }}</p>
+                <p v-if="aiEditMode==='full'" class="ai-edit-mode-hint">直接按指令修改整张图片</p>
               </div>
-              <div v-if="aiEditMode==='bbox'" class="ai-edit-ref-workspace">
-                <div class="ai-edit-ref-strip">
-                  <div v-for="(card,index) in aiEditImageRefs" :key="card.id" class="ai-edit-ref-item" :class="{ active:aiEditActiveImageIndex===index, marked:!!aiEditSelections[index] }">
-                    <button type="button" class="ai-edit-ref-main" @click="switchAiEditReference(index)">
-                      <img :src="card.url" alt="" />
-                      <span><strong>图{{ index + 1 }}</strong><em>{{ aiEditSelections[index] ? '已标注' : '待框选' }}</em></span>
-                    </button>
-                    <button v-if="index>0" type="button" class="ai-edit-ref-remove" title="移除参考图" @click="removeAiEditReference(index)">×</button>
+              <section v-show="aiEditMode!=='full'" class="ai-edit-mark-workspace" aria-labelledby="ai-edit-mark-title">
+                <div class="ai-edit-mark-head">
+                  <strong id="ai-edit-mark-title">{{ aiEditMode==='bbox' ? '框选区域' : '涂抹区域' }}</strong>
+                  <p class="ai-edit-mode-hint">{{ aiEditMode==='bbox' ? '仅修改框选区域' : '仅修改橙色涂抹区域' }}</p>
+                </div>
+                <div v-if="aiEditMode==='bbox'" class="ai-edit-ref-workspace">
+                  <div class="ai-edit-ref-strip">
+                    <div v-for="(card,index) in aiEditImageRefs" :key="card.id" class="ai-edit-ref-item" :class="{ active:aiEditActiveImageIndex===index, marked:!!aiEditSelections[index] }">
+                      <button type="button" class="ai-edit-ref-main" @click="switchAiEditReference(index)">
+                        <img :src="card.url" alt="" />
+                        <span><strong>图{{ index + 1 }}</strong><em>{{ aiEditSelections[index] ? '已标注' : '待框选' }}</em></span>
+                      </button>
+                      <button v-if="index>0" type="button" class="ai-edit-ref-remove" title="移除参考图" @click="removeAiEditReference(index)">×</button>
+                    </div>
+                    <button v-if="aiEditImageRefs.length<2" type="button" class="ai-edit-ref-add" @click="aiEditReferencePickerOpen=!aiEditReferencePickerOpen"><span>＋</span>添加图2</button>
                   </div>
-                  <button v-if="aiEditImageRefs.length<2" type="button" class="ai-edit-ref-add" @click="aiEditReferencePickerOpen=!aiEditReferencePickerOpen"><span>＋</span>添加图2</button>
+                  <div v-if="aiEditReferencePickerOpen" class="ai-edit-ref-picker">
+                    <button v-for="card in aiEditReferenceCandidates" :key="card.id" type="button" @click="addAiEditReference(card)"><img :src="card.url" alt="" /><span>选择</span></button>
+                    <p v-if="!aiEditReferenceCandidates.length">画布中暂无其他可用图片</p>
+                  </div>
                 </div>
-                <div v-if="aiEditReferencePickerOpen" class="ai-edit-ref-picker">
-                  <button v-for="card in aiEditReferenceCandidates" :key="card.id" type="button" @click="addAiEditReference(card)"><img :src="card.url" alt="" /><span>选择</span></button>
-                  <p v-if="!aiEditReferenceCandidates.length">画布中暂无其他可用图片</p>
+                <div class="ai-edit-brush-stage">
+                  <div
+                    class="ai-edit-brush-board"
+                    :class="{ 'is-bbox': aiEditMode==='bbox' }"
+                    ref="aiEditBrushBoardRef"
+                    @pointerdown.prevent="onAiEditPointerDown"
+                    @pointermove.prevent="onAiEditPointerMove"
+                    @pointerup.prevent="onAiEditPointerUp"
+                    @pointercancel.prevent="onAiEditPointerUp"
+                    @pointerleave="onAiEditPointerLeave(aiEditActiveImageIndex)"
+                  >
+                    <img
+                      v-if="aiEditActiveTarget?.url"
+                      class="ai-edit-brush-src"
+                      :src="aiEditActiveTarget.url"
+                      :alt="aiEditMode==='bbox' ? '框选源图' : '涂抹源图'"
+                      draggable="false"
+                      @load="onAiEditBrushImageLoad"
+                    />
+                    <canvas v-show="aiEditMode==='brush'" ref="aiEditBrushCanvasRef" class="ai-edit-brush-canvas"></canvas>
+                    <span
+                      v-if="aiEditMode === 'brush' && aiEditBrushCursor.visible && aiEditBrushCursor.index === aiEditActiveImageIndex"
+                      class="ai-edit-brush-cursor"
+                      :class="{ erase: aiEditBrushErase }"
+                      :style="aiEditBrushCursorStyle(aiEditActiveImageIndex)"
+                      aria-hidden="true"
+                    ></span>
+                    <div v-if="aiEditMode==='bbox' && aiEditVisibleSelection" class="ai-edit-bbox-selection" :style="aiEditSelectionStyle"><span></span></div>
+                  </div>
+                  <div v-if="aiEditMode==='brush'" class="ai-edit-brush-tools" role="group" aria-label="涂抹工具">
+                    <button type="button" class="ai-edit-chip" :class="{on:!aiEditBrushErase}" :aria-pressed="!aiEditBrushErase" @click="aiEditBrushErase=false">画笔</button>
+                    <button type="button" class="ai-edit-chip" :class="{on:aiEditBrushErase}" :aria-pressed="aiEditBrushErase" @click="aiEditBrushErase=true">橡皮</button>
+                    <label class="ai-edit-brush-size">
+                      <span>粗细</span>
+                      <input type="range" min="8" max="72" step="1" v-model.number="aiEditBrushSize" />
+                      <em>{{ aiEditBrushSize }}</em>
+                    </label>
+                  </div>
+                  <div v-else class="ai-edit-bbox-tools">
+                    <span :class="{ ready: aiEditSelectionValid }">{{ aiEditSelectionValid ? `图${aiEditActiveImageIndex + 1}区域已标注` : `请框选图${aiEditActiveImageIndex + 1}的目标区域` }}</span>
+                    <button v-if="aiEditSelectionValid" type="button" class="ai-edit-chip" @click="clearAiEditSelection">重新框选</button>
+                  </div>
                 </div>
-              </div>
-              <div v-if="aiEditMode==='brush' || aiEditMode==='bbox'" class="ai-edit-brush-stage">
-                <div
-                  class="ai-edit-brush-board"
-                  :class="{ 'is-bbox': aiEditMode==='bbox' }"
-                  ref="aiEditBrushBoardRef"
-                  @pointerdown.prevent="onAiEditPointerDown"
-                  @pointermove.prevent="onAiEditPointerMove"
-                  @pointerup.prevent="onAiEditPointerUp"
-                  @pointercancel.prevent="onAiEditPointerUp"
-                  @pointerleave="onAiEditPointerLeave(aiEditActiveImageIndex)"
-                >
-                  <img
-                    v-if="aiEditActiveTarget?.url"
-                    class="ai-edit-brush-src"
-                    :src="aiEditActiveTarget.url"
-                    :alt="aiEditMode==='bbox' ? '框选源图' : '涂抹源图'"
-                    draggable="false"
-                    @load="onAiEditBrushImageLoad"
-                  />
-                  <canvas v-if="aiEditMode==='brush'" ref="aiEditBrushCanvasRef" class="ai-edit-brush-canvas"></canvas>
-                  <span
-                    v-if="aiEditMode === 'brush' && aiEditBrushCursor.visible && aiEditBrushCursor.index === aiEditActiveImageIndex"
-                    class="ai-edit-brush-cursor"
-                    :class="{ erase: aiEditBrushErase }"
-                    :style="aiEditBrushCursorStyle(aiEditActiveImageIndex)"
-                    aria-hidden="true"
-                  ></span>
-                  <div v-if="aiEditMode==='bbox' && aiEditVisibleSelection" class="ai-edit-bbox-selection" :style="aiEditSelectionStyle"><span></span></div>
-                </div>
-                <div v-if="aiEditMode==='brush'" class="ai-edit-brush-tools">
-                  <button type="button" class="ai-edit-chip" :class="{on:!aiEditBrushErase}" @click="aiEditBrushErase=false">画笔</button>
-                  <button type="button" class="ai-edit-chip" :class="{on:aiEditBrushErase}" @click="aiEditBrushErase=true">橡皮</button>
-                  <label class="ai-edit-brush-size">
-                    <span>粗细</span>
-                    <input type="range" min="8" max="72" step="1" v-model.number="aiEditBrushSize" />
-                    <em>{{ aiEditBrushSize }}</em>
-                  </label>
-                </div>
-                <div v-else class="ai-edit-bbox-tools">
-                  <span :class="{ ready: aiEditSelectionValid }">{{ aiEditSelectionValid ? `图${aiEditActiveImageIndex + 1}区域已标注` : `请框选图${aiEditActiveImageIndex + 1}的目标区域` }}</span>
-                  <button v-if="aiEditSelectionValid" type="button" class="ai-edit-chip" @click="clearAiEditSelection">重新框选</button>
-                </div>
-              </div>
+              </section>
               <div class="ai-edit-body">
                 <label for="ai-edit-prompt">编辑指令</label>
                 <div v-if="aiEditMode==='bbox' && aiEditAllSelectionsValid" class="ai-edit-prompt-composer">
@@ -2582,6 +2440,7 @@
                   <option v-for="model in aiEditModelOptions" :key="model.id" :value="model.id">{{ model.label }}</option>
                 </select>
                 <p v-if="!aiEditModelOptions.length" role="status">暂无可用编辑模型，请在后台功能路由配置。</p>
+                <button v-if="aiEditOperationCardId" type="button" class="ai-edit-chip ai-edit-inline-link" :disabled="aiEditBusy || aiEditAnyBrushDirty" @click="showModal=false">在画布中编辑</button>
                 <div v-if="aiEditMode==='bbox'" class="ai-edit-seedream-config">
                   <div class="ai-edit-seedream-model"><span>模型</span><strong>{{ aiEditSelectedModelLabel }}</strong></div>
                   <div class="ai-edit-seedream-resolution" role="group" aria-label="输出分辨率">
@@ -2824,6 +2683,8 @@ import LalangTaskCard from './lalang-cards/TaskCard.vue'
 import AccountActionCard from './lalang-cards/AccountActionCard.vue'
 import UserCustomApiCard from './lalang-cards/UserCustomApiCard.vue'
 import DesktopStudioSettings from './DesktopStudioSettings.vue'
+import DesktopMediaImportDialog from './DesktopMediaImportDialog.vue'
+import CanvasImageInfoDialog from './CanvasImageInfoDialog.vue'
 import { isDesktopStudio, studioRequest } from '../utils/desktopStudio.js'
 import { exportConversations, importConversations } from '../../shared/project-conversations.js'
 import { aiEditFunctionKey as editFunctionKey, availableAiEditModels, selectAiEditModelId } from '../utils/ai-edit-model-catalog.js'
@@ -2843,12 +2704,19 @@ import QuantumAgentOrb from './QuantumAgentOrb.vue'
 import ModelOrbitPicker from './ModelOrbitPicker.vue'
 import CanvasHintBackground from './CanvasHintBackground.vue'
 import CanvasHud from './CanvasHud.vue'
+import CanvasNodeBar from './CanvasNodeBar.vue'
+import CanvasNodeAction from './CanvasNodeAction.vue'
+import CanvasReferenceBar from './CanvasReferenceBar.vue'
+import CanvasVideoSettings from './CanvasVideoSettings.vue'
 import CanvasMiniMap from './CanvasMiniMap.vue'
 import CanvasMultiBar from './CanvasMultiBar.vue'
 import CanvasLinkLayer from './CanvasLinkLayer.vue'
 import CanvasGroupOutlines from './CanvasGroupOutlines.vue'
 import CanvasContextMenu from './CanvasContextMenu.vue'
 import CanvasNodeMenu from './CanvasNodeMenu.vue'
+import CanvasImageSettings from './CanvasImageSettings.vue'
+import { IMAGE_PANEL_RATIOS, imagePanelPixels } from '../utils/promptImageSettings.js'
+import { measureDockFloatSpace } from '../utils/dockFloatSpace.js'
 import LalangMentionComposer from './LalangMentionComposer.vue'
 import { lalangDocFromPlainPrompt, presetMissingRequiredSlots } from '../../shared/lalang-preset-schema.js'
 import { useCanvasImportTool } from '../composables/useCanvasImportTool.js'
@@ -2931,12 +2799,14 @@ import {
 } from '../utils/canvasLinks.js'
 import {
   canvasCameraTransform,
+  canvasFrameToolbarStyle,
   canvasLinkGeometry,
   canvasNodeRect,
   canvasRectsIntersect,
   canvasViewportWorldRect,
   createLatestFrameScheduler,
   normalizeCanvasCamera,
+  rebaseCanvasCamera,
   visibleCanvasNodeIds,
 } from '../utils/canvasViewportRuntime.js'
 import {
@@ -2973,6 +2843,7 @@ import {
 import { clearFirstTouchReferral, getFirstTouchReferral } from '../utils/referralAttribution.js'
 import { currentTheme, toggleTheme as toggleThemeManager, setThemeUserId, applyServerPreferences, clearThemeUserId } from '../utils/themeManager.js'
 import { applyDraftQueryPreview } from '../utils/uiThemeClient.js'
+import ThemeManagerPanel from './ThemeManagerPanel.vue'
 import {
   assistantReplyRequestsCanvasConfirmation,
   classifyCanvasActionCommand,
@@ -3146,6 +3017,37 @@ const redeemBusy = ref(false)
 const redeemMessage = ref('')
 const redeemState = ref('idle')
 const showStudioSettings = ref(false)
+const desktopPluginPreference = 'walangx_desktop_hidden_tools'
+const desktopPromptPreference = 'walangx_desktop_prompt_source'
+const configurableDesktopTools = CANVAS_TOOL_DEFS.filter(tool => !tool.multiSource)
+const toolIds = new Set(configurableDesktopTools.map(tool => tool.id))
+function readDesktopToolsPreference() {
+  if (!isDesktopStudio) return []
+  try {
+    const saved = JSON.parse(localStorage.getItem(desktopPluginPreference) || '[]')
+    return Array.isArray(saved) ? saved.filter(id => toolIds.has(id)) : []
+  } catch { return [] }
+}
+const hiddenDesktopTools = ref(readDesktopToolsPreference())
+const desktopCanvasPlugins = computed(() => configurableDesktopTools.map(tool => ({ ...tool, enabled: !hiddenDesktopTools.value.includes(tool.id) })))
+function readDesktopPromptSource() {
+  try { return isDesktopStudio ? localStorage.getItem(desktopPromptPreference) || '' : '' }
+  catch { return '' }
+}
+const desktopPromptSource = ref(readDesktopPromptSource())
+function setDesktopCanvasPlugin(id, enabled) {
+  if (!toolIds.has(id)) return
+  hiddenDesktopTools.value = enabled ? hiddenDesktopTools.value.filter(item => item !== id) : [...new Set([...hiddenDesktopTools.value, id])]
+  try { localStorage.setItem(desktopPluginPreference, JSON.stringify(hiddenDesktopTools.value)) } catch { /* Still apply for this session. */ }
+}
+function setDesktopPromptSource(id) {
+  desktopPromptSource.value = id
+  try { localStorage.setItem(desktopPromptPreference, id) } catch { /* Still apply for this session. */ }
+}
+const canRestartDesktopStudio = isDesktopStudio && typeof window.walangxDesktop.restart === 'function'
+const desktopRestarting = ref(false)
+const desktopVersionText = ref('')
+const desktopVersionTitle = ref('')
 
 // ═══ API 工具 ═══
 const PUBLIC_AUTH_URLS = new Set([
@@ -3236,6 +3138,7 @@ const viewerSelectMode = ref(false)
 const viewerSel = ref(null)          // { x, y, w, h } 均为相对图片的 0–1 比例
 const viewerSelPrompt = ref('')
 let viewerSelAnchor = null
+const imageInfoTarget = shallowRef(null)
 const selectedIds = ref([])
 const _4kTarget = ref(null)
 const aiEditTarget = ref(null)
@@ -3468,40 +3371,57 @@ function setAiEditMode(mode) {
   }
 }
 
+// Keep each mask in the coordinate space of the actual image, excluding the letterbox.
+const aiEditMaskBounds = new WeakMap()
+
 function fitAiEditBrushCanvas(index = aiEditActiveImageIndex.value) {
   const key = Number(index)
   const board = aiEditBrushBoardElement(key)
   if (!board) return
   const rect = board.getBoundingClientRect()
-  const w = Math.max(1, Math.round(rect.width))
-  const h = Math.max(1, Math.round(rect.height))
+  if (!rect.width || !rect.height) return
   const natural = aiEditNaturalByIndex.value[key] || (key === aiEditActiveImageIndex.value ? aiEditBrushNatural.value : { w: 0, h: 0 })
-  const img = board.querySelector ? board.querySelector('img') : null
-  const imageRect = imageContentRectFromElement(img, letterboxRectInViewport(rect, natural.w, natural.h))
+  const imageRect = imageContentRectFromElement(board.querySelector('img'), letterboxRectInViewport(rect, natural.w, natural.h))
   aiEditImageRectsByIndex.value = { ...aiEditImageRectsByIndex.value, [key]: imageRect }
   if (key === aiEditActiveImageIndex.value) aiEditImageRect.value = imageRect
+
   const canvas = aiEditBrushCanvasElement(key)
-  if (!canvas) return
-  if (canvas.width !== w || canvas.height !== h) {
-    // preserve strokes when possible
-    let prev = null
-    if (canvas.width && canvas.height) {
-      try { prev = canvas.toDataURL('image/png') } catch {}
+  const canvasRect = canvas?.getBoundingClientRect()
+  if (!canvasRect?.width || !canvasRect.height || !imageRect.width || !imageRect.height) return
+  const width = Math.max(1, Math.round(canvasRect.width))
+  const height = Math.max(1, Math.round(canvasRect.height))
+  const scaleX = width / canvasRect.width
+  const scaleY = height / canvasRect.height
+  const bounds = [
+    (imageRect.left - canvasRect.left) * scaleX,
+    (imageRect.top - canvasRect.top) * scaleY,
+    imageRect.width * scaleX,
+    imageRect.height * scaleY,
+  ]
+  if (canvas.width !== width || canvas.height !== height) {
+    const previous = aiEditMaskBounds.get(canvas)
+    let resizedMask = null
+    if (previous && aiEditBrushDirtyFor(key)) {
+      resizedMask = document.createElement('canvas')
+      resizedMask.width = width
+      resizedMask.height = height
+      resizedMask.getContext('2d')?.drawImage(canvas, ...previous, ...bounds)
     }
-    canvas.width = w
-    canvas.height = h
-    if (prev && aiEditBrushDirtyFor(key)) {
-      const img = new Image()
-      img.onload = () => {
-        const ctx = canvas.getContext('2d')
-        if (!ctx) return
-        ctx.clearRect(0, 0, w, h)
-        ctx.drawImage(img, 0, 0, w, h)
-      }
-      img.src = prev
-    }
+    canvas.width = width
+    canvas.height = height
+    if (resizedMask) canvas.getContext('2d')?.drawImage(resizedMask, 0, 0)
+    if (aiEditBrushDrawingIndex === key) onBrushPointerUp()
+    hideAiEditBrushCursor(key)
   }
+  aiEditMaskBounds.set(canvas, bounds)
 }
+
+watch(aiEditBrushBoardRef, (board, _, onCleanup) => {
+  if (!board) return
+  const observer = new ResizeObserver(() => fitAiEditBrushCanvas())
+  observer.observe(board)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
 
 function onAiEditBrushImageLoad(e, index = aiEditActiveImageIndex.value) {
   const img = e?.target
@@ -3666,14 +3586,10 @@ function brushPointFromEvent(ev, index = aiEditActiveImageIndex.value) {
   const rect = canvas.getBoundingClientRect()
   const x = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width
   const y = ((ev.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height
-  const imageRect = aiEditImageRectFor(index)
-  if (imageRect?.width && imageRect?.height) {
-    const kx = canvas.width / Math.max(1, rect.width)
-    const ky = canvas.height / Math.max(1, rect.height)
-    const left = (imageRect.left - rect.left) * kx
-    const top = (imageRect.top - rect.top) * ky
-    if (x < left || y < top || x > left + imageRect.width * kx || y > top + imageRect.height * ky) return null
-  }
+  const bounds = aiEditMaskBounds.get(canvas)
+  if (!bounds) return null
+  const [left, top, width, height] = bounds
+  if (x < left || y < top || x > left + width || y > top + height) return null
   return { x, y }
 }
 
@@ -3855,8 +3771,10 @@ function clearAiEditBrush(index = aiEditActiveImageIndex.value) {
 async function exportAiEditMaskBase64(index = aiEditActiveImageIndex.value) {
   const key = Number(index)
   if (aiEditMode.value !== 'brush' || !aiEditBrushDirtyFor(key)) return null
+  fitAiEditBrushCanvas(key)
   const canvas = aiEditBrushCanvasElement(key)
-  if (!canvas || !canvas.width || !canvas.height) return null
+  const bounds = canvas && aiEditMaskBounds.get(canvas)
+  if (!bounds) return null
   const src = canvas.getContext('2d')
   if (!src) return null
   const { data } = src.getImageData(0, 0, canvas.width, canvas.height)
@@ -3897,37 +3815,14 @@ async function exportAiEditMaskBase64(index = aiEditActiveImageIndex.value) {
   octx.imageSmoothingEnabled = false
   octx.fillStyle = '#000'
   octx.fillRect(0, 0, nw, nh)
-  const imageRect = aiEditImageRectsByIndex.value[key]
-  const canvasRect = canvas.getBoundingClientRect()
-  let sx = 0
-  let sy = 0
-  let sw = canvas.width
-  let sh = canvas.height
-  if (imageRect?.width && imageRect?.height) {
-    const kx = canvas.width / Math.max(1, canvasRect.width)
-    const ky = canvas.height / Math.max(1, canvasRect.height)
-    sx = Math.max(0, (imageRect.left - canvasRect.left) * kx)
-    sy = Math.max(0, (imageRect.top - canvasRect.top) * ky)
-    sw = Math.max(1, imageRect.width * kx)
-    sh = Math.max(1, imageRect.height * ky)
-  }
-  octx.drawImage(
-    tmp,
-    sx,
-    sy,
-    sw,
-    sh,
-    0,
-    0,
-    nw,
-    nh,
-  )
+  octx.drawImage(tmp, ...bounds, 0, 0, nw, nh)
   const dataUrl = out.toDataURL('image/png')
   return dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl
 }
 // ── Infinite canvas (Figma-like pan/zoom board) ──
 const CANVAS_VIEW_KEY = 'preview_canvas_view'
 const CANVAS_GRID_SNAP_KEY = 'preview_canvas_grid_snap'
+const CANVAS_PROMPT_INFO_PINNED_KEY = 'preview_canvas_prompt_info_pinned'
 const CANVAS_GROUPS_KEY = 'preview_canvas_groups'
 const CANVAS_FRAMES_KEY = 'preview_canvas_frames'
 const canvasHistory = createCanvasCommandHistory({ limit: 100 })
@@ -4033,6 +3928,25 @@ function redoCanvasHistory() {
 }
 
 const canvasViewport = ref(null)
+const canvasLayoutSlot = ref(null)
+const initialCanvasOrigin = { x: 0, y: 0 }
+let canvasLayoutOffset = initialCanvasOrigin
+let canvasOriginReady = false
+
+function storedCanvasOffset() {
+  if (!isDesktopStudio) return initialCanvasOrigin
+  const slot = canvasLayoutSlot.value?.getBoundingClientRect()
+  const viewport = canvasViewport.value?.getBoundingClientRect()
+  if (slot?.width && viewport?.width) canvasLayoutOffset = { x: slot.left - viewport.left, y: slot.top - viewport.top }
+  return canvasLayoutOffset
+}
+
+function initializeCanvasOrigin() {
+  if (!isDesktopStudio || canvasOriginReady) return
+  canvasOriginReady = true
+  setCanvasRuntimeCamera(rebaseCanvasCamera(canvasCam.value, storedCanvasOffset()), { commit: true, persist: false })
+}
+
 const canvasImportToolFileInput = ref(null)
 const pendingImportToolId = ref('')
 const lastImportToolCard = ref(null)
@@ -4090,6 +4004,7 @@ let pendingCanvasNodeImageOrigin = null
 let pendingCanvasNodeTargetId = null
 const canvasCam = ref(loadCanvasCam())
 const gridSnapEnabled = ref(loadGridSnapEnabled())
+const promptInfoPinned = ref(loadPromptInfoPinned())
 const canvasPanning = ref(false)
 const canvasSpaceDown = ref(false)
 const canvasMarquee = ref(null) // {x1,y1,x2,y2} screen coords relative to viewport
@@ -4102,6 +4017,19 @@ const multiBarVisible = ref(false)
 const showCanvasMultiBar = computed(() => (canvasPickIds.value || []).length > 1)
 let multiBarRaf = 0
 let multiBarShowTimer = null
+let multiBarSize = { width: 460, height: 50 }
+watch(() => canvasMultiBarEl.value?.el, (element, _previous, onCleanup) => {
+  if (!element || typeof ResizeObserver === 'undefined') return
+  const observer = new ResizeObserver(([entry]) => {
+    const box = entry.borderBoxSize?.[0] || entry.borderBoxSize
+    const width = box?.inlineSize || entry.contentRect.width
+    const height = box?.blockSize || entry.contentRect.height
+    if (width > 0 && height > 0) multiBarSize = { width, height }
+    syncMultiBarPos()
+  })
+  observer.observe(element)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
 
 function syncMultiBarPos() {
   const ids = canvasPickIds.value || []
@@ -4129,16 +4057,18 @@ function syncMultiBarPos() {
     canvasMultiBarStyle.value = null
     return
   }
-  // Selection toolbar is anchored above the selected bounds in viewport space.
-  let left = (minL + maxR) / 2
-  let top = minT - 12
-  const padX = 90
-  const padY = 62
-  left = Math.min(Math.max(left, padX), Math.max(padX, viewportWidth - padX))
-  top = Math.min(Math.max(top, padY), Math.max(padY, viewportHeight - padY))
+  const offscreen = maxR <= 0 || maxB <= 0 || minL >= viewportWidth || minT >= viewportHeight
+  const position = resolveCanvasToolbarPosition({
+    viewportRect: { width: viewportWidth, height: viewportHeight },
+    anchorRect: { left: minL, top: minT, right: maxR, bottom: maxB },
+    toolbarWidth: multiBarSize.width,
+    toolbarHeight: multiBarSize.height,
+    preferTop: true,
+  })
   const style = {
-    left: left + 'px',
-    top: top + 'px',
+    left: position.left + 'px',
+    top: position.top + 'px',
+    visibility: offscreen ? 'hidden' : '',
   }
   if (!canvasMultiBarStyle.value) canvasMultiBarStyle.value = style
   else Object.assign(canvasMultiBarStyle.value, style)
@@ -4175,8 +4105,34 @@ const nodeResizeCardId = ref(null)
 const activeCardId = ref(null)
 const activeFrameId = ref(null)
 const toolbarVisible = ref(false)
+const nodeTipsDismissed = ref(false)
+function restoreNodeTooltip(event) {
+  if (!nodeTipsDismissed.value) return
+  const action = event.target.closest?.('.canvas-node-action-box')
+  if (action && !action.contains(event.relatedTarget)) nodeTipsDismissed.value = false
+}
 let toolbarShowTimer = null
 const activeCard = computed(() => cards.value.find(c => c.id === activeCardId.value) || null)
+const selectedNodeBarKind = computed(() => {
+  const card = activeCard.value
+  if (!card) return 'node'
+  if (isPromptCard(card)) return 'prompt'
+  if (isSeedreamOperationCard(card)) return 'edit-node'
+  if (isInfoCard(card)) return 'info'
+  if (card._blankUpload && isMediaCard(card)) return 'upload'
+  if (isVideoCard(card)) return 'video'
+  if (isImageNode(card)) return 'image'
+  return 'node'
+})
+const selectedNodeBarLabel = computed(() => ({
+  prompt: '提示词节点操作', 'edit-node': '交互编辑节点操作', info: '信息节点操作',
+  upload: '媒体占位操作', video: '视频节点操作', image: '图片节点操作', node: '节点操作',
+}[selectedNodeBarKind.value]))
+const promptToolbarHasReferences = computed(() => {
+  const card = activeCard.value
+  return !!(isPromptCard(card) && !mediaDescriptionTaskRunning(card) && !mediaDescriptionTaskFailed(card)
+    && (inboundPreviewOf(card.id).length || inboundVideoPreviewOf(card.id).length || inboundInfoPreviewOf(card.id).length))
+})
 // Screen-space toolbar placement is derived from world geometry so zoom never forces layout.
 const activeToolbarStyle = shallowRef(null)
 const activeToolbarEl = shallowRef(null)
@@ -4197,21 +4153,13 @@ function syncActiveToolbarPos() {
   const viewportWidth = Math.max(1, Number(canvasViewportSize.value.width) || 1)
   const viewportHeight = Math.max(1, Number(canvasViewportSize.value.height) || 1)
   const cr = canvasWorldRectToViewportRect(rectOfCard(card), currentCanvasCamera(), viewportWidth, viewportHeight)
-  // 提示词卡下方是悬浮控制条、上方是标签行：按相机缩放向外扩展锚区，操作工具条只会落在两者之外
-  const promptFloating = typeof isPromptCard === 'function' && isPromptCard(card)
-  const toolbarCamScale = Math.max(0.01, Number(currentCanvasCamera()?.scale) || 1)
-  const toolbarReservedTop = promptFloating ? 40 * toolbarCamScale : 0
-  const toolbarReservedBottom = promptFloating ? 54 * toolbarCamScale : 0
-  const toolbarAnchorRect = promptFloating
-    ? {
-        left: cr.left,
-        top: cr.top - toolbarReservedTop,
-        right: cr.right,
-        bottom: cr.bottom + toolbarReservedBottom,
-        width: cr.width,
-        height: cr.height + toolbarReservedTop + toolbarReservedBottom,
-      }
-    : cr
+  const promptHeaderSpace = isPromptCard(card) ? 30 * currentCanvasCamera().scale : 0
+  const toolbarAnchorRect = { ...cr, top: cr.top - promptHeaderSpace }
+  const offscreen = cr.right <= 0 || cr.bottom <= 0 || cr.left >= viewportWidth || cr.top >= viewportHeight
+  if (offscreen && promptParamsOpen.value) closePromptDd()
+  const toolsPosition = toolsMenuOpen.value && String(toolsMenuCardId.value) === String(card.id)
+    ? positionToolsPanelNearCard(card, { commit: !canvasMotionActive.value })
+    : null
   const position = resolveCanvasToolbarPosition({
     viewportRect: { left: 0, top: 0, width: viewportWidth, height: viewportHeight },
     anchorRect: toolbarAnchorRect,
@@ -4219,20 +4167,34 @@ function syncActiveToolbarPos() {
     toolbarHeight: activeToolbarSize.height,
     bottomInset: 100,
   })
+  if (toolsPosition && isImageNode(card)) {
+    const { width, height } = activeToolbarSize
+    const tipSpace = 32
+    const gap = 8
+    const besideTools = position.left + width / 2 <= toolsPosition.left || position.left - width / 2 >= toolsPosition.right
+    const aboveTools = toolsPosition.top - height - tipSpace - gap
+    const belowTools = toolsPosition.bottom + gap
+    if (!besideTools && position.top > aboveTools && position.top < belowTools) {
+      if (belowTools + height <= viewportHeight - 100) {
+        position.top = belowTools
+      } else if (aboveTools >= 16) {
+        position.top = aboveTools
+      } else if (belowTools + height + tipSpace <= viewportHeight - 8) {
+        position.top = belowTools
+      }
+    }
+  }
   const style = {
     left: position.left + 'px',
     top: position.top + 'px',
-    '--toolbar-origin-y': position.placement === 'top' ? '100%' : '0%',
+    visibility: offscreen ? 'hidden' : '',
   }
   if (!activeToolbarStyle.value) activeToolbarStyle.value = style
   else Object.assign(activeToolbarStyle.value, style)
   if (activeToolbarEl.value) {
     activeToolbarEl.value.style.left = style.left
     activeToolbarEl.value.style.top = style.top
-    activeToolbarEl.value.style.setProperty('--toolbar-origin-y', style['--toolbar-origin-y'])
-  }
-  if (toolsMenuOpen.value && String(toolsMenuCardId.value) === String(card.id)) {
-    positionToolsPanelNearCard(card, { commit: !canvasMotionActive.value })
+    activeToolbarEl.value.style.visibility = style.visibility
   }
 }
 
@@ -4286,6 +4248,7 @@ function showCardToolbar(id) {
 }
 function hideCardToolbar() {
   try { closeToolsMenu() } catch {}
+  if (promptParamsOpen.value) closePromptDd()
   toolbarVisible.value = false
   activeCardId.value = null
   activeToolbarStyle.value = null
@@ -4305,9 +4268,12 @@ watch(canvasPickIds, (ids) => {
   } else {
     multiBarVisible.value = false
     canvasMultiBarStyle.value = null
+    if (ids?.length === 1 && activeCardId.value !== ids[0] && isPromptCard(findCardById(ids[0]))) showCardToolbar(ids[0])
   }
 }, { deep: true })
-watch(activeCardId, (id) => {
+watch(activeCardId, (id, previous) => {
+  if (promptDdKey.value === ddKey(previous, 'params')) closePromptDd()
+  nodeTipsDismissed.value = false
   if (id) nextTick(syncActiveToolbarPos)
   else activeToolbarStyle.value = null
 })
@@ -4318,7 +4284,7 @@ const CANVAS_MARQUEE_HOLD_MS = 240
 const canvasMotionActive = ref(false)
 let canvasMotionReleaseTimer = 0
 const canvasZoomPct = computed(() => Math.round((canvasCam.value.scale || 1) * 100))
-const canvasHudStyle = computed(() => ({ right: '14px', bottom: '14px' }))
+const canvasHudStyle = computed(() => ({ right: 'var(--canvas-hud-edge, var(--sg-canvas-inset, 14px))', bottom: 'var(--canvas-hud-edge, var(--sg-canvas-inset, 14px))' }))
 let canvasRuntimeCam = normalizeCanvasCamera(canvasCam.value)
 let canvasCameraCommitTimer = 0
 const canvasWorldStyle = computed(() => {
@@ -4510,7 +4476,7 @@ function loadCanvasCam() {
   return { x: 40, y: 40, scale: 1 }
 }
 function persistCanvasCam(camera = currentCanvasCamera()) {
-  try { localStorage.setItem(CANVAS_VIEW_KEY, JSON.stringify(normalizeCanvasCamera(camera))) } catch {}
+  try { localStorage.setItem(CANVAS_VIEW_KEY, JSON.stringify(rebaseCanvasCamera(camera, initialCanvasOrigin, storedCanvasOffset()))) } catch {}
 }
 function loadGridSnapEnabled() {
   try {
@@ -4522,6 +4488,13 @@ function loadGridSnapEnabled() {
 function toggleGridSnap() {
   gridSnapEnabled.value = !gridSnapEnabled.value
   try { localStorage.setItem(CANVAS_GRID_SNAP_KEY, gridSnapEnabled.value ? '1' : '0') } catch {}
+}
+function loadPromptInfoPinned() {
+  try { return localStorage.getItem(CANVAS_PROMPT_INFO_PINNED_KEY) === '1' } catch { return false }
+}
+function togglePromptInfoPinned() {
+  promptInfoPinned.value = !promptInfoPinned.value
+  try { localStorage.setItem(CANVAS_PROMPT_INFO_PINNED_KEY, promptInfoPinned.value ? '1' : '0') } catch {}
 }
 function isPromptCard(c) {
   return !!(c && (c.kind === 'prompt' || c.type === 'prompt'))
@@ -5094,10 +5067,10 @@ function fitCanvas(opts = {}) {
 function isCanvasControlTarget(t) {
   if (!t || !t.closest) return false
   return !!t.closest(
-    '.canvas-hud, .canvas-multi-bar, .wc-toolbar, .wc-tool, .canvas-context-menu, .canvas-frame-ui, .canvas-frame-head, .canvas-frame-resize, .canvas-frame-drawing, ' +
-    '.prompt-card-strip, .prompt-card-head, .prompt-card-ta, .prompt-card-label-input, .prompt-card-gen, ' +
+    '.canvas-hud, .canvas-multi-bar, .wc-toolbar-float, .canvas-node-bar, .canvas-context-menu, .canvas-frame-ui, .canvas-frame-head, .canvas-frame-resize, .canvas-frame-drawing, ' +
+    '.prompt-card-head, .prompt-card-ta, .prompt-card-label-input, ' +
     '.info-card-body, .info-card-head, .info-card-title-input, .info-card-textarea, .canvas-node-menu, ' +
-    '.pc-chip, .pc-dd, .pc-dd-menu, .prompt-card-ref-thumb, ' +
+    '.pc-chip, .pc-dd, .pc-dd-menu, ' +
     '.canvas-link-handle, .canvas-link-mid, button, input, textarea, select, a, [contenteditable="true"]'
   )
 }
@@ -5123,9 +5096,9 @@ function onCanvasWheel(e) {
 function isCanvasChromeTarget(t) {
   if (!t || !t.closest) return false
   return !!t.closest(
-    '.canvas-card, .canvas-hud, .canvas-multi-bar, .wc-toolbar, .wc-tool, .canvas-context-menu, .canvas-frame-ui, .canvas-frame-head, .canvas-frame-resize, .canvas-frame-drawing, ' +
+    '.canvas-card, .canvas-hud, .canvas-multi-bar, .wc-toolbar-float, .canvas-node-bar, .canvas-context-menu, .canvas-frame-ui, .canvas-frame-head, .canvas-frame-resize, .canvas-frame-drawing, ' +
     '.canvas-link-handle, .canvas-link-mid, .canvas-link-hit, ' +
-    '.prompt-card-strip, .prompt-card-head, .prompt-card-ta, .prompt-card-label-input, .prompt-card-gen, .pc-chip, .pc-dd, .pc-dd-menu, ' +
+    '.prompt-card-head, .prompt-card-ta, .prompt-card-label-input, .pc-chip, .pc-dd, .pc-dd-menu, ' +
     '.info-card-body, .info-card-head, .info-card-title-input, .info-card-textarea, .canvas-node-menu, ' +
     '.prompt-card-body, ' +
     'button, input, textarea, select, a, [contenteditable="true"]'
@@ -5374,15 +5347,15 @@ function onCardPointerDown(e, card) {
     startCanvasPan(e)
     return
   }
-  if (infoFieldMenu.value && !e.target?.closest?.('.info-field-menu, .info-field-add, .info-field-label')) closeInfoFieldMenu()
-  if (e.target?.closest?.('.wc-tool, .wc-toolbar, .wc-err, .canvas-link-handle, .canvas-multi-bar, .prompt-card-ta, .prompt-card-gen, .pc-chip, .pc-dd, .pc-dd-menu, .prompt-card-ref-thumb, .prompt-card-strip, .prompt-card-badge, .info-card-title-input, .info-card-textarea, button, input, textarea, select')) return
+  if (infoFieldMenu.value && !e.target?.closest?.('.info-field-menu, .info-fields-bar, .info-field-label')) closeInfoFieldMenu()
+  if (e.target?.closest?.('.canvas-node-bar, .wc-err, .canvas-link-handle, .canvas-multi-bar, .prompt-card-ta, .pc-chip, .pc-dd, .pc-dd-menu, .prompt-card-badge, .info-card-title-input, .info-card-textarea, button, input, textarea, select')) return
   armCanvasTouchContextMenu(e, e.target)
   if (isPromptCard(card)) hideCardToolbar()
   // Shift+click: toggle multi-select without starting a drag intent yet
   if (e.shiftKey) {
     toggleCanvasPick(card.id)
-    activeCardId.value = card.id
-    if (!isPromptCard(card)) showCardToolbar(card.id)
+    if (canvasPickIds.value.length === 1) showCardToolbar(canvasPickIds.value[0])
+    else hideCardToolbar()
     return
   }
   const groupedIds = e.altKey ? [card.id] : groupIdsForNode(cards.value, card.id)
@@ -5744,8 +5717,7 @@ function onCanvasPointerUp(e) {
   if (ptr.mode === 'card') {
     if ((ptr.moved || 0) < 6) {
       setCanvasPick([ptr.cardId])
-      const clickedCard = findCardById(ptr.cardId)
-      if (!isPromptCard(clickedCard)) showCardToolbar(ptr.cardId)
+      showCardToolbar(ptr.cardId)
     } else {
       const moved = cards.value.find(c => c.id === ptr.cardId)
       if (moved && ptr.nextRect) {
@@ -6405,7 +6377,7 @@ function canvasImportToolMatting(card) {
   const modelId = canvasImportMattingModelId()
   const modelLabel = (models.value.find(m => String(m.id) === modelId)?.label)
     || 'SAM3 智能抠图'
-  const preview = sam3BillingPreview.value || {}
+  const preview = mattingBillingPreview.value || {}
   const estimatedCredits = Math.max(0, Number(preview.cost || 0))
   canvasImportMattingPending.value = {
     toolId: String(card?.id || ''),
@@ -6429,7 +6401,7 @@ async function canvasImportToolMattingConfirm(card) {
   const created = await canvasImportTool.runMatting(card, pending.targets, {
     modelId: pending.modelId,
     onProgress: ({ done, total }) => {
-      pending.estimatedCredits = Math.max(0, Number((sam3BillingPreview.value || {}).cost || 0))
+      pending.estimatedCredits = Math.max(0, Number((mattingBillingPreview.value || {}).cost || 0))
       touchCanvasImportToolCard(card)
     },
   })
@@ -6743,22 +6715,10 @@ function canvasFrameStyle(frame) {
 }
 
 function canvasFrameUiStyle(frame) {
-  const camera = currentCanvasCamera()
-  const scale = Math.max(0.3, Number(camera.scale) || 1)
-  const inverseScale = 1 / scale
-  const screenTop = (Number(camera.y) || 0) + (Number(frame?.y) || 0) * scale
-  if (screenTop < 108) {
-    return {
-      transform: `scale(${inverseScale})`,
-      transformOrigin: 'left top',
-      top: `${10 * inverseScale}px`,
-    }
-  }
-  return {
-    transform: `scale(${inverseScale})`,
-    transformOrigin: 'left bottom',
-    bottom: `calc(100% + ${10 * inverseScale}px)`,
-  }
+  return canvasFrameToolbarStyle(frame, currentCanvasCamera(), canvasViewportSize.value.height, isDesktopStudio, {
+    viewportWidth: canvasViewportSize.value.width,
+    drawing: isFrameDrawing(frame.id),
+  })
 }
 
 function canvasFrameResizeStyle() {
@@ -7171,7 +7131,7 @@ function onCanvasKeydown(e) {
       return
     }
   }
-  if (e.code === 'Space' && !e.repeat && !editable) {
+  if (e.code === 'Space' && !e.repeat && !editable && !e.target?.closest?.('.canvas-node-bar button, .canvas-node-action')) {
     const t = e.target
     if (t && (t.tagName === 'BUTTON' || t.closest?.('button'))) {
       e.preventDefault()
@@ -7199,6 +7159,17 @@ function onCanvasKeydown(e) {
     }
   }
   if (e.key === 'Escape') {
+    if (promptParamsOpen.value) {
+      e.preventDefault()
+      closePromptDd({ returnFocus: true })
+      return
+    }
+    const tip = canvasViewport.value?.querySelector('.canvas-node-action-box:hover > .canvas-node-action-tip, .canvas-node-action-box:has(> .canvas-node-action:focus-visible) > .canvas-node-action-tip')
+    if (!nodeTipsDismissed.value && tip && getComputedStyle(tip).visibility === 'visible') {
+      e.preventDefault()
+      nodeTipsDismissed.value = true
+      return
+    }
     closePromptDd()
     closeInfoFieldMenu()
     selectedLinkId.value = null
@@ -7215,7 +7186,7 @@ function onCanvasKeydown(e) {
 function onCanvasKeyup(e) {
   if (e.code !== 'Space') return
   const t = e.target
-  if (t && (t.tagName === 'BUTTON' || t.closest?.('button') || t.classList?.contains?.('chat-assign-btn'))) {
+  if (t && !t.closest?.('.canvas-node-bar button, .canvas-node-action') && (t.tagName === 'BUTTON' || t.closest?.('button') || t.classList?.contains?.('chat-assign-btn'))) {
     e.preventDefault()
     try { t.blur?.() } catch {}
   }
@@ -7491,19 +7462,19 @@ watch(canvasFrames, (value) => {
   try { localStorage.setItem(CANVAS_FRAMES_KEY, JSON.stringify(value || [])) } catch {}
 }, { deep: true })
 ensureAllCardPositions()
-// 有本地镜头记忆时不要 fit，否则重挂载会整板跳动、冲掉用户平移缩放
-if (cards.value.length) {
-  nextTick(() => {
-    try {
-      const raw = JSON.parse(localStorage.getItem(CANVAS_VIEW_KEY) || 'null')
-      const hasCam = raw && Number.isFinite(raw.x) && Number.isFinite(raw.y) && Number.isFinite(raw.scale)
-      if (!hasCam) fitCanvas()
-      else scheduleToolbarSync()
-    } catch {
-      fitCanvas()
-    }
-  })
-}
+// 保持旧项目的屏幕位置；若没有镜头记忆，再按满屏视口重新适应。
+nextTick(() => {
+  initializeCanvasOrigin()
+  if (!cards.value.length) return
+  try {
+    const raw = JSON.parse(localStorage.getItem(CANVAS_VIEW_KEY) || 'null')
+    const hasCam = raw && Number.isFinite(raw.x) && Number.isFinite(raw.y) && Number.isFinite(raw.scale)
+    if (!hasCam) fitCanvas()
+    else scheduleToolbarSync()
+  } catch {
+    fitCanvas()
+  }
+})
 const storedCanvasLinks = loadCanvasLinks()
 const canvasLinks = ref(pruneTransitiveResultSourceLinks(
   storedCanvasLinks,
@@ -7559,6 +7530,7 @@ const projectDirty = ref(false)
 const activeCanvasProject = computed(() => canvasProjects.value.find(project => project.id === activeProjectId.value) || null)
 const selectedCanvasProjectCount = computed(() => selectedCanvasProjectIds.value.length)
 const projectSaveLabel = computed(() => {
+  if (isDesktopStudio && projectSaveStatus.value === 'saved') return '本地储存'
   if (projectStorageWarning.value && projectSaveStatus.value === 'saved') return '本地暂存'
   return ({
     saved: '已保存',
@@ -7664,7 +7636,7 @@ async function retryCanvasMediaUpload(card) {
   if (!card || card.loading || card._uploading) return false
   const file = canvasPendingMediaFiles.get(String(card.id))
   if (!file) {
-    projectError.value = '待上传原文件不可用，请重新选择文件'
+    projectError.value = isDesktopStudio ? '找不到待保存的原文件，请重新选择文件' : '待上传原文件不可用，请重新选择文件'
     return false
   }
   card.loading = true
@@ -7699,7 +7671,7 @@ async function restoreCanvasPendingMedia(projectId = activeProjectId.value) {
         _mime: record.mime || record.file.type || record.card?._mime || '',
         loading: false,
         _uploading: false,
-        _uploadError: '等待重新上传',
+        _uploadError: isDesktopStudio ? '等待保存到本机' : '等待重新上传',
         error: '',
       }
       normalizeCanvasNodeSize(card)
@@ -7722,7 +7694,7 @@ async function restoreCanvasPendingMedia(projectId = activeProjectId.value) {
 }
 
 function projectUserId() {
-  return canvasWorkspaceUserId(user.value)
+  return isDesktopStudio ? 'desktop' : canvasWorkspaceUserId(user.value)
 }
 
 function projectActiveStorageKey(userId = projectUserId()) {
@@ -7751,19 +7723,46 @@ function closeProjectActionMenu() {
   projectActionMenuStyle.value = {}
 }
 
-function projectPopoverStyle() {
-  const mobile = window.innerWidth <= 760
-  const dockLeft = mobile ? 8 : (showGlobalAssistant.value ? 436 : 16)
-  const width = mobile ? Math.min(350, window.innerWidth - 16) : 350
-  const left = mobile
-    ? Math.min(dockLeft + 72, Math.max(8, window.innerWidth - width - 8))
-    : dockLeft + 72
+const workbenchDock = ref(null)
+const dockFloatSpace = shallowRef(null)
+function dockFloatStyle(preferredWidth) {
+  const box = dockFloatSpace.value
+  if (!box?.width || !box.height) return { visibility: 'hidden' }
   return {
-    left: `${Math.round(left)}px`,
-    width: `${Math.round(width)}px`,
-    top: '50%',
-    transform: 'translateY(-50%)',
+    left: `${box.left}px`, top: `${box.top}px`, right: 'auto', bottom: 'auto', width: `${Math.min(preferredWidth, box.width)}px`,
+    '--dock-float-height': `${box.height}px`,
   }
+}
+
+function observeDockFloats(_value, _old, cleanup) {
+  if (!projectMenuOpen.value && !assistantAssetLibraryOpen.value) return
+  const dock = workbenchDock.value
+  const assistant = document.querySelector('.ga-panel:not(.ga-fullscreen)')
+  const orb = document.querySelector('.ws-dock')
+  const topbar = document.querySelector('.topbar')
+  let frame = 0
+  function update() {
+    frame = 0
+    const assistantBox = assistant?.getBoundingClientRect()
+    const orbBox = orb?.getBoundingClientRect()
+    const barBottom = topbar?.getBoundingClientRect().bottom ?? 52
+    const softTop = assistantBox?.width ? assistantBox.top : orbBox?.top
+    const space = measureDockFloatSpace({
+      width: window.innerWidth, height: window.innerHeight,
+      top: document.documentElement.dataset.sgTheme === 'soft-glass' && Number.isFinite(softTop) ? Math.max(barBottom + 10, softTop) : barBottom + 10,
+      dock: dock?.getBoundingClientRect(), orb: orbBox, assistant: assistantBox,
+    })
+    const old = dockFloatSpace.value
+    if (old && Object.keys(space).every(key => space[key] === old[key])) return
+    dockFloatSpace.value = space
+    closeProjectActionMenu()
+  }
+  function schedule() { if (!frame) frame = requestAnimationFrame(update) }
+  const size = new ResizeObserver(schedule)
+  for (const element of [dock, orb, assistant, topbar]) if (element) size.observe(element)
+  window.addEventListener('resize', schedule)
+  update()
+  cleanup(() => { size.disconnect(); window.removeEventListener('resize', schedule); cancelAnimationFrame(frame) })
 }
 
 function toggleProjectMenu() {
@@ -7771,6 +7770,9 @@ function toggleProjectMenu() {
   if (!projectMenuOpen.value) {
     closeProjectActionMenu()
     closeProjectBatchMode()
+  } else {
+    // 项目库与资产库共用同一个锚点，互斥打开
+    assistantAssetLibraryOpen.value = false
   }
 }
 
@@ -7840,7 +7842,7 @@ function toggleProjectActions(project, event) {
 
 function currentProjectDocument() {
   const document = sanitizeCanvasProjectDocument({
-    camera: canvasCam.value,
+    camera: rebaseCanvasCamera(canvasCam.value, initialCanvasOrigin, storedCanvasOffset()),
     nodes: cards.value,
     links: canvasLinks.value,
     groups: canvasGroups.value,
@@ -7894,9 +7896,7 @@ async function applyCanvasProjectDocument(document, project) {
   const aliveIds = [...cards.value.map(card => card.id), ...canvasFrames.value.map(frame => frame.id)]
   canvasLinks.value = pruneOrphanLinks(Array.isArray(document?.links) ? document.links : [], aliveIds)
   const camera = document?.camera
-  canvasCam.value = camera && Number.isFinite(Number(camera.scale))
-    ? { x: Number(camera.x) || 0, y: Number(camera.y) || 0, scale: Number(camera.scale) || 1 }
-    : { x: 40, y: 40, scale: 1 }
+  canvasCam.value = rebaseCanvasCamera(camera && Number.isFinite(Number(camera.scale)) ? camera : { x: 40, y: 40, scale: 1 }, storedCanvasOffset())
   gridSnapEnabled.value = document?.settings?.gridSnapEnabled !== false
   activeProjectId.value = project.id
   activeProjectRevision.value = Number(project.revision || 1)
@@ -7907,7 +7907,7 @@ async function applyCanvasProjectDocument(document, project) {
     localStorage.setItem('preview_cards', JSON.stringify(cards.value))
     localStorage.setItem(CANVAS_GROUPS_KEY, JSON.stringify(canvasGroups.value))
     localStorage.setItem(CANVAS_FRAMES_KEY, JSON.stringify(canvasFrames.value))
-    localStorage.setItem(CANVAS_VIEW_KEY, JSON.stringify(canvasCam.value))
+    persistCanvasCam(canvasCam.value)
     saveCanvasLinks(canvasLinks.value)
   } catch {}
   ensureAllCardPositions()
@@ -7961,6 +7961,9 @@ async function flushCanvasProjectSave() {
       projectError.value = ''
       await waitForCanvasAssetUploads()
       const unresolvedMedia = unresolvedCanvasMediaCards()
+      const unresolvedMessage = isDesktopStudio
+        ? `${unresolvedMedia.length} 个媒体文件尚未写入本机，请点击对应节点重试`
+        : `${unresolvedMedia.length} 个媒体文件尚未保存到云端，请点击失败节点重试`
       if (unresolvedMedia.length) {
         // 有媒体还没上传成功时不要整体中止保存：这类节点没有云端地址，
         // sanitizeCanvasProjectDocument 会把它从文档里剔除，而它的文件与卡片状态
@@ -7968,7 +7971,7 @@ async function flushCanvasProjectSave() {
         // 若在这里 return，坐标/连线/画框等所有后续改动都会一起停止落盘，
         // 刷新后整块布局回退——这正是“刷新后坐标丢失”的根因。
         projectSaveStatus.value = 'upload-error'
-        projectError.value = `${unresolvedMedia.length} 个媒体文件尚未保存到云端，请点击失败节点重试`
+        projectError.value = unresolvedMessage
         console.warn('[canvas-save] 跳过未上传媒体节点，继续保存其余画布状态:', unresolvedMedia.length)
       }
       const userId = projectUserId()
@@ -7987,7 +7990,7 @@ async function flushCanvasProjectSave() {
         // 但其余画布状态（坐标/连线/画框）已经成功落盘。
         if (unresolvedMedia.length) {
           projectSaveStatus.value = 'upload-error'
-          projectError.value = `${unresolvedMedia.length} 个媒体文件尚未保存到云端，请点击失败节点重试`
+          projectError.value = isDesktopStudio ? `项目已保存到本机；${unresolvedMessage}` : unresolvedMessage
         } else {
           projectSaveStatus.value = projectDirty.value ? 'dirty' : 'saved'
         }
@@ -8063,26 +8066,25 @@ function persistGeneratedCanvasResult() {
 async function migrateProjectMediaAssets(inputDocument) {
   const document = sanitizeCanvasProjectDocument(inputDocument || {})
   if (Array.isArray(inputDocument?.desktopConversations)) document.desktopConversations = inputDocument.desktopConversations
-  const candidates = (document.nodes || []).filter(node => {
-    const kind = String(node?.kind || node?.type || '').toLowerCase()
-    const media = ['image', 'video'].includes(kind) || Boolean(node?.url)
-    return media && /^https?:\/\//i.test(String(node?.url || '')) && !String(node?.assetId || node?._imageId || '')
-  })
-  if (!candidates.length) return { document, changed: false }
+  const remoteSource = node => [node?.originalUrl, node?._originalUrl, node?._publicUrl, node?.url]
+    .find(url => /^https?:\/\//i.test(String(url || '')))
+  const candidates = new Map()
+  for (const node of document.nodes || []) {
+    const sourceUrl = remoteSource(node)
+    if (sourceUrl && !node.assetId && !node._imageId) candidates.set(sourceUrl, { url: sourceUrl, name: node._filename || 'project-media', mime: node._mime || '' })
+  }
+  if (!candidates.size) return { document, changed: false }
+  const inputs = [...candidates.values()]
   const byUrl = new Map()
-  for (let offset = 0; offset < candidates.length; offset += 10) {
-    const batch = candidates.slice(offset, offset + 10)
-    const response = await api('POST', '/api/canvas/images/import-urls', {
-      items: batch.map(node => ({ url: node.originalUrl || node._originalUrl || node._publicUrl || node.url, name: node._filename || 'project-media', mime: node._mime || '' })),
-    })
-    for (const item of response.items || []) byUrl.set(item.sourceUrl, item)
-    if (response.errors?.length) {
-      console.warn('[画布项目] 部分历史媒体暂未转存，已保留原地址', response.errors)
-    }
+  for (let offset = 0; offset < inputs.length; offset += 10) {
+    try {
+      const response = await api('POST', '/api/canvas/images/import-urls', { items: inputs.slice(offset, offset + 10) })
+      for (const item of response.items || []) if (item.sourceUrl) byUrl.set(item.sourceUrl, item)
+    } catch { /* Keep unavailable original links without preventing the project from opening. */ }
   }
   for (const node of document.nodes || []) {
-    const sourceUrl = node.originalUrl || node._originalUrl || node._publicUrl || node.url
-    const asset = byUrl.get(sourceUrl)
+    if (node.assetId || node._imageId) continue
+    const asset = byUrl.get(remoteSource(node))
     if (!asset?.id) continue
     node.assetId = asset.id
     node._imageId = asset.id
@@ -8264,6 +8266,131 @@ async function saveDesktopStudioProject() {
     return false
   }
   return await flushCanvasProjectSave() && await persistChatMessages()
+}
+
+let stopDesktopLiveUpdates
+function startDesktopLiveUpdates() {
+  const bridge = window.walangxDesktop
+  if (!isDesktopStudio || !bridge?.onLiveUpdate || !bridge.markWorkbenchReady) return
+  let lastInput = -Infinity
+  let updating = false
+  let notifiedBuild = ''
+  let disposed = false
+  const activityEvents = ['pointerdown', 'keydown', 'input', 'compositionstart', 'compositionend']
+  const activePointers = new Set()
+  const recordInput = event => {
+    if (event.type === 'pointerdown') activePointers.add(event.pointerId)
+    lastInput = performance.now()
+  }
+  const releasePointer = event => activePointers.delete(event.pointerId)
+  const releaseAllPointers = () => activePointers.clear()
+  for (const name of activityEvents) document.addEventListener(name, recordInput, true)
+  window.addEventListener('pointerup', releasePointer, true)
+  window.addEventListener('pointercancel', releasePointer, true)
+  window.addEventListener('blur', releaseAllPointers)
+
+  function blocked() {
+    if (chatBusy.value || aiEditBusy.value || queuedChatSubmissions.value.length || projectBusy.value || projectHydrating ||
+        cards.value.some(card => card.loading || card._uploading)) return 'busy'
+    if (chatTxt.value.trim() || attachFiles.value.length || assistantEditSelection.value) return 'draft'
+    if ((canvasPointer && activePointers.has(canvasPointer.id)) || promptLabelEditingId.value ||
+        (showModal.value && modalMode.value === 'ai-edit') ||
+        document.querySelector('dialog[open]') || showWallpaper.value || projectCreateOpen.value ||
+        performance.now() - lastInput < 2_500) return 'editing'
+    return ''
+  }
+  async function defer(id, reason) {
+    const waitMessages = {
+      draft: '更新已就绪，将在发送或清空当前对话草稿后应用。',
+      'canvas-save': '更新将等到画布保存成功后再应用。',
+      'chat-save': '更新将等到对话保存成功后再应用。',
+      'unsaved-media': '更新将等到未保存的素材处理完毕后再应用。',
+    }
+    if (notifiedBuild !== id && waitMessages[reason]) {
+      notifiedBuild = id
+      window.$toast?.(waitMessages[reason], 'info', 4500)
+    }
+    await bridge.deferLiveUpdate(id, reason)
+  }
+  const unsubscribe = bridge.onLiveUpdate(async id => {
+    if (updating || disposed || desktopRestarting.value) return
+    updating = true
+    let locked = false
+    let accepted = false
+    let phase = 'canvas-save'
+    try {
+      let reason = blocked()
+      if (reason) { await defer(id, reason); return }
+      if (!await flushCanvasProjectSave()) { await defer(id, 'canvas-save'); return }
+      if (unresolvedCanvasMediaCards().length) { await defer(id, 'unsaved-media'); return }
+      phase = 'chat-save'
+      if (!await persistChatMessages()) { await defer(id, 'chat-save'); return }
+      phase = 'apply-error'
+      await nextTick()
+      if (disposed) return
+      reason = blocked()
+      if (reason || projectDirty.value) { await defer(id, reason || 'canvas-save'); return }
+      // No new input may start between checking the saved document and closing the window.
+      document.body.inert = true
+      locked = true
+      desktopRestarting.value = true
+      const update = await bridge.applyLiveUpdate(id)
+      accepted = update?.ok === true
+      if (update?.invalid) window.$toast?.('新构建未通过校验，工作台继续使用当前版本。', 'error', 5000)
+    } catch (error) {
+      console.warn('[studio-update] deferred at', phase, error?.name || 'Error')
+      if (!disposed) await defer(id, phase).catch(() => {})
+    } finally {
+      if (!accepted) {
+        if (locked) {
+          document.body.inert = false
+          desktopRestarting.value = false
+        }
+        updating = false
+      }
+    }
+  })
+  stopDesktopLiveUpdates = () => {
+    disposed = true
+    for (const name of activityEvents) document.removeEventListener(name, recordInput, true)
+    window.removeEventListener('pointerup', releasePointer, true)
+    window.removeEventListener('pointercancel', releasePointer, true)
+    window.removeEventListener('blur', releaseAllPointers)
+    unsubscribe()
+  }
+  void bridge.markWorkbenchReady().then(({ buildId, version }) => {
+    if (disposed) return
+    if (buildId) document.documentElement.dataset.studioBuild = buildId
+    if (version) {
+      desktopVersionText.value = `v${version}`
+      desktopVersionTitle.value = `桌面版本 v${version}${buildId ? ` · 构建 ${buildId.slice(0, 12)}` : ''}`
+    }
+  }).catch(() => {})
+}
+onUnmounted(() => stopDesktopLiveUpdates?.())
+
+async function openDesktopRepository() {
+  try {
+    await window.walangxDesktop.openProjectRepository()
+  } catch {
+    window.$toast?.('无法打开 GitHub 仓库，请稍后再试。', 'error', 4500)
+  }
+}
+
+async function restartDesktopStudio() {
+  if (desktopRestarting.value) return
+  if (!window.confirm('重启程序？当前画布和对话记录会先保存，进行中的任务可能中断。')) return
+  desktopRestarting.value = true
+  try {
+    if (!await flushCanvasProjectSave() || !await persistChatMessages()) {
+      throw new Error(projectError.value || '项目保存失败，请重试。')
+    }
+    const result = await window.walangxDesktop.restart()
+    if (!result.ok) throw new Error(result.error)
+  } catch (error) {
+    desktopRestarting.value = false
+    window.$toast?.(error.message || '重启失败，请重试。', 'error', 5000)
+  }
 }
 
 async function saveProjectBeforeSwitch() {
@@ -8811,6 +8938,12 @@ function commitCanvasLink(fromId, toId, opts = {}) {
   return true
 }
 
+function openCanvasImageInfo(card) {
+  if (!isImageNode(card) || !card.url || card.loading) return
+  const assetId = card.assetId || card._imageId || extractStoredImageId(card.originalUrl || card._originalUrl || card.url)
+  imageInfoTarget.value = { card, assetId: /^[A-Za-z0-9_-]{1,128}$/.test(assetId) ? String(assetId) : '' }
+}
+
 function generateFromCard(card) {
   if (!card) return
   if (!user.value) { goHomeForAuth(); return }
@@ -9296,61 +9429,106 @@ function cancelPromptDurationInteraction(event) {
   promptDurationPointer = null
 }
 function promptRatioOptionsFor(card) {
-  if (isVideoPromptCard(card)) return videoRatioOptionsForModel(promptVideoModel(card))
-  const model = promptCardModels(card).find((item) => item.id === promptCardModelId(card)) || currentGenerateModel.value || {}
-  return imageRatioOptionsForModel(model)
+  return videoRatioOptionsForModel(promptVideoModel(card))
 }
 function promptResolutionOptions(card) {
-  const model = models.value.find((item) => item.id === promptCardModelId(card)) || {}
-  return isVideoPromptCard(card)
-    ? videoResolutionOptionsForModel(promptVideoModel(card)).map((value) => ({ value, label: value }))
-    : supportedImageResolutions(model).map((value) => ({ value, short: value.replace('K', ''), label: value }))
+  return videoResolutionOptionsForModel(promptVideoModel(card)).map((value) => ({ value, label: value }))
 }
+const promptParamsAnchor = shallowRef(null)
+const promptParamsOpen = computed(() => !!(activeCard.value && !showCanvasMultiBar.value
+  && promptParamsAnchor.value && promptDdKey.value === ddKey(activeCard.value.id, 'params')))
 function ddKey(cardId, field) {
   return String(cardId) + ':' + field
 }
-function closePromptDd() {
+function closePromptDd({ returnFocus = false } = {}) {
+  const anchor = promptParamsAnchor.value
   promptDdKey.value = ''
+  promptParamsAnchor.value = null
+  if (returnFocus) anchor?.focus({ preventScroll: true })
 }
-function togglePromptDd(cardId, field) {
+function togglePromptDd(cardId, field, anchor = null) {
   const k = ddKey(cardId, field)
-  promptDdKey.value = promptDdKey.value === k ? '' : k
+  if (promptDdKey.value === k) return closePromptDd()
+  promptParamsAnchor.value = anchor
+  promptDdKey.value = k
 }
 function promptCardModelId(c) {
   const pool = promptCardModels(c)
   return (c && c.modelId) || (isVideoPromptCard(c) ? '' : selectedModel.value) || (pool[0] && pool[0].id) || ''
 }
+function promptImageModel(c) {
+  return promptCardModels(c).find((item) => item.id === promptCardModelId(c)) || null
+}
+function promptImageRatios(model) {
+  return model ? imageRatioOptionsForModel(model) : [...IMAGE_PANEL_RATIOS]
+}
+function promptImageRatio(c, model = promptImageModel(c)) {
+  const options = promptImageRatios(model)
+  const preferred = modelCapabilitySpec(model)?.outputs?.ratio?.default
+  const requested = c?.ratio || ratio.value
+  return options.includes(requested) ? requested : options.includes(preferred) ? preferred : options[0]
+}
+function promptImageResolution(c, model = promptImageModel(c), automatic = c?.imageResolutionAuto) {
+  const fallback = modelCapabilitySpec(model)?.outputs?.resolution?.default || model?.defaultResolution
+  return normalizeImageResolutionForModel(automatic ? fallback : (c?.resolution || resolution.value), model || {})
+}
+function promptImageBackgroundOptions(model) {
+  const field = modelCapabilitySpec(model)?.controls?.background
+  return field && field.enabled !== false ? (field.values || []).filter(value => value === 'auto' || value === 'opaque' || value === 'transparent') : []
+}
 function promptCardQualityOptions(c) {
-  if (!c || isVideoPromptCard(c)) return []
-  const model = models.value.find((item) => item.id === promptCardModelId(c)) || {}
-  return modelQualityOptions(model)
+  return !c || isVideoPromptCard(c) ? [] : modelQualityOptions(promptImageModel(c) || {})
 }
 function promptCardSupportsQuality(c) {
   return promptCardQualityOptions(c).length > 0
 }
 function promptCardQuality(c) {
-  return normalizeAvailableQuality(c?.quality || requestQuality.value, models.value.find((item) => item.id === promptCardModelId(c)) || {})
+  return normalizeAvailableQuality(c?.quality || requestQuality.value, promptImageModel(c) || {})
 }
-function promptCardQualityShort(c) {
-  return ({ low: '低', medium: '中', high: '高' }[promptCardQuality(c)] || '')
+function promptImageSettings(c) {
+  const model = promptImageModel(c)
+  const currentRatio = promptImageRatio(c, model)
+  const currentResolution = promptImageResolution(c, model)
+  const align = c.imageAlign16 !== false
+  const fixed = model?.source === 'custom' && model?.adapterId === 'openai-images'
+  return {
+    ratio: currentRatio,
+    ratios: promptImageRatios(model),
+    resolution: currentResolution,
+    resolutions: supportedImageResolutions(model || {}),
+    autoResolution: c.imageResolutionAuto === true,
+    align,
+    fixed,
+    size: imagePanelPixels(currentRatio, currentResolution, { align, fixed }),
+    quality: model ? promptCardQuality(c) : (c.quality || 'auto'),
+    qualities: model ? promptCardQualityOptions(c) : Object.keys(IMAGE_QUALITY_LABELS),
+    transparent: c.imageBackground === 'transparent' && promptImageBackgroundOptions(model).includes('transparent'),
+    canTransparent: promptImageBackgroundOptions(model).includes('transparent'),
+    count: normalizeImageCount(c.cnt, cnt.value),
+    counts: countOptions,
+  }
 }
-function promptCardModelLabel(c) {
-  const id = promptCardModelId(c)
-  if (!id) return isVideoPromptCard(c) ? '待配置视频模型' : '选择模型'
-  return resolveCatalogModelLabel(id, models.value)
+function setPromptImageSetting(c, field, value) {
+  if (field === 'resolution') {
+    c.imageResolutionAuto = value === 'auto'
+    value = c.imageResolutionAuto ? promptImageResolution(c) : value
+  }
+  setPromptCardField(c, field, value, { close: false })
 }
-function promptCardModelShortLabel(c) {
-  const id = promptCardModelId(c)
-  if (!id) return '选择'
-  return shortModelLabel(promptCardModelLabel(c))
+function applyPromptImageDimensions(c, preset) {
+  if (promptImageRatio(c) !== preset.ratio) setPromptImageSetting(c, 'ratio', preset.ratio)
+  setPromptImageSetting(c, 'resolution', preset.resolution)
 }
 function promptCardParamsSummary(c) {
-  const items = [promptCardModelShortLabel(c)]
-  if (promptCardSupportsQuality(c)) items.push(promptCardQualityShort(c))
-  items.push(isVideoPromptCard(c) && videoPromptFollowsSource(c) ? '首帧比例' : (c?.ratio || ratio.value || 'auto'))
-  if (isVideoPromptCard(c)) items.push(`${promptDurationValue(c)}s`)
+  const id = promptCardModelId(c)
+  const items = id ? [shortModelLabel(resolveCatalogModelLabel(id, models.value))] : []
+  const video = isVideoPromptCard(c)
+  if (promptCardSupportsQuality(c)) items.push(IMAGE_QUALITY_LABELS[promptCardQuality(c)])
+  const r = video ? (videoPromptFollowsSource(c) ? '首帧比例' : (c?.ratio || ratio.value || 'auto')) : promptImageRatio(c)
+  items.push(!video && r === 'auto' ? '自动' : r)
+  if (video) items.push(`${promptDurationValue(c)}s`)
   else items.push(`${normalizeImageCount(c?.cnt, cnt.value)}张`)
-  items.push(isVideoPromptCard(c) ? (c?.resolution || '720p') : (String(c?.resolution || resolution.value).replace('K', '') + 'K'))
+  items.push(video ? (c?.resolution || '720p') : (c?.imageResolutionAuto === true ? '自动' : promptImageResolution(c)))
   return items.filter(Boolean).join(' · ')
 }
 function modelDisplayLabel(modelId) {
@@ -9373,7 +9551,7 @@ function setPromptCardOutputKind(card, value) {
     : (models.value.find((item) => item.id === imageModelId) || {})
   const nextRatio = nextIsVideo
     ? normalizeVideoRatio(card.ratio, videoModel)
-    : (promptRatioOptionsFor(card).includes(card.ratio) ? card.ratio : (ratio.value || 'auto'))
+    : promptImageRatio(card, imageModelId ? imageModel : null)
   card.outputKind = value
   card.modelId = nextIsVideo ? videoModelId : imageModelId
   card.ratio = nextRatio
@@ -9422,9 +9600,12 @@ function setPromptCardField(c, field, value, { close = true } = {}) {
   if (field === 'promptLabel') value = String(value || '').trim().slice(0, 40)
   c[field] = value
   if (field === 'modelId' && !isVideoPromptCard(c)) {
-    const model = models.value.find((item) => item.id === value) || {}
-    c.resolution = normalizeImageResolutionForModel(c.resolution || resolution.value, model)
-    c.quality = modelQualityOptions(model).length ? normalizeAvailableQuality(c.quality || requestQuality.value, model) : ''
+    const model = promptImageModel(c)
+    c.resolution = promptImageResolution(c, model)
+    c.quality = modelQualityOptions(model || {}).length ? normalizeAvailableQuality(c.quality || requestQuality.value, model) : ''
+    if (!promptImageBackgroundOptions(model).includes('transparent')) c.imageBackground = 'auto'
+    const supportedRatio = promptImageRatio(c, model)
+    if (supportedRatio !== c.ratio) setPromptCardField(c, 'ratio', supportedRatio, { close: false })
   }
   if (field === 'ratio') {
     const size = promptCardSize(value)
@@ -9467,6 +9648,14 @@ function setPromptCardField(c, field, value, { close = true } = {}) {
   }
 }
 
+function blurPromptLabelOutside(event) {
+  if (event.button !== 0) return
+  const active = document.activeElement
+  if (!active?.matches('.prompt-card-label-display, .prompt-card-label-input')) return
+  // The canvas prevents native focus changes when starting a pan or selection.
+  if (!active.closest('.prompt-card-head')?.contains(event.target)) active.blur()
+}
+
 function isPromptLabelEditing(card) {
   return !!card && String(promptLabelEditingId.value || '') === String(card.id)
 }
@@ -9493,13 +9682,11 @@ function finishPromptLabelEdit(card, { cancel = false } = {}) {
 
 function onPromptLabelKeydown(card, event) {
   event.stopPropagation()
-  if (event.key === 'Enter') {
-    event.preventDefault()
-    finishPromptLabelEdit(card)
-  } else if (event.key === 'Escape') {
-    event.preventDefault()
-    finishPromptLabelEdit(card, { cancel: true })
-  }
+  if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+  event.preventDefault()
+  const head = event.currentTarget.closest('.prompt-card-head')
+  finishPromptLabelEdit(card, { cancel: event.key === 'Escape' })
+  nextTick(() => head?.querySelector('.prompt-card-label-display')?.focus({ preventScroll: true }))
 }
 function createPromptCardAt(wx, wy, seed = {}) {
   // 提示词节点走 prompt 上限，禁止误占图片 50 张额度
@@ -11937,6 +12124,14 @@ const pageKeyByName = {
   '订阅中心': 'pricing',
   '管理': 'admin',
 }
+// The desktop workspace user is local and exists even without a platform login.
+const desktopPlatformConnected = ref(false)
+const showAccountDock = computed(() => isDesktopStudio ? desktopPlatformConnected.value : !!user.value)
+const visibleDockPages = computed(() => docks.flatMap((icon, index) => {
+  const label = pageNames[index]
+  const accountOnly = ['pricing', 'admin'].includes(pageKeyByName[label])
+  return accountOnly && !showAccountDock.value ? [] : [{ icon, index, label, accountOnly }]
+}))
 const models = ref([])
 watch([aiEditModelOptions, aiEditFunctionKey], ([, key], [, previousKey]) => {
   aiEditSelectedModelId.value = defaultAiEditModel(key === previousKey ? aiEditSelectedModelId.value : '')
@@ -12016,19 +12211,20 @@ const assistantTaskPresetOptions = [
 ]
 const assistantTaskPresetFallback = assistantTaskPresetOptions
 const assistantTaskPresets = ref([])
-// 预设卡缩略图裂图兜底：资源缺失时隐藏图，保住卡片布局
-function onPresetThumbError(e) { const el = e?.target; if (el) { el.style.display = 'none'; const card = el.closest?.('.assistant-preset-card'); if (card) card.classList.add('no-thumb') } }
+const failedPresetThumbs = ref(new Set())
+const assistantPresetError = ref('')
 /** 「从一个想法开始」一次展示几张卡（与服务端默认 count 保持一致） */
 const ASSISTANT_PRESET_CARD_COUNT = PRESET_CARD_COUNT
 /** 把服务端返回的预设卡写进状态（统一 label/image 字段，并在必要时修正当前选中项） */
 function applyAssistantPresetCards(list, source) {
   const cards = normalizePresetCards(list)
   if (!cards.length) return false
+  failedPresetThumbs.value.clear()
   assistantTaskPresets.value = cards
   assistantPresetSource.value = String(source || 'library')
   assistantPresetTypeLabels.value = presetTypeLabels(cards)
-  if (!assistantTaskPresets.value.some(item => item.value === assistantTaskPreset.value)) {
-    assistantTaskPreset.value = assistantTaskPresets.value[0].value
+  if (!isDesktopStudio && !cards.some(item => item.value === assistantTaskPreset.value)) {
+    assistantTaskPreset.value = cards[0].value
   }
   return true
 }
@@ -12084,7 +12280,7 @@ const assistantPresetSource = ref('fallback')
 const assistantPresetTypeLabels = ref([])
 const visibleAssistantPresetCards = computed(() => {
   // 服务端按 seed 已经算好一批（默认 3 张），直接用；只有内置兜底列表才需要本地轮换
-  if (assistantTaskPresets.value.length) return assistantTaskPresets.value.slice(0, ASSISTANT_PRESET_CARD_COUNT)
+  if (isDesktopStudio || assistantTaskPresets.value.length) return assistantTaskPresets.value.slice(0, ASSISTANT_PRESET_CARD_COUNT)
   return fallbackPresetWindow(assistantTaskPresetFallback, assistantPresetBatch.value, ASSISTANT_PRESET_CARD_COUNT)
 })
 watch(assistantPlatform, value => { try { localStorage.setItem('assistant_platform', value) } catch {} })
@@ -12369,7 +12565,7 @@ function saveAssistantBrandContext() {
   closeAssistantBrandPanel()
 }
 function cycleAssistantPresetBatch() {
-  // 换一批：seed 递进后按新权重重新抽调（后台预设完善时则是轮换后台列表）
+  if (isDesktopStudio) return void loadAssistantInputPresets(true)
   assistantPresetBatch.value = nextPresetSeed(assistantPresetBatch.value)
   if (hasStoredSession()) void loadAssistantInputPresets(true)
 }
@@ -12421,6 +12617,24 @@ async function loadAssistantPresetReference(slot, loadVersion) {
 }
 async function loadAssistantInputPresets(force = false) {
   if (assistantPresetsLoading.value || (!force && assistantTaskPresets.value.length)) return
+  if (isDesktopStudio) {
+    const exclude = new URLSearchParams()
+    for (const card of assistantTaskPresets.value) exclude.append('exclude', card.id)
+    assistantPresetsLoading.value = true
+    assistantPresetError.value = ''
+    try {
+      const { cards } = await studioRequest(`prompts/recommendations?${exclude}`)
+      if (!applyAssistantPresetCards(cards, 'library')) throw new Error('本机提示词库没有可推荐的案例')
+    } catch (error) {
+      console.warn('[lalang-presets] 本机案例加载失败', error?.message || error)
+      assistantPresetError.value = assistantTaskPresets.value.length
+        ? '换一批失败，当前案例仍可使用。'
+        : '案例暂时无法加载，点右上角刷新重试。'
+    } finally {
+      assistantPresetsLoading.value = false
+    }
+    return
+  }
   if (!hasStoredSession()) return
   assistantPresetsLoading.value = true
   try {
@@ -12444,7 +12658,10 @@ async function loadAssistantInputPresets(force = false) {
   assistantPresetSource.value = 'fallback'
   assistantPresetTypeLabels.value = []
 }
-watch(assistantPlatform, () => { void loadAssistantInputPresets(true) })
+watch(assistantPlatform, () => { if (!isDesktopStudio) void loadAssistantInputPresets(true) })
+watch([showGlobalAssistant, () => chatMsgs.value.length === 0], ([open, empty]) => {
+  if (isDesktopStudio && open && empty) void loadAssistantInputPresets()
+})
 const assistantModeMenuOpen = ref(false)
 const assistantParamsOpen = ref(false)
 const assistantSkills = ref([])
@@ -12876,7 +13093,7 @@ function editLalangUserMessage(message) {
 const pricingFeatureFallback = [
   { feature: 'txt2img', label: 'GPT-Image2 文生图', unit: '每张', free: 15, silver: 12, gold: 9, diamond: 6 },
   { feature: 'img2img', label: 'GPT-Image2 图生图', unit: '每张', free: 25, silver: 20, gold: 15, diamond: 10 },
-  { feature: 'psd-split', label: 'PSD拆分工具', unit: '每次', free: 60, silver: 48, gold: 36, diamond: 24 },
+  { feature: 'psd-split', label: '透明抠图', unit: '每次', free: 60, silver: 48, gold: 36, diamond: 24 },
   { feature: 'edit-banana-base', label: 'AI编辑(banana基础)', unit: '每次', free: 50, silver: 40, gold: 30, diamond: 20 },
   { feature: 'edit-banana-max', label: 'AI编辑(banana最高)', unit: '每次', free: 200, silver: 160, gold: 120, diamond: 80 },
   { feature: 'video-generate', label: '视频生成', unit: '每次', free: 999 },
@@ -12889,8 +13106,6 @@ const pricingFeatureFallback = [
 const pricingFeatureMeta = {
   'text-to-image': { feature: 'txt2img', label: 'GPT-Image2 文生图', unit: '每张' },
   'image-to-image': { feature: 'img2img', label: 'GPT-Image2 图生图', unit: '每张' },
-  'layer-decompose': { feature: 'psd-split', label: '图层分解(Qwen)', unit: '每次' },
-  'sam3-cut': { feature: 'psd-split', label: '语义切割(SAM3)', unit: '每次' },
   'ai-edit': { feature: 'edit-banana-base', label: 'AI编辑(banana基础)', unit: '每次' },
   'ai-edit-max': { feature: 'edit-banana-max', label: 'AI编辑(banana最高)', unit: '每次' },
   'video-generate': { feature: 'video-generate', label: '视频生成', unit: '每次' },
@@ -12982,8 +13197,6 @@ function priceFeatureValue(feature, tier) {
 const pricingFeatureKeys = {
   'text-to-image': 'txt2img',
   'image-to-image': 'img2img',
-  'layer-decompose': 'psd-split',
-  'sam3-cut': 'psd-split',
   'ai-edit': 'edit-banana-base',
   'ai-edit-max': 'edit-banana-max',
   'video-generate': 'video-generate',
@@ -13105,8 +13318,7 @@ const mediaDescriptionBillingPreview = computed(() => {
     unitCost: mediaCost?.unitCost ?? (model ? modelUnitCost(model, 'video-understanding') : 0),
   })
 })
-const layerBillingPreview = computed(() => billingPreviewByKey.value.layer || localBillingPreview({ workflowId: 'qwen_layer', unitCost: Number(priceFeatureValue('psd-split', billingTier.value)) || 0 }))
-const sam3BillingPreview = computed(() => billingPreviewByKey.value.sam3 || localBillingPreview({ workflowId: 'sam3_segment', unitCost: Number(priceFeatureValue('psd-split', billingTier.value)) || 0 }))
+const mattingBillingPreview = computed(() => billingPreviewByKey.value.matting || localBillingPreview({ workflowId: 'sam3_segment', unitCost: Number(priceFeatureValue('psd-split', billingTier.value)) || 0 }))
 const upscaleBillingPreview = computed(() => billingPreviewByKey.value.upscale || localBillingPreview({
   modelId: selectedUpscaleModelId.value || upscaleConfig.value.defaultModelId,
   resolutionKey: '4K',
@@ -13116,12 +13328,7 @@ const upscaleBillingPreview = computed(() => billingPreviewByKey.value.upscale |
       ?? 0,
   ),
 }))
-const activeToolBillingPreview = computed(() => {
-  if (activeToolId.value === 'layer-decompose') return layerBillingPreview.value
-  if (activeToolId.value === 'sam3-cut') return sam3BillingPreview.value
-  return localBillingPreview({ local: true })
-})
-const activeToolBillingTitle = computed(() => activeToolId.value === 'layer-decompose' || activeToolId.value === 'sam3-cut' ? '云端计费' : '本地工具')
+const localToolBillingPreview = localBillingPreview({ local: true })
 
 function promptCardBillingText(card) {
   const modelId = card?.modelId || selectedModel.value
@@ -13165,7 +13372,8 @@ async function refreshBillingPreviews() {
         key: `image:${card.id}`,
         kind: 'generate',
         modelId,
-        resolution: card.resolution || resolution.value,
+        resolution: promptImageResolution(card),
+        ratio: promptImageRatio(card),
         quality: promptCardSupportsQuality(card) ? promptCardQuality(card) : undefined,
         count: Number(normalizeImageCount(card.cnt)),
         hasReference: referenceImageCount > 0,
@@ -13205,8 +13413,8 @@ async function refreshBillingPreviews() {
         { key: 'generation', kind: 'generate', modelId: estimatedCostModel.value.id, resolution: resolution.value, quality: selectedModelSupportsQuality.value ? requestQuality.value : undefined, count: estimatedCount.value, hasReference: attachFiles.value.some(file => file?.type?.startsWith?.('image/')) },
         { key: 'aiEdit', kind: 'ai-edit', modelId: aiEditSelectedModelId.value, editMode: aiEditMode.value, operation: aiEditWorkspaceMode.value === 'compose' ? 'compose' : '', referenceImageCount: Math.max(1, aiEditImageRefs.value.length), tier: aiEditStrength.value, resolution: resolution.value },
         { key: 'mediaDescription', kind: 'media-description', modelId: mediaDescriptionModel.value?.id || '', ...mediaDescriptionPreviewInput.value },
-        { key: 'layer', kind: 'segment', toolId: 'layer-decompose', semanticAnalysis: true },
-        { key: 'sam3', kind: 'segment', toolId: 'sam3-cut', semanticAnalysis: false },
+        // Standalone matting in the web image-import tool shares the SAM3 quote.
+        ...(!isDesktopStudio ? [{ key: 'matting', kind: 'segment', toolId: 'sam3-cut', semanticAnalysis: false }] : []),
         { key: 'upscale', kind: 'upscale', modelId: selectedUpscaleModelId.value || upscaleConfig.value.defaultModelId },
         ...modelQuoteItems,
       ],
@@ -13287,6 +13495,7 @@ if (restoredPendingCanvasAction) {
 }
 const canvasAssetLibraryOpen = ref(false)
 const assistantAssetLibraryOpen = ref(false)
+watch([projectMenuOpen, assistantAssetLibraryOpen, showGlobalAssistant, theme], observeDockFloats, { flush: 'post' })
 const sharedAssetLibraryBusy = ref(false)
 const sharedAssetLibraryItems = ref([])
 const sharedAssetLibraryActionBusy = ref(false)
@@ -13876,7 +14085,13 @@ async function toggleAssistantAssetLibrary() {
   sharedAssetLibraryError.value = ''
   assistantAssetLibraryOpen.value = !assistantAssetLibraryOpen.value
   canvasAssetLibraryOpen.value = false
-  if (assistantAssetLibraryOpen.value) await refreshSharedAssetLibrary()
+  if (assistantAssetLibraryOpen.value) {
+    // 与项目库互斥：共用同一锚点，不能两个同时压在一起
+    projectMenuOpen.value = false
+    closeProjectActionMenu()
+    closeProjectBatchMode()
+    await refreshSharedAssetLibrary()
+  }
 }
 
 function openAssistantLibraryFromDock() {
@@ -13985,7 +14200,7 @@ async function deleteSharedAssets(items) {
   }
 }
 
-function importSharedAssetToCanvas(item, index = 0) {
+function importSharedAssetToCanvas(item, index = 0, position = null) {
   if (!item?.id) return
   const existing = cards.value.find((card) => String(extractStoredImageId(card)) === String(item.id))
   if (existing) {
@@ -13995,7 +14210,7 @@ function importSharedAssetToCanvas(item, index = 0) {
   }
   const viewport = canvasViewport.value
   const rect = viewport?.getBoundingClientRect?.()
-  const center = rect ? clientToWorld(rect.left + rect.width / 2, rect.top + rect.height / 2) : { x: 240, y: 180 }
+  const center = position || (rect ? clientToWorld(rect.left + rect.width / 2, rect.top + rect.height / 2) : { x: 240, y: 180 })
   const card = galleryItemToCard(item, index)
   card.cx = center.x - (Number(card.cw) || 260) / 2 + index * 28
   card.cy = center.y - (Number(card.ch) || 260) / 2 + index * 28
@@ -16445,6 +16660,7 @@ async function gen(opts = {}) {
   const controlCard = reuseCard || (controlId ? findCardById(controlId) : null)
   const isOperationControl = isSeedreamOperationCard(controlCard)
   const isPromptControl = isPromptCard(controlCard)
+  const hasImageSettings = isPromptControl && !isVideoPromptCard(controlCard) && !opts._skipControlSync
   if (controlCard && (isPromptControl || isOperationControl) && !opts._skipControlSync) {
     const refIds = imageSourceIdsForPrompt(controlCard.id)
     if (refIds.length) selectedIds.value = refIds
@@ -16456,6 +16672,11 @@ async function gen(opts = {}) {
     if (controlCard.modelId || opts.modelId) {
       selectedModel.value = opts.modelId || controlCard.modelId
       selectGenerateModel(opts.modelId || controlCard.modelId)
+    }
+    if (hasImageSettings) {
+      const model = opts.modelId ? (models.value.find(item => item.id === opts.modelId) || null) : promptImageModel(controlCard)
+      ratio.value = promptImageRatio(controlCard, model)
+      resolution.value = promptImageResolution(controlCard, model)
     }
   }
   const basePromptText = opts.promptOverride != null
@@ -16571,14 +16792,17 @@ async function gen(opts = {}) {
     : wbRefImages
   const hasRequestReferences = requestReferenceImages.length > 0 || canUseUploadedReferences
 
+  const requestBackground = hasImageSettings ? (controlCard.imageBackground || 'auto') : imageBackground.value
+  const allowedBackgrounds = hasImageSettings ? promptImageBackgroundOptions(requestModel) : currentImageBackgroundOptions.value
+  const requestFormat = hasImageSettings && requestBackground === 'transparent' && allowedBackgrounds.includes('transparent') ? 'png' : imageOutputFormat.value
   const basePayload = {
     modelId: editModelId,
     ...(tab.value === 'edit' ? { tier: strength.value } : {}),
     ratio: ratio.value,
     resolution: resolution.value,
     ...(tab.value !== 'edit' && normalizedRequestQuality ? { quality: normalizedRequestQuality } : {}),
-    ...(tab.value !== 'edit' && currentImageBackgroundOptions.value.includes(imageBackground.value) ? { background: imageBackground.value } : {}),
-    ...(tab.value !== 'edit' && currentImageFormatOptions.value.includes(imageOutputFormat.value) ? { outputFormat: imageOutputFormat.value } : {}),
+    ...(tab.value !== 'edit' && allowedBackgrounds.includes(requestBackground) ? { background: requestBackground } : {}),
+    ...(tab.value !== 'edit' && currentImageFormatOptions.value.includes(requestFormat) ? { outputFormat: requestFormat } : {}),
     ...(tab.value !== 'edit' && currentImageCompressionEnabled.value ? { outputCompression: Number(imageOutputCompression.value) } : {}),
     lang: lang.value,
     referenceMode: hasRequestReferences,
@@ -16597,6 +16821,8 @@ async function gen(opts = {}) {
   createdCards = []
   const ratios = ['1:1','16:9','9:16','4:3','3:4','3:2','2:3','5:4','4:5','21:9']
   const count = Number(normalizeImageCount(cnt.value))
+  // A prompt card creates one task per result placeholder. Each task must bill and return just one image.
+  const countPerTask = hasImageSettings ? 1 : count
   const buildGenerationPlaceholder = (index = 0) => {
     const r = ratio.value === 'auto' ? ratios[Math.floor(Math.random() * ratios.length)] : ratio.value
     const sp = spanMap[r] || 7
@@ -16605,8 +16831,8 @@ async function gen(opts = {}) {
       prompt: requestPrompt,
       _imageMentions: requestMentions,
       _rawPrompt: basePromptText,
-      count,
-      n: count,
+      count: countPerTask,
+      n: countPerTask,
     }
     const generationParams = createGenerationParamsSnapshot(reqPayload, {
       sourceNodeIds: generationSourceIds,
@@ -17136,7 +17362,7 @@ async function importCanvasMediaFiles(fileList, clientX, clientY, targetCardId =
 
   await Promise.all(batch.map(({ card, file }) => rememberCanvasPendingMedia(card, file)))
 
-  // silent parallel upload, bound to user
+  // Save originals and previews through this runtime's storage service.
   await trackCanvasAssetUploads(Promise.all(batch.map(async ({ card, file }) => {
     let upload = null
     try {
@@ -17254,7 +17480,7 @@ async function importCanvasMediaFiles(fileList, clientX, clientY, targetCardId =
       }
       projectDirty.value = true
       projectSaveStatus.value = 'upload-error'
-      projectError.value = `媒体上传失败：${(err && err.message) || '请点击节点重试'}`
+      projectError.value = `${isDesktopStudio ? '媒体保存到本机失败' : '媒体上传失败'}：${(err && err.message) || '请点击节点重试'}`
     }
   })))
   try { localStorage.setItem('preview_cards', JSON.stringify(compactCanvasCards(cards.value))) } catch {}
@@ -18212,7 +18438,7 @@ function openAiEditCard(c) {
   showModal.value = true
   nextTick(() => fitAiEditBrushCanvas())
 }
-function openMediaEditHost(c, selectedSources = []) {
+function openMediaEditHost(c, selectedSources = [], { dialog = false } = {}) {
   void loadFunctionRoutes()
   if (!c?.url || c.loading) return
   const state = mediaEditState(c, true)
@@ -18264,7 +18490,7 @@ function openMediaEditHost(c, selectedSources = []) {
   persistMediaEditState(c)
   aiEditBrushSize.value = 28
   modalMode.value = 'ai-edit'
-  showModal.value = false
+  showModal.value = dialog && aiEditWorkspaceMode.value === 'single'
   scheduleBillingPreviewRefresh()
   nextTick(() => fitAiEditBrushCanvas())
 }
@@ -18282,7 +18508,7 @@ function openCanvasAiEdit(c) {
   if (!c?.url || c.loading) return
   if (isMediaEditHostCard(c)) {
     const selected = (canvasPickIds.value || []).map(id => findCardById(id)).filter(isMediaEditHostCard)
-    openMediaEditHost(c, selected.length > 1 ? selected : [])
+    openMediaEditHost(c, selected.length > 1 ? selected : [], { dialog: isDesktopStudio })
     return
   }
   openAiEditCard(c)
@@ -19573,26 +19799,15 @@ const BASIC_CANVAS_TOOL_DESCRIPTIONS = Object.freeze({
   resize: '调整图片像素尺寸',
   radius: '设置圆角与透明底',
 })
-/** SAM3: 识别后的多标签（en/zh/selected），应用时只提交勾选 */
-const sam3TagsBySource = ref({})
 const warnMsg = ref('')
-const sam3PendingSources = ref(new Set())
-function sam3SourceKey(source) {
-  return source ? [user.value?.id || '', source.id, canvasOriginalSource(source)].join('|') : ''
-}
-const sam3CurrentSourceKey = computed(() => sam3SourceKey(cards.value.find(c => String(c.id) === String(toolsMenuCardId.value || toolsSourceIds.value[0]))))
-const sam3TagList = computed({
-  get: () => sam3TagsBySource.value[sam3CurrentSourceKey.value] || [],
-  set: tags => { if (sam3CurrentSourceKey.value) sam3TagsBySource.value[sam3CurrentSourceKey.value] = tags },
-})
-const sam3Busy = computed(() => sam3PendingSources.value.has(sam3CurrentSourceKey.value))
 
 const toolsMenuItems = computed(() => {
+  const enabledTools = isDesktopStudio ? CANVAS_TOOL_DEFS.filter(tool => !hiddenDesktopTools.value.includes(tool.id)) : CANVAS_TOOL_DEFS
   const available = toolsMenuMode.value === 'batch'
-    ? CANVAS_TOOL_DEFS.filter((tool) => tool.batch)
+    ? enabledTools.filter((tool) => tool.batch)
     : toolsMenuMode.value === 'merge'
-      ? CANVAS_TOOL_DEFS.filter((tool) => tool.id === 'merge')
-      : CANVAS_TOOL_DEFS.filter((tool) => !tool.multiSource)
+      ? enabledTools.filter((tool) => tool.id === 'merge')
+      : enabledTools.filter((tool) => !tool.multiSource)
   const groupedTools = available.filter((tool) => BASIC_CANVAS_TOOL_IDS.includes(tool.id))
   if (groupedTools.length < 2) return available
   const firstGroupIndex = available.findIndex((tool) => BASIC_CANVAS_TOOL_IDS.includes(tool.id))
@@ -19639,9 +19854,14 @@ const gridSplitOverlayStyle = computed(() => {
 })
 
 function canvasToolIcon(tool) {
-  if (tool?.id === 'grid-split') return '#wc-icon-grid-cut'
-  if (tool?.server) return '#wc-icon-wand'
-  return '#wc-icon-sliders'
+  switch (tool?.id) {
+    case 'grid-split': return 'grid-cut'
+    case 'dpi': return 'dpi'
+    case 'watermark': return 'watermark'
+    case 'merge': return 'merge'
+    case 'resize': return 'upscale'
+    default: return 'sliders'
+  }
 }
 
 function canvasToolMenuItemActive(item) {
@@ -19701,17 +19921,21 @@ watch(toolsPanelEl, (element) => {
     const height = Number(box?.blockSize || entry?.contentRect?.height)
     if (width > 0 && height > 0) toolsPanelSize = { width, height }
     const card = cards.value.find((item) => String(item.id) === String(toolsMenuCardId.value))
-    if (card) positionToolsPanelNearCard(card)
+    if (!card) return
+    if (String(activeCardId.value) === String(card.id)) scheduleToolbarSync()
+    else positionToolsPanelNearCard(card)
   })
   toolsPanelResizeObserver.observe(element)
 })
 
 function closeToolsMenu() {
+  const wasOpen = toolsMenuOpen.value
   toolsMenuOpen.value = false
   toolsMenuCardId.value = null
   activeToolId.value = ''
   toolsBusy.value = false
   toolsSourceIds.value = []
+  if (wasOpen) scheduleToolbarSync()
 }
 
 function positionToolsPanelNearCard(card, { commit = true } = {}) {
@@ -19731,9 +19955,13 @@ function positionToolsPanelNearCard(card, { commit = true } = {}) {
       bottomInset: 88,
       preferTop: true,
     })
+    const left = Math.round(position.left - width / 2)
+    const top = Math.round(position.top)
     const nextPosition = {
-      left: Math.round(position.left - width / 2),
-      top: Math.round(position.top),
+      left,
+      top,
+      right: left + width,
+      bottom: top + height,
       maxWidth: Math.max(280, viewportWidth - 24),
       maxHeight: Math.max(180, viewportHeight - 112),
       placement: position.placement,
@@ -19744,6 +19972,7 @@ function positionToolsPanelNearCard(card, { commit = true } = {}) {
       toolsPanelEl.value.style.setProperty('--tool-panel-origin-y', nextPosition.placement === 'bottom' ? '0%' : '100%')
     }
     if (commit) toolsPanelPos.value = nextPosition
+    return nextPosition
   } catch {
     const fallback = { left: 12, top: 72, maxWidth: Math.max(280, window.innerWidth - 24), maxHeight: Math.max(220, window.innerHeight - 180), placement: 'viewport' }
     if (toolsPanelEl.value) {
@@ -19825,6 +20054,7 @@ function openMergeFromPicked() {
 }
 
 function selectCanvasTool(id) {
+  if (!CANVAS_TOOL_DEFS.some(tool => tool.id === id)) return
   if (activeToolId.value === id) {
     activeToolId.value = ''
     nextTick(() => {
@@ -20123,7 +20353,7 @@ async function materializeToolResults(source, results) {
 }
 
 async function runActiveCanvasTool() {
-  if (toolsBusy.value || !activeToolId.value || (activeToolId.value === 'sam3-cut' && sam3Busy.value)) return
+  if (toolsBusy.value || !CANVAS_TOOL_DEFS.some(tool => tool.id === activeToolId.value)) return
   if (!user.value) { goHomeForAuth(); return }
   const toolId = activeToolId.value
   const ids = toolsSourceIds.value.length
@@ -20138,21 +20368,14 @@ async function runActiveCanvasTool() {
   }
   toolsBusy.value = true
   try {
-    if (toolId === 'layer-decompose' || toolId === 'sam3-cut') {
-      await runSegmentTool(sources[0], toolId, toolParams.value)
-    } else {
-      const urls = sources.map((c) => c.url)
-      const results = await runLocalTool(toolId, urls, { ...toolParams.value })
-      if (toolId === 'merge') {
-        await materializeToolResults(sources[0], results)
-      } else if (toolsMenuMode.value === 'batch' && results.length === sources.length) {
-        for (let i = 0; i < sources.length; i++) {
-          await materializeToolResults(sources[i], [results[i]])
-        }
-      } else {
-        // single source tools may still return multi for one image
-        await materializeToolResults(sources[0], results)
+    const urls = sources.map((card) => card.url)
+    const results = await runLocalTool(toolId, urls, { ...toolParams.value })
+    if (toolsMenuMode.value === 'batch' && results.length === sources.length) {
+      for (let i = 0; i < sources.length; i++) {
+        await materializeToolResults(sources[i], [results[i]])
       }
+    } else {
+      await materializeToolResults(sources[0], results)
     }
     closeToolsMenu()
   } catch (e) {
@@ -20163,331 +20386,6 @@ async function runActiveCanvasTool() {
   } finally {
     toolsBusy.value = false
   }
-}
-
-function segmentErrText(x) {
-  if (x == null || x === '') return ''
-  if (typeof x === 'string') return x
-  if (typeof x === 'number' || typeof x === 'boolean') return String(x)
-  if (typeof x === 'object') {
-    if (typeof x.message === 'string' && x.message) return x.message
-    if (typeof x.error === 'string' && x.error) return x.error
-    if (typeof x.detail === 'string' && x.detail) return x.detail
-    try { return JSON.stringify(x).slice(0, 240) } catch { return '请求失败' }
-  }
-  return String(x)
-}
-
-/** 解析手填标签：逗号/换行/分号 */
-function normalizeSam3Label(value) {
-  const label = String(value || '').trim().toLowerCase().replace(/\s+/g, ' ')
-  return /^[a-z][a-z0-9 -]{0,47}$/.test(label) ? label : ''
-}
-
-function parseSam3Tags(raw) {
-  return String(raw || '')
-    .split(/[,，;；\n\r]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .slice(0, 20)
-}
-
-function sam3SelectAll(on) {
-  sam3TagList.value = (sam3TagList.value || []).map((t) => ({ ...t, selected: !!on }))
-}
-
-async function appendSegmentSource(fd, source) {
-  const original = canvasOriginalSource(source)
-  const assetId = extractStoredImageId(original) || ((!original || original === source.url) ? extractStoredImageId(source) : '')
-  if (assetId) {
-    fd.append('canvasAssetId', assetId)
-    return
-  }
-  const url = new URL(original, window.location.href)
-  const response = url.origin === window.location.origin && url.pathname.startsWith('/api/')
-    ? await authenticatedFetch(url.pathname + url.search)
-    : await fetch(original)
-  if (!response.ok) throw new Error('源图读取失败')
-  fd.append('image', await response.blob(), 'source.png')
-}
-
-/** 1. 自动语义 → 多标签（含中文）供勾选 */
-async function runSam3DetectTags() {
-  if (sam3Busy.value || toolsBusy.value) return
-  if (!user.value) { goHomeForAuth(); return }
-  const id = toolsMenuCardId.value || toolsSourceIds.value[0]
-  const source = cards.value.find((c) => c.id === id)
-  if (!source?.url) {
-    warnMsg.value = '没有可用源图'
-    modalMode.value = 'warn'
-    showModal.value = true
-    return
-  }
-  const sourceKey = sam3SourceKey(source)
-  sam3PendingSources.value.add(sourceKey)
-  try {
-    const fd = new FormData()
-    await appendSegmentSource(fd, source)
-    const r = await authenticatedFetch('/api/gpt-semantic', {
-      method: 'POST',
-      body: fd,
-    })
-    const data = await r.json().catch(() => ({}))
-    if (!r.ok) throw new Error(segmentErrText(data.message) || segmentErrText(data.detail) || segmentErrText(data.error) || ('识别失败 ' + r.status))
-    const list = (Array.isArray(data.tags) ? data.tags : [])
-      .map(tag => ({ en: normalizeSam3Label(tag.en), zh: String(tag.zh || '').trim(), selected: true }))
-      .filter(tag => tag.en)
-    if (!list.length) throw new Error('未识别到对象标签')
-    sam3TagsBySource.value[sourceKey] = list
-    try { refreshCredits() } catch {}
-  } catch (e) {
-    if (sam3CurrentSourceKey.value !== sourceKey || !toolsMenuOpen.value) return
-    warnMsg.value = e?.message || '识别失败'
-    modalMode.value = 'warn'
-    showModal.value = true
-  } finally {
-    sam3PendingSources.value.delete(sourceKey)
-  }
-}
-
-/**
- * 云端切割/分解统一入口
- * - sam3-cut: 语义切割（标签法，modelId 含 sam）
- * - layer-decompose: Qwen 图层分解（排除法，qwen-image-layered）
- */
-async function runSegmentTool(source, toolId, params = {}) {
-  const isSam3 = toolId === 'sam3-cut'
-  const layers = isSam3
-    ? Math.min(8, Math.max(2, Number(params.layers) || 4))
-    : Math.min(4, Math.max(2, Number(params.layers) || 4))
-  const fd = new FormData()
-  fd.append('layers', String(layers))
-  if (isSam3) {
-    fd.append('modelId', canvasImportMattingModelId())
-    // 请求只允许英文标签（zh 仅 UI）；勾选 en + 手填 en
-    const enOnly = normalizeSam3Label
-    const fromUi = (sam3TagsBySource.value[sam3SourceKey(source)] || [])
-      .filter((t) => t && t.selected)
-      .map((t) => enOnly(t.en))
-      .filter(Boolean)
-    const fromHand = parseSam3Tags(params.tags).map(enOnly).filter(Boolean)
-    const tags = [...new Set([...fromUi, ...fromHand])].slice(0, 12)
-    if (!tags.length) throw new Error('请先识别并勾选英文标签，或手填英文（不可含中文）')
-    fd.append('tags', JSON.stringify(tags))
-    fd.append('autoSemantic', 'false')
-    fd.append('skipGpt', 'true')
-    fd.append('semantic', '') // 禁止把中文/长文本塞进 SAM3
-    fd.append('mode', params.mode === 'fine' ? 'fine' : 'whole')
-  } else {
-    fd.append('modelId', 'qwen-image-layered')
-    fd.append('autoSemantic', 'true')
-  }
-  await appendSegmentSource(fd, source)
-  const r = await authenticatedFetch('/api/segment-image', {
-    method: 'POST',
-    body: fd,
-  })
-  const data = await r.json().catch(() => ({}))
-  const failLabel = isSam3 ? '切割失败' : '分解失败'
-  if (!r.ok) throw new Error(segmentErrText(data.message) || segmentErrText(data.detail) || segmentErrText(data.error) || segmentErrText(data.details) || (failLabel + ' ' + r.status))
-  const layerList = Array.isArray(data.layers) ? data.layers : []
-  if (!layerList.length) throw new Error(segmentErrText(data.message) || segmentErrText(data.detail) || (isSam3 ? '未检出对象' : '未返回图层'))
-  const sourceTag = isSam3 ? 'sam3-cut' : 'layer-decompose'
-  const namePrefix = isSam3 ? 'object' : 'layer'
-  const groupId = data.group?.id || data.taskId || ('grp_' + Date.now())
-  const canvasMeta = data.canvas || {}
-  const canvasW = Number(canvasMeta.width) || 0
-  const canvasH = Number(canvasMeta.height) || 0
-  // 原图框：结果卡叠在源卡同一坐标系（相对位置用 bbox 比例），整组可拖
-  const baseCx = Number(source.cx) || 40
-  const baseCy = Number(source.cy) || 40
-  const baseCw = Number(source.cw) || cardPixelSize(source.r || '1:1').w
-  const baseCh = Number(source.ch) || cardPixelSize(source.r || '1:1').h
-  const srcScale = Math.min(
-    canvasW > 0 ? baseCw / canvasW : 1,
-    canvasH > 0 ? baseCh / canvasH : 1,
-  ) || 1
-
-  // 源卡记组
-  {
-    const sidx = cards.value.findIndex((c) => c.id === source.id)
-    if (sidx !== -1) {
-      const childIds0 = layerList.map((_, i) => null)
-      cards.value[sidx] = {
-        ...cards.value[sidx],
-        _segGroupId: groupId,
-        _segGroupRole: 'source',
-        _segPsdUrl: data.psd || '',
-        _segZipUrl: data.zip || '',
-        _segChildIds: childIds0,
-      }
-    }
-  }
-
-  const made = []
-  // 布局：源卡右侧横排；卡片外框严格跟图层像素比例（全画布透明图 = canvasW:canvasH）
-  const gapX = Math.max(28, Math.round(baseCw * 0.08))
-  let slotW = 240
-  let slotH = 240
-  let layerRatio = source.r || '1:1'
-  if (canvasW > 0 && canvasH > 0) {
-    const fit = displaySizeFromPixels(canvasW, canvasH)
-    slotW = fit.w
-    slotH = fit.h
-    layerRatio = ratioLabelFromPixels(canvasW, canvasH)
-  } else {
-    const sz = cardPixelSize(source.r || '1:1', source)
-    slotW = sz.w
-    slotH = sz.h
-  }
-  for (let i = 0; i < layerList.length; i++) {
-    const layer = layerList[i]
-    const bb = Array.isArray(layer.bbox) ? layer.bbox : null
-    const col = i % 3
-    const row = Math.floor(i / 3)
-    const cx = baseCx + baseCw + gapX + col * (slotW + gapX)
-    const cy = baseCy + row * (slotH + gapX)
-    const cw = slotW
-    const ch = slotH
-    const lw = Number(layer.width) || canvasW || 0
-    const lh = Number(layer.height) || canvasH || 0
-    const layerUrl = layer.url ? (typeof proxyImgUrl === 'function' ? proxyImgUrl(layer.url) : layer.url) : ''
-    const n = makeToolResultCard(source, {
-      _toolName: layer.name || (namePrefix + '-' + (i + 1)),
-      r: (lw > 0 && lh > 0) ? ratioLabelFromPixels(lw, lh) : layerRatio,
-      cw,
-      ch,
-      _pixelW: lw || undefined,
-      _pixelH: lh || undefined,
-      _segGroupId: groupId,
-      _segGroupRole: 'layer',
-      _segLayerIndex: i,
-      _segBBox: bb,
-      _segCanvas: { width: canvasW, height: canvasH },
-      _segLeft: Number(layer.left) || 0,
-      _segTop: Number(layer.top) || 0,
-      _segPsdUrl: data.psd || '',
-      _segZipUrl: data.zip || '',
-      _fromEdit: source.id,
-      _fitContain: true, // 分割层：框内 contain，不 cover 裁切
-    })
-    n.cx = cx
-    n.cy = cy
-    if (lw > 0 && lh > 0) applyResultPixelAspect(n, lw, lh)
-    // 立刻可见：先挂 temp-segment URL，后台再绑 canvas 账号图
-    n.url = layerUrl
-    n.loading = false
-    n.error = layerUrl ? '' : '无图层 URL'
-    if (!enforceCanvasLimit(1)) break
-    cards.value.unshift(n)
-    made.push({ card: n, layer })
-    const sidx = cards.value.findIndex((c) => c.id === source.id)
-    if (sidx !== -1) {
-      const kids = Array.isArray(cards.value[sidx]._segChildIds) ? [...cards.value[sidx]._segChildIds] : []
-      kids[i] = n.id
-      cards.value[sidx] = { ...cards.value[sidx], _segChildIds: kids }
-    }
-  }
-
-  try {
-    let links = canvasLinks.value || []
-    for (const { card } of made) {
-      const r = addCanvasLink(links, source.id, card.id, { kind: 'seg-group', maxInbound: 20 })
-      links = r.links || links
-    }
-    canvasLinks.value = links
-  } catch {}
-
-  // 异步绑定到用户 canvas；失败仍保留 temp URL，避免「只有 PSD、画布空白」
-  for (const { card, layer } of made) {
-    try {
-      let dataUrl = layer.url
-      if (!dataUrl) throw new Error('empty layer url')
-      if (!String(dataUrl).startsWith('data:')) {
-        const lr = await fetch(dataUrl, { credentials: 'same-origin' })
-        if (!lr.ok) throw new Error('图层拉取失败 ' + lr.status)
-        const lb = await lr.blob()
-        dataUrl = await new Promise((resolve, reject) => {
-          const reader = new FileReader()
-          reader.onload = () => resolve(String(reader.result || ''))
-          reader.onerror = reject
-          reader.readAsDataURL(lb)
-        })
-      }
-      const item = await uploadToolResultDataUrl(dataUrl, (layer.name || namePrefix) + '.png', 'image/png')
-      const idx = cards.value.findIndex((c) => c.id === card.id)
-      if (idx !== -1) {
-          const next = {
-            ...cards.value[idx],
-            ...canvasStoredAssetFields(item, item.url || cards.value[idx].url),
-            loading: false,
-            error: '',
-          _imageId: item.id,
-          _userBound: true,
-          _expiresAt: item.expiresAt,
-          _fitContain: true,
-          _req: {
-            prompt: '',
-            ratio: card.r || '1:1',
-            source: sourceTag,
-            imageId: item.id,
-            groupId,
-            bbox: layer.bbox || null,
-          },
-        }
-        // 再按真实像素校正一次框比例
-        const pw = Number(layer.width) || Number(next._pixelW) || 0
-        const ph = Number(layer.height) || Number(next._pixelH) || 0
-        if (pw > 0 && ph > 0) applyResultPixelAspect(next, pw, ph)
-        else if (next.url) {
-          try {
-            const dim = await loadImageDims(next.url)
-            if (dim?.w && dim?.h) applyResultPixelAspect(next, dim.w, dim.h)
-          } catch {}
-        }
-        cards.value[idx] = next
-      }
-    } catch (e) {
-      const idx = cards.value.findIndex((c) => c.id === card.id)
-      if (idx !== -1) {
-        const fallback = layer.url ? (typeof proxyImgUrl === 'function' ? proxyImgUrl(layer.url) : layer.url) : ''
-        cards.value[idx] = {
-          ...cards.value[idx],
-          loading: false,
-          // 保留已显示的 temp 图，只标绑定失败
-          url: cards.value[idx].url || fallback,
-          error: cards.value[idx].url || fallback ? '' : (e?.message || '图层写入失败'),
-          _segBindError: e?.message || 'bind failed',
-        }
-      }
-    }
-  }
-
-  // PSD / ZIP：自动下一份 + 源/层卡保留手动入口（可反复）
-  if (data.psd || data.zip) {
-    const bits = []
-    if (data.psd) bits.push('PSD')
-    if (data.zip) bits.push('ZIP')
-    // 同步到组内所有卡，避免只点源卡才有按钮
-    for (const c of cards.value) {
-      if (c && String(c._segGroupId) === String(groupId)) {
-        c._segPsdUrl = data.psd || c._segPsdUrl || ''
-        c._segZipUrl = data.zip || c._segZipUrl || ''
-      }
-    }
-    try {
-      if (data.psd) downloadSegUrl(data.psd, (groupId || 'segment') + '.psd')
-    } catch {}
-  }
-
-  try { refreshCredits() } catch {}
-  try { fetchMembershipStatus() } catch {}
-  try { localStorage.setItem('preview_cards', JSON.stringify(compactCanvasCards(cards.value))) } catch {}
-}
-
-/** @deprecated use runSegmentTool */
-async function runLayerDecomposeTool(source, params = {}) {
-  return runSegmentTool(source, 'layer-decompose', params)
 }
 
 function placeCardBeside(source, card) {
@@ -21541,7 +21439,11 @@ function onCardLeave(e) {
 // Lifecycle
 function closeCanvasMenusOnOutsidePointer(e) {
   const target = e?.target
-  if (!target?.closest?.('.pc-dd')) closePromptDd()
+  if (!target?.closest?.('.pc-dd, .canvas-prompt-settings-trigger, .canvas-image-settings, .canvas-video-settings')) {
+    const active = document.activeElement
+    if (active?.matches('.canvas-image-settings input')) active.blur()
+    closePromptDd()
+  }
   if (target?.closest?.('.canvas-context-menu, .canvas-node-menu')) return
   canvasContextMenu.value = null
   canvasNodeMenu.value = null
@@ -21713,6 +21615,21 @@ function removeWallpaperPreset(id) {
   wallpaperPresets.value = wallpaperPresets.value.filter(w => w.id !== id)
   saveWallpaperPresets()
   if (wallpaperId.value === id) selectWallpaper('default')
+}
+// 主题管理面板里的「保存预设」：直接带 { name, src }，复用同一套校验与存储
+function addWallpaperPresetFromPanel(payload = {}) {
+  if (!isAdmin.value) return
+  const src = String(payload.src || '').trim()
+  if (!src) return
+  if (src.startsWith('data:') && src.length > 1_800_000) {
+    warnMsg.value = '图片太大，请压缩到约 1.5MB 以内'
+    return
+  }
+  const name = String(payload.name || '').trim() || `自定义${wallpaperPresets.value.length + 1}`
+  const id = `custom_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+  wallpaperPresets.value = [{ id, name, src, opacity: 0.5 }, ...wallpaperPresets.value].slice(0, 24)
+  saveWallpaperPresets()
+  selectWallpaper(id)
 }
 function onWallpaperFile(e) {
   const file = e?.target?.files?.[0]
@@ -21901,24 +21818,22 @@ function openCanvasNodeMenu(e) {
 function openCanvasContextMenu(e) {
   const viewport = canvasViewport.value
   resetCanvasViewportScroll(viewport)
-  if (!viewport || e.target?.closest?.('.canvas-context-menu, .canvas-node-menu, .canvas-hud, .canvas-multi-bar, .wc-toolbar, input, textarea, select, button, a, [contenteditable="true"]')) return
+  if (!viewport || e.target?.closest?.('.canvas-context-menu, .canvas-node-menu, .canvas-hud, .canvas-multi-bar, .canvas-node-bar, input, textarea, select, button:not(.canvas-node-resize-handle), a, [contenteditable="true"]')) return
   blurFrameTitleEditor(e.target)
   const rect = viewport.getBoundingClientRect()
   const world = clientToWorld(e.clientX, e.clientY)
-  const cardEl = e.target?.closest?.('[data-card-id]')
-  const frameEl = e.target?.closest?.('[data-frame-id]')
-  if (cardEl) {
-    const card = findCardById(cardEl.getAttribute('data-card-id'))
-    const ids = groupIdsForNode(cards.value, card?.id)
-    if (!(canvasPickIds.value || []).some((id) => String(id) === String(card?.id))) setCanvasPick(ids)
-  } else if (frameEl) {
-    const frameId = frameEl.getAttribute('data-frame-id')
+  const cardId = e.target?.closest?.('[data-card-id]')?.getAttribute('data-card-id') || ''
+  const frameId = e.target?.closest?.('[data-frame-id]')?.getAttribute('data-frame-id') || ''
+  if (cardId) {
+    const ids = groupIdsForNode(cards.value, cardId)
+    if (!canvasPickIds.value.some(id => String(id) === cardId)) setCanvasPick(ids)
+  } else if (frameId) {
     activeFrameId.value = frameId
     setCanvasPick(frameChildIds(cards.value, frameId))
   }
   const menuW = 232
   contextNodeExpanded.value = false
-  const menuH = canvasContextMenuHeight(frameEl?.getAttribute?.('data-frame-id') || '')
+  const menuH = canvasContextMenuHeight(frameId, cardId)
   canvasContextMenu.value = {
     left: Math.max(10, Math.min(rect.width - menuW - 10, e.clientX - rect.left + 6)),
     top: Math.max(10, Math.min(rect.height - menuH - 10, e.clientY - rect.top + 6)),
@@ -21926,18 +21841,26 @@ function openCanvasContextMenu(e) {
     clientY: e.clientY,
     worldX: world.x,
     worldY: world.y,
-    frameId: frameEl?.getAttribute?.('data-frame-id') || '',
+    frameId,
+    cardId,
   }
   canvasNodeMenu.value = null
   hideCardToolbar()
   viewport.focus({ preventScroll: true })
 }
 
-function canvasContextMenuHeight(frameId = canvasContextMenu.value?.frameId) {
-  return 226
+function resetContextCardSize(cardId) {
+  canvasContextMenu.value = null
+  resetCanvasCardSize(findCardById(cardId))
+  canvasViewport.value?.focus({ preventScroll: true })
+}
+
+function canvasContextMenuHeight(frameId = canvasContextMenu.value?.frameId, cardId = canvasContextMenu.value?.cardId) {
+  return 226 + (isDesktopStudio ? 38 : 0)
     + (contextNodeExpanded.value ? 146 : 0)
     + ((canvasPickIds.value || []).length > 1 ? 114 : 0)
     + (frameId ? 92 : 0)
+    + (cardId ? 49 : 0)
 }
 
 function repositionCanvasContextMenu() {
@@ -21950,6 +21873,50 @@ function repositionCanvasContextMenu() {
   const left = Math.max(10, Math.min(rect.width - menuW - 10, menu.left))
   const top = Math.max(10, Math.min(rect.height - menuH - 10, menu.top))
   if (left !== menu.left || top !== menu.top) canvasContextMenu.value = { ...menu, left, top }
+}
+
+const mediaLinkTarget = ref(null)
+const mediaLinkError = ref('')
+const mediaLinkBusy = ref(false)
+
+function openMediaLinkImport() {
+  const menu = canvasContextMenu.value
+  if (!isDesktopStudio || !menu || !activeProjectId.value) return
+  mediaLinkTarget.value = { projectId: activeProjectId.value, x: menu.worldX, y: menu.worldY }
+  mediaLinkError.value = ''
+  canvasContextMenu.value = null
+}
+
+function closeMediaLinkImport() {
+  mediaLinkTarget.value = null
+  nextTick(() => canvasViewport.value?.focus({ preventScroll: true }))
+}
+
+async function importCanvasMediaLink(value) {
+  if (mediaLinkBusy.value || !mediaLinkTarget.value) return
+  let address
+  try { address = new URL(value) } catch { /* validated below */ }
+  if (address?.protocol !== 'https:' || address.username || address.password) {
+    mediaLinkError.value = '请输入有效的 HTTPS 图片或视频链接。'
+    return
+  }
+  const target = mediaLinkTarget.value
+  mediaLinkBusy.value = true
+  mediaLinkError.value = ''
+  try {
+    const result = await api('POST', '/api/canvas/images/import-urls', { items: [{ url: address.href }] })
+    const item = result?.items?.[0]
+    if (!item?.id) throw new Error(result?.errors?.[0]?.error || '素材导入失败，请检查链接及网络。')
+    closeMediaLinkImport()
+    if (activeProjectId.value === target.projectId && enforceCanvasLimit(1, { kind: canvasMediaType(item) })) {
+      importSharedAssetToCanvas(item, 0, target)
+    }
+    if (canvasAssetLibraryOpen.value || assistantAssetLibraryOpen.value) void refreshSharedAssetLibrary()
+  } catch (error) {
+    mediaLinkError.value = error?.message || '素材导入失败，请重试。'
+  } finally {
+    mediaLinkBusy.value = false
+  }
 }
 
 function contextUploadImage() {
@@ -22376,7 +22343,12 @@ async function doPasswordReset() {
 
 async function tryAutoAuth() {
   if (isDesktopStudio) {
-    user.value = await api('GET', '/auth/me')
+    const [localUser, platform] = await Promise.all([
+      api('GET', '/auth/me'),
+      studioRequest('platform').catch(() => null),
+    ])
+    desktopPlatformConnected.value = platform?.connected === true
+    user.value = localUser
     return
   }
   if (!hasStoredSession()) return
@@ -22815,7 +22787,7 @@ onMounted(async () => {
   if (window.innerWidth > 760) showGlobalAssistant.value = true
   if (user.value) await initializeCanvasProjects()
   if (user.value) resumePendingVideoTasks()
-  if (user.value) void loadAssistantInputPresets()
+  if (user.value && !isDesktopStudio) void loadAssistantInputPresets()
   fetchPricingFeatures()
   fetchMembershipBenefits()
   fetchMembershipStatus()
@@ -22826,6 +22798,7 @@ onMounted(async () => {
   if (user.value) { refreshCredits(); updateGlide() }
   else { updateGlide() }
   await openRequestedWorkspaceSection()
+  startDesktopLiveUpdates()
   // 进场动画：从智能体位置逐渐亮起
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
@@ -22867,14 +22840,61 @@ window.addEventListener('click', closeWallpaperPop)
 @media (max-width:1079px){.app-shell{min-width:unset}.app-shell::after{content:'请使用宽度 1080px 以上的设备访问';position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:var(--shell);color:var(--tx);font-size:18px;text-align:center;padding:40px}}
 .app-shell::before{content:'';position:fixed;inset:0;z-index:0;background:var(--wallpaper-image,none) center/cover no-repeat;opacity:var(--wallpaper-opacity,0);pointer-events:none;transition:opacity .25s ease}
 .app-shell.light::before{filter:saturate(.2)}
+/* The workspace surface spans the shell while the canvas viewport keeps its own coordinates. */
+.workspace-canvas-backdrop {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 40%, rgba(255,255,255,.012), transparent 55%) var(--canvas-ui-bg);
+}
+.app-shell:has(> .main-area > .page.active[data-page="workspace"]) > .workspace-canvas-backdrop {
+  display: block;
+}
+.workspace-canvas-backdrop > .canvas-hint-dots {
+  position: absolute;
+  inset: 0;
+  --canvas-dot-step: 24px;
+  --canvas-dot-offset: calc(var(--canvas-dot-step) / 2);
+  --canvas-dot-default: rgb(255 255 255 / .12);
+  --canvas-dot-tile: radial-gradient(circle, var(--canvas-dot-color, var(--canvas-dot-default)) 1px, transparent 1.45px);
+  background-image: var(--canvas-dot-tile), var(--canvas-dot-tile);
+  background-size: var(--canvas-dot-step) var(--canvas-dot-step);
+  background-position: 0 0, var(--canvas-dot-offset) var(--canvas-dot-offset);
+}
+.workspace-canvas-backdrop > .canvas-hint-dots.is-light {
+  --canvas-dot-default: rgb(15 23 42 / .15);
+}
+.app-shell:has(> .main-area > .page.active[data-page="workspace"]) > .topbar {
+  background: transparent !important;
+  border-bottom-color: transparent !important;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* The backdrop and the interactive desktop viewport share the window edges.
+   The old layout slot remains in flow only as the persisted camera's origin. */
+.desktop-canvas-shell [data-page="workspace"] > .pb.row > .infinite-cv {
+  position: fixed;
+  inset: 0;
+  --canvas-hud-edge: var(--sg-canvas-edge, 14px);
+}
+.desktop-canvas-shell:has(> .main-area > .page.active[data-page="workspace"]) > .topbar {
+  pointer-events: none;
+}
+.desktop-canvas-shell:has(> .main-area > .page.active[data-page="workspace"]) > .topbar > * {
+  pointer-events: auto;
+}
 .topbar,.main-area{position:relative;z-index:1}
 .topbar{height:52px;display:flex;align-items:center;justify-content:space-between;padding:0 24px;background:rgba(255,255,255,.08);-webkit-backdrop-filter:blur(40px) saturate(125%);backdrop-filter:blur(40px) saturate(125%);border-bottom:.5px solid var(--se);flex-shrink:0;z-index:30}
 .logo-img{height:40px;width:auto;vertical-align:middle;margin-right:16px;border-radius:6px}
 .topbar-left{min-width:0;display:flex;align-items:center;gap:16px}.topbar-logo{font-size:12px;font-weight:600;display:flex;align-items:center;white-space:nowrap}.topbar-sub{font-weight:500;letter-spacing:2px;margin-left:0;color:var(--tx)}.topbar-right{display:flex;align-items:center;gap:12px;margin-right:15px}
+.topbar-version{flex:0 0 auto;margin-inline-start:8px;color:var(--ui-muted,var(--td));font-size:12px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1;white-space:nowrap}
 .project-switcher-host{display:none!important}
 .dock-project-btn{position:relative;z-index:1;pointer-events:auto}
 .dock-project-btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.dock-project-popover{position:fixed;z-index:240;top:50%;left:88px;transform:translateY(-50%);max-height:calc(100vh - 24px);overflow:hidden}
+.project-popover.dock-project-popover{position:fixed;box-sizing:border-box;max-height:var(--dock-float-height,calc(100dvh - 24px));overflow:auto;overscroll-behavior:contain}
 .project-trigger{width:220px;height:40px;padding:0 9px;border:1px solid var(--se);border-radius:8px;background:rgba(9,11,16,.68);color:var(--tx);display:grid;grid-template-columns:28px minmax(0,1fr) 18px;align-items:center;gap:8px;cursor:pointer;text-align:left;box-shadow:inset 0 1px 0 rgba(255,255,255,.045);transition:border-color .18s,background .18s,box-shadow .18s}
 .project-trigger:hover,.project-trigger.open{border-color:rgba(0,75,158,.58);background:rgba(12,18,32,.72)}
 .project-trigger:disabled{cursor:wait;opacity:.7}
@@ -22886,6 +22906,7 @@ window.addEventListener('click', closeWallpaperPop)
 .project-popover{position:absolute;top:44px;left:0;width:350px;padding:10px;border:1px solid var(--canvas-float-border);border-radius:8px;background:var(--canvas-float-bg);box-shadow:var(--canvas-float-shadow);backdrop-filter:blur(24px) saturate(120%);color:var(--canvas-float-text)}
 .project-popover-head{height:34px;padding:0 3px 8px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--canvas-float-sep)}
 .project-popover-head>div{display:flex;align-items:baseline;gap:8px}.project-popover-head strong{font-size:12px}.project-popover-head span{font-size:9px;color:var(--canvas-float-muted)}
+.project-popover-head .project-storage-local{padding:2px 7px;border-radius:999px;background:var(--canvas-float-hover);color:var(--canvas-float-text);font-size:10px;font-weight:600;white-space:nowrap}
 .project-head-actions{display:flex;align-items:center;gap:5px}.project-head-actions button{width:28px;height:28px;border:0;border-radius:7px;background:rgba(0,75,158,.16);color:#8ab4ff;cursor:pointer;display:flex;align-items:center;justify-content:center}.project-head-actions button:hover,.project-head-actions button.active{background:rgba(25,93,203,.32);color:#dbeafe}.project-popover-head svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .project-create-row{padding:9px 2px 7px;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:5px;border-bottom:1px solid var(--canvas-float-sep)}
 .project-create-row input,.project-copy input{min-width:0;height:28px;padding:0 8px;border:1px solid rgba(138,180,255,.35);border-radius:6px;outline:0;background:rgba(0,0,0,.25);color:var(--canvas-float-text);font-size:10px}
@@ -23234,8 +23255,7 @@ window.addEventListener('click', closeWallpaperPop)
 .sel-opt:hover{background:rgba(255,255,255,.08);color:var(--tx)}
 .sel-opt.on{color:var(--ac);background:rgba(0,75,158,.12)}
 .cv{flex:1;min-width:0;border-radius:0;padding:0;overflow:hidden;position:relative;background:transparent}
-.infinite-cv{touch-action:none;cursor:default;user-select:none;overflow:clip;background:
-  radial-gradient(circle at 50% 40%, rgba(255,255,255,.012), transparent 55%)}
+.infinite-cv{touch-action:none;cursor:default;user-select:none;overflow:clip}
 .infinite-cv.is-space{cursor:grab}
 .infinite-cv.is-panning{cursor:grabbing}
 .canvas-world{position:absolute;left:0;top:0;z-index:2;width:1px;height:1px;transform-origin:0 0;contain:layout style}
@@ -23250,10 +23270,6 @@ window.addEventListener('click', closeWallpaperPop)
 .canvas-video-head time{flex:0 0 auto;color:rgba(255,255,255,.48);font:600 9px/1 ui-monospace,SFMono-Regular,Consolas,monospace}
 .canvas-card-video{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:contain;background:#07080a;border-radius:9px;cursor:grab}
 .canvas-card.dragging .canvas-card-video{cursor:grabbing}
-.canvas-video-window-play{position:absolute;z-index:3;left:50%;top:50%;transform:translate(-50%,-50%);height:38px;padding:0 14px 0 11px;border:1px solid rgba(255,255,255,.22);border-radius:8px;background:rgba(18,20,25,.82);color:#fff;display:inline-flex;align-items:center;justify-content:center;gap:7px;box-shadow:0 8px 24px rgba(0,0,0,.28);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);cursor:pointer;font-size:11px;font-weight:750;letter-spacing:0}
-.canvas-video-window-play svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.canvas-video-window-play:hover,.canvas-video-window-play:focus-visible{background:var(--ui-action,#2563EB);border-color:rgba(255,255,255,.36);outline:none}
-.canvas-video-window-play:active{transform:translate(-50%,-50%) scale(.97)}
 .wc-preview.canvas-video-fallback{position:absolute;inset:0;height:100%;padding:0;overflow:hidden;contain:paint;border-radius:9px}
 .wc-preview.canvas-video-fallback .wc-loading-wrap{inset:0;border-radius:inherit;overflow:clip;contain:paint}
 .canvas-video-uploading{position:absolute;right:8px;top:8px;z-index:5;height:20px;padding:0 7px;border-radius:6px;display:inline-flex;align-items:center;background:rgba(0,0,0,.68);color:rgba(255,255,255,.72);font-size:9px;font-weight:700;pointer-events:none}
@@ -23264,12 +23280,8 @@ window.addEventListener('click', closeWallpaperPop)
 .canvas-blank-upload-icon svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .canvas-blank-upload strong{font-size:12px;color:var(--tx);font-weight:700}
 .canvas-blank-upload small{max-width:170px;color:#f59e0b;font-size:10px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.canvas-blank-upload button{height:30px;padding:0 12px;border:1px solid rgba(80,130,255,.42);border-radius:999px;background:rgba(0,47,167,.22);color:#a9c3ff;font-size:11px;font-weight:700;cursor:pointer;transition:background .16s ease,border-color .16s ease,transform .16s ease}
-.canvas-blank-upload button:hover{background:rgba(0,47,167,.42);border-color:rgba(120,160,255,.7)}
-.canvas-blank-upload button:active{transform:scale(.97)}
 .light .canvas-blank-upload-icon{background:rgba(0,47,167,.08);color:var(--ui-action,#2563EB)}
 .light .canvas-blank-upload strong{color:#172033}
-.light .canvas-blank-upload button{background:rgba(0,47,167,.08);color:var(--ui-action,#2563EB);border-color:rgba(0,47,167,.26)}
 .light .canvas-card.is-video{background:#e9ecf2;border-color:rgba(15,23,42,.14)}
 .light .canvas-video-head{border-bottom-color:transparent;background:transparent;color:#172033}
 .light .canvas-video-drag,.light .canvas-video-head time{color:rgba(15,23,42,.48)}
@@ -23281,15 +23293,12 @@ window.addEventListener('click', closeWallpaperPop)
   background:rgba(18,20,24,.78);color:rgba(255,255,255,.9);
   box-shadow:0 5px 16px rgba(0,0,0,.22);backdrop-filter:blur(8px);
   font:650 10px/1 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:0;
+  opacity:0;
+  transition:opacity .15s ease;
 }
+.canvas-card:hover > .canvas-resolution-badge,
+.canvas-card:has(> .canvas-link-handle:focus-visible) > .canvas-resolution-badge{opacity:1}
 .light .canvas-resolution-badge{border-color:rgba(15,23,42,.1);background:rgba(248,249,251,.86);color:#172033;box-shadow:0 5px 16px rgba(15,23,42,.12)}
-.canvas-grid-bg{position:absolute;left:-4000px;top:-4000px;width:8000px;height:8000px;background-image:
-  linear-gradient(to right, rgba(255,255,255,.045) 1px, transparent 1px),
-  linear-gradient(to bottom, rgba(255,255,255,.045) 1px, transparent 1px);
-  background-size:48px 48px;pointer-events:none}
-.light .canvas-grid-bg{background-image:
-  linear-gradient(to right, rgba(0,0,0,.045) 1px, transparent 1px),
-  linear-gradient(to bottom, rgba(0,0,0,.045) 1px, transparent 1px)}
 .canvas-card,.wc.canvas-card{position:absolute!important;grid-column:unset!important;aspect-ratio:auto!important;margin:0;opacity:1;cursor:grab;overflow:visible;background-clip:padding-box;z-index:5;box-sizing:border-box;left:0;top:0}
 .canvas-card:not(.is-prompt):not(.is-info){overflow:hidden}
 .canvas-card.is-media{overflow:visible!important}
@@ -23364,57 +23373,7 @@ window.addEventListener('click', closeWallpaperPop)
 .light .wc-err{background:#fff;color:#172033;border-color:rgba(220,38,38,.24);box-shadow:0 16px 38px rgba(15,23,42,.16),inset 0 1px 0 rgba(255,255,255,.9)}
 .light .wc-err strong{color:#172033}.light .wc-err>span:not(.wc-err-icon){color:rgba(23,32,51,.72)}.light .wc-err small{color:rgba(23,32,51,.46)}.light .wc-err:hover{background:#fff}
 @keyframes wc-spin{to{transform:rotate(360deg)}}
-.wc-toolbar-float{
-  position:absolute;
-  z-index:25;
-  display:flex;align-items:center;gap:4px;
-  max-width:calc(100% - 32px);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;
-  padding:6px 8px;border-radius:999px;
-  border:1px solid var(--canvas-float-border);
-  background:var(--canvas-float-bg);color:var(--canvas-float-text);
-  /* lighter blur = fewer dropped frames than heavy backdrop on transform layers */
-  backdrop-filter:blur(10px) saturate(130%);
-  -webkit-backdrop-filter:blur(10px) saturate(130%);
-  box-shadow:var(--canvas-float-shadow);
-  transform:translate3d(-50%, 6px, 0);
-  opacity:0;
-  pointer-events:none;
-  will-change:transform,opacity;
-  transition:opacity .16s ease-out, transform .16s cubic-bezier(.2,.8,.2,1);
-}
-.wc-toolbar-float::-webkit-scrollbar{display:none}
-.wc-toolbar-float.show{
-  opacity:1;
-  pointer-events:auto;
-  transform:translate3d(-50%, 0, 0);
-}
-.wc-tool{
-  position:relative;flex:0 0 auto;min-width:56px;height:34px;padding:0 8px;overflow:hidden;
-  display:grid;place-items:center;
-  border:0;border-radius:999px;background:transparent;color:var(--canvas-float-text);
-  font-size:10px;line-height:1;cursor:pointer;
-  transition:background .14s ease,color .14s ease,transform .14s ease;
-}
-.wc-tool-glyph,.wc-tool-label{grid-area:1/1;display:grid;place-items:center;white-space:nowrap;transition:opacity .14s ease,transform .14s cubic-bezier(.2,.8,.2,1)}
-.wc-tool-label{max-width:72px;overflow:hidden;text-overflow:ellipsis;font-size:10px;font-weight:720;letter-spacing:0;opacity:1;transform:translateY(0) scale(1)}
-.wc-tool-glyph{width:18px;height:18px;opacity:0;transform:translateY(3px) scale(.76)}
-.wc-tool-glyph svg{width:18px;height:18px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.wc-tool:hover .wc-tool-label,.wc-tool:focus-visible .wc-tool-label{opacity:0;transform:translateY(-3px) scale(.88)}
-.wc-tool:hover .wc-tool-glyph,.wc-tool:focus-visible .wc-tool-glyph{opacity:1;transform:translateY(0) scale(1)}
-.wc-tool:focus-visible{outline:2px solid rgba(91,138,255,.82);outline-offset:1px}
-.wc-tool:active{transform:scale(.96)}
-.wc-tool:hover{background:rgba(0,47,167,.22);color:#fff}
-.light .wc-tool:hover{background:rgba(0,47,167,.1);color:var(--ui-action,#2563EB)}
-.wc-tool.on{background:rgba(0,47,167,.38);color:#fff}
-.wc-tool.danger:hover{background:rgba(239,68,68,.3);color:#fecaca}
-.wc-tool.accent{color:#ffb06a}
-.wc-tool.accent:hover{background:rgba(255,122,0,.18);color:#ffd0a6}
-.light .wc-tool.accent{color:#FF7A00}
-.light .wc-tool.accent:hover{background:rgba(255,122,0,.12);color:#FF7A00}
-.wc-tool.has-billing{min-width:64px}
-.wc-tool.has-billing .wc-tool-label{transform:translateY(-4px)}
-.wc-tool.has-billing:hover .wc-tool-label,.wc-tool.has-billing:focus-visible .wc-tool-label{transform:translateY(-7px) scale(.88)}
-.wc-tool.has-billing:hover .wc-tool-billing,.wc-tool.has-billing:focus-visible .wc-tool-billing{opacity:0;transform:translateY(3px)}
+.modal-overlay:has(> .modal-ai-edit){z-index:10012}
 .modal.modal-ai-edit{
   width:min(560px, calc(100vw - 28px));
   max-height:min(90vh,90dvh);
@@ -23425,8 +23384,14 @@ window.addEventListener('click', closeWallpaperPop)
   -webkit-backdrop-filter:blur(28px) saturate(120%) !important;
   backdrop-filter:blur(28px) saturate(120%) !important;
 }
-.modal.modal-ai-edit:has(.ai-edit-modal.is-spatial){
-  width:min(720px, calc(100vw - 28px));
+.modal.modal-ai-edit-spatial{
+  width:min(1360px, calc(100vw - 32px));
+  max-width:none;
+}
+@media (min-width:1600px){
+  .app-shell:has(.ga-panel:not(.ga-fullscreen)) > .modal-overlay:has(> .modal-ai-edit-spatial){
+    padding-inline-start:min(calc(var(--sg-assistant-tools-left,var(--wb-panel-w,0px)) + 48px), calc(100vw - 1392px));
+  }
 }
 .light .modal.modal-ai-edit{
   background:rgba(250,250,252,.96) !important;
@@ -23446,6 +23411,43 @@ window.addEventListener('click', closeWallpaperPop)
 .modal.modal-ai-edit .modal-b{flex:1 1 auto;min-height:0;overflow-y:auto;padding:14px 20px 6px}
 .modal.modal-ai-edit .modal-f{flex:0 0 auto;display:block;padding:10px 20px 18px}
 .ai-edit-modal{display:flex;flex-direction:column;gap:12px;min-width:0}
+.ai-edit-mark-workspace{
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  min-width:0;
+}
+.ai-edit-mark-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
+.ai-edit-mark-head strong{font-size:13px;color:var(--tx)}
+@media (min-width:860px){
+  .ai-edit-modal.is-spatial{
+    display:grid;
+    grid-template-columns:minmax(0,1fr) minmax(0,.96fr);
+    grid-template-rows:auto auto auto 1fr;
+    grid-template-areas:
+      "steps mark"
+      "compare mark"
+      "mode mark"
+      "prompt mark";
+    column-gap:20px;
+    align-items:start;
+  }
+  .ai-edit-modal.is-spatial .ai-edit-progress{grid-area:steps}
+  .ai-edit-modal.is-spatial .ai-edit-comparison{
+    grid-area:compare;
+    height:clamp(142px,calc(52dvh - 170px),480px);
+  }
+  .ai-edit-modal.is-spatial .ai-edit-compare-pane img{position:absolute;inset:0}
+  .ai-edit-modal.is-spatial .ai-edit-mode-block{grid-area:mode}
+  .ai-edit-modal.is-spatial .ai-edit-body{grid-area:prompt}
+  .ai-edit-modal.is-spatial .ai-edit-mark-workspace{grid-area:mark}
+  .ai-edit-modal.is-spatial .ai-edit-brush-board{
+    height:clamp(220px,calc(90dvh - 226px),950px);
+  }
+  .ai-edit-modal.is-spatial .ai-edit-brush-board.is-bbox{
+    height:clamp(220px,calc(90dvh - 294px),880px);
+  }
+}
 .ai-edit-progress{display:flex;align-items:center;gap:5px;min-width:0;overflow-x:auto;padding:1px 0 2px;scrollbar-width:none}
 .ai-edit-progress::-webkit-scrollbar{display:none}
 .ai-edit-progress span{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;padding:5px 8px;border-radius:999px;background:rgba(255,255,255,.045);color:rgba(255,255,255,.38);font-size:10px;font-weight:700;letter-spacing:.01em;border:1px solid rgba(255,255,255,.06)}
@@ -23520,6 +23522,8 @@ window.addEventListener('click', closeWallpaperPop)
   color:#1d1d1f !important;
 }
 .ai-edit-presets{display:flex;flex-wrap:wrap;gap:6px}
+.ai-edit-inline-link{align-self:flex-start}
+.ai-edit-inline-link:disabled{opacity:.48;cursor:not-allowed}
 .ai-edit-chip{
   border:0;border-radius:999px;padding:6px 11px;font-size:11px;line-height:1.2;cursor:pointer;
   background:rgba(255,255,255,.06);color:rgba(255,255,255,.72);
@@ -23658,6 +23662,9 @@ window.addEventListener('click', closeWallpaperPop)
   display:grid;grid-template-columns:auto minmax(0,1fr) minmax(118px,auto);
   gap:8px;align-items:center;width:100%;
 }
+.ai-edit-actions:has(> :nth-child(4)){
+  grid-template-columns:auto minmax(0,1fr) auto auto;
+}
 .ai-edit-btn{
   height:42px;border-radius:999px;font-size:13px;font-weight:650;cursor:pointer;
   display:inline-flex;align-items:center;justify-content:center;padding:0 16px;
@@ -23696,9 +23703,6 @@ window.addEventListener('click', closeWallpaperPop)
   .ai-edit-btn.secondary{grid-area:secondary}
   .ai-edit-btn.primary{grid-area:primary;min-width:0}
 }
-.wc-tool:disabled{opacity:.4;cursor:not-allowed}
-.wc-tool-dot{width:10px;height:10px;border-radius:50%;border:1.5px solid currentColor;display:inline-block}
-.wc-tool.on .wc-tool-dot{background:var(--ui-action,#2563EB);border-color:#8ab4ff;box-shadow:0 0 0 2px rgba(0,47,167,.25)}
 .canvas-card.active{box-shadow:0 0 0 2px rgba(0,47,167,.55),0 14px 36px rgba(0,0,0,.24)}
 .wc-acts,.wc-btn{display:none!important}
 .wc-cb{display:none!important}
@@ -23855,25 +23859,12 @@ window.addEventListener('click', closeWallpaperPop)
 .canvas-link-mid-x{stroke:#fff;stroke-width:1.6;stroke-linecap:round}
 .light .canvas-link-mid-x{stroke:#1f2937}
 .canvas-link-handle{
-  position:absolute;top:50%;width:16px;height:16px;margin:0;border-radius:50%;
-  border:2px solid #fff;background:var(--ui-action,#2563EB);padding:0;cursor:crosshair;z-index:40;
-  opacity:.55;transform:translate(-50%,-50%) scale(.92);transition:opacity .15s ease, transform .15s ease, box-shadow .15s ease;
-  box-shadow:0 2px 8px rgba(0,0,0,.4);pointer-events:auto;
+  position:absolute;top:50%;margin:0;padding:0;cursor:crosshair;z-index:40;
 }
-/* expanded invisible hit area so lines cannot steal the port */
-.canvas-link-handle::before{
-  content:'';position:absolute;left:50%;top:50%;width:30px;height:30px;transform:translate(-50%,-50%);
-  border-radius:50%;background:transparent;
+.canvas-link-handle-hit-area{
+  position:absolute;
+  inset:-8px;
 }
-/* centers sit exactly on card edge mid → match linkPathD anchors */
-.canvas-link-handle.out{left:100%;right:auto;top:50%}
-.canvas-link-handle.in{left:0;right:auto;top:50%;background:#FF7A00;box-shadow:0 2px 8px rgba(255,122,0,.35)}
-.canvas-card:hover .canvas-link-handle,
-.canvas-card.active .canvas-link-handle,
-.canvas-card.selected .canvas-link-handle,
-.canvas-card.link-source .canvas-link-handle,
-.canvas-card.link-target .canvas-link-handle,
-.canvas-card.dragging .canvas-link-handle{opacity:1;transform:translate(-50%,-50%) scale(1.08);box-shadow:0 0 0 3px rgba(0,47,167,.25),0 2px 10px rgba(0,0,0,.4)}
 .canvas-card.link-target{box-shadow:0 0 0 2px rgba(255,122,0,.7),0 12px 28px rgba(255,122,0,.18)}
 .canvas-card.link-source{box-shadow:0 0 0 2px rgba(0,47,167,.65),0 12px 28px rgba(0,47,167,.16)}
 .canvas-node-file-input{position:fixed;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none}
@@ -23929,32 +23920,6 @@ window.addEventListener('click', closeWallpaperPop)
 .canvas-frame.selected::after{border-color:rgba(122,158,255,.22)}
 .canvas-frame.is-drawing{z-index:25;border-color:#75a0ff;box-shadow:0 0 0 2px rgba(0,47,167,.5),0 24px 68px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.08)}
 .canvas-frame-ui{position:absolute;left:-1px;z-index:5;width:max-content;max-width:none;display:flex;flex-direction:column;align-items:flex-start;gap:6px;pointer-events:auto;color:var(--canvas-float-text)}
-.canvas-frame-head,.canvas-frame-draw-tools{display:flex;align-items:center;gap:6px;min-height:40px;padding:5px 6px;border:1px solid var(--canvas-float-border);border-radius:10px;background:var(--canvas-float-bg);box-shadow:var(--canvas-float-shadow);white-space:nowrap}
-.canvas-frame-head{cursor:grab}
-.canvas-frame-head:active{cursor:grabbing}
-.canvas-frame-head input{width:154px;height:30px;padding:0 8px;border:0;border-radius:7px;background:transparent;color:inherit;font-size:13px;font-weight:720;outline:0;letter-spacing:0;cursor:text}
-.canvas-frame-head input:focus{background:var(--canvas-float-hover);color:var(--canvas-float-text)}
-.canvas-frame-count{height:24px;display:inline-flex;align-items:center;padding:0 7px;border-radius:6px;background:var(--canvas-float-icon);color:var(--canvas-float-muted);font-size:10px;font-weight:700}
-.canvas-frame-ratio{width:78px;height:30px;margin-left:2px}
-.canvas-frame-ratio .cselect-trigger{height:30px;min-height:30px;border-color:var(--canvas-float-border);border-radius:7px;background:var(--canvas-float-icon);color:var(--canvas-float-text)}
-.canvas-frame-action,.canvas-frame-draw-tools>button,.canvas-frame-tool-switch button{height:30px;padding:0 9px;border:1px solid var(--canvas-float-border);border-radius:7px;background:var(--canvas-float-icon);color:var(--canvas-float-muted);font-size:11px;font-weight:680;cursor:pointer;white-space:nowrap}
-.canvas-frame-action{display:inline-flex;align-items:center;justify-content:center;gap:5px}
-.canvas-frame-action svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.canvas-frame-action:hover,.canvas-frame-draw-tools>button:hover,.canvas-frame-tool-switch button:hover{border-color:rgba(91,138,255,.5);background:var(--canvas-float-hover);color:var(--canvas-float-text)}
-.canvas-frame-action.primary{border-color:var(--ui-action,#2563EB);background:var(--ui-action,#2563EB);color:#fff}
-.canvas-frame-action.primary:hover{background:#0c43c8}
-.canvas-frame-action.active,.canvas-frame-draw-tools>button.active,.canvas-frame-tool-switch button.active{border-color:rgba(91,138,255,.76);background:rgba(0,47,167,.78);color:#fff}
-.canvas-frame-action.icon{width:30px;padding:0}
-.canvas-frame-action.danger:hover{border-color:rgba(255,105,105,.46);background:rgba(220,38,38,.18);color:#ffb4b4}
-.canvas-frame-action:disabled,.canvas-frame-draw-tools button:disabled{opacity:.38;cursor:not-allowed}
-.canvas-frame-draw-tools{height:42px;color:var(--canvas-float-text)}
-.canvas-frame-tool-switch{height:30px;display:flex;align-items:center;padding:2px;border-radius:8px;background:var(--canvas-float-icon)}
-.canvas-frame-tool-switch button{height:26px;border:0;background:transparent}
-.canvas-frame-color{height:30px;display:flex;align-items:center;gap:5px;padding:0 7px;border:1px solid var(--canvas-float-border);border-radius:7px;color:var(--canvas-float-muted);font-size:10px;font-weight:650;cursor:pointer}
-.canvas-frame-color input{width:18px;height:18px;padding:0;border:0;border-radius:5px;background:transparent;cursor:pointer}
-.canvas-frame-width{height:30px;display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--canvas-float-border);border-radius:7px;color:var(--canvas-float-muted);font-size:10px;font-weight:650}
-.canvas-frame-width input{width:74px;accent-color:var(--ui-action,#2563EB)}
-.canvas-frame-width b{min-width:18px;color:var(--canvas-float-text);font-size:10px;text-align:right}
 .canvas-frame-drawing{position:absolute;inset:0;z-index:3;width:100%;height:100%;overflow:visible;pointer-events:none;touch-action:none}
 .canvas-frame-drawing.active{pointer-events:auto;cursor:crosshair}
 .canvas-frame-drawing path{fill:none;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
@@ -23967,7 +23932,6 @@ window.addEventListener('click', closeWallpaperPop)
 .light .canvas-frame::after{border-color:rgba(36,54,88,.1)}
 .light .canvas-frame.selected{border-color:#174ea6;box-shadow:0 0 0 2px rgba(0,47,167,.22),0 22px 58px rgba(30,45,72,.22),inset 0 1px 0 #fff}
 .light .canvas-frame-ui{color:var(--canvas-float-text)}
-.light .canvas-frame-head input:focus{background:rgba(15,23,42,.06);color:#172033}
 
 .canvas-group-outline{position:absolute;z-index:1;box-sizing:border-box;border:2px dashed rgba(111,151,255,.78);border-radius:8px;background:rgba(0,47,167,.105);pointer-events:none;box-shadow:inset 0 0 0 1px rgba(116,153,255,.12);transition:border-color .14s ease,background .14s ease,box-shadow .14s ease}
 .canvas-group-outline.selected{border-color:#7da3ff;background:rgba(0,47,167,.16);box-shadow:0 0 0 2px rgba(0,47,167,.22),inset 0 0 0 1px rgba(164,188,255,.18)}
@@ -23990,9 +23954,9 @@ window.addEventListener('click', closeWallpaperPop)
 .info-card-drag{font-size:14px;line-height:1;color:rgba(15,23,42,.28);letter-spacing:-1px}
 .info-card-badge{padding:4px 9px;border-radius:999px;background:#ff7a00;color:#fff;font-size:10px;font-weight:850;letter-spacing:.02em;box-shadow:0 3px 9px rgba(255,122,0,.2)}
 .info-card-output-count{margin-left:auto;padding:3px 7px;border-radius:999px;background:rgba(0,47,167,.09);color:var(--ui-action,#2563EB);font-size:9px;font-weight:800}
-.info-card-title-input,.info-card-textarea{width:100%;border:0;outline:0;box-sizing:border-box;color:#172033;background:#fff;box-shadow:inset 0 0 0 1px rgba(15,23,42,.09);letter-spacing:0}
+.info-card-title-input,.info-card-textarea{width:100%;border:0;outline:0;box-sizing:border-box;color:var(--ui-text);background:var(--wb-card, var(--ui-surface));box-shadow:inset 0 0 0 1px rgba(15,23,42,.09);letter-spacing:0}
 .info-card-title-input{height:34px;padding:0 10px;border-radius:10px;font-size:12px;font-weight:750}
-.info-card-editor{position:relative;display:flex;flex:1;min-height:0;flex-direction:column;overflow:visible;border-radius:12px;background:#fff;box-shadow:inset 0 0 0 1px rgba(15,23,42,.09);transition:box-shadow .15s ease}
+.info-card-editor{position:relative;display:flex;flex:1;min-height:0;flex-direction:column;overflow:visible;border-radius:12px;background:var(--wb-card, var(--ui-surface));box-shadow:inset 0 0 0 1px var(--wb-card-border, var(--ui-border));transition:box-shadow .15s ease}
 .info-card-editor:focus-within{box-shadow:inset 0 0 0 1.5px var(--ui-action,#2563EB),0 0 0 3px rgba(0,47,167,.07)}
 .info-field-list{display:flex;max-height:104px;flex:0 1 auto;flex-direction:column;gap:5px;overflow:auto;padding:8px 8px 2px;scrollbar-width:thin;scrollbar-color:rgba(0,47,167,.2) transparent}
 .info-card-editor.has-fields .info-field-list{max-height:none;min-height:0;flex:1 1 auto}
@@ -24008,15 +23972,10 @@ window.addEventListener('click', closeWallpaperPop)
 .info-field-value::placeholder,.info-field-label-input::placeholder{color:#94a3b8;font-weight:500}
 .info-field-remove{display:flex;width:20px;height:20px;align-items:center;justify-content:center;border:0;border-radius:6px;background:transparent;color:#94a3b8;font-size:15px;line-height:1;cursor:pointer}
 .info-field-remove:hover{background:rgba(220,38,38,.08);color:#dc2626}
-.info-card-textarea{flex:1;min-height:52px;padding:8px 9px 4px;border-radius:0;resize:none;font-size:11px;line-height:1.5;box-shadow:none;background:transparent}
+.info-card-textarea{flex:1;min-height:52px;padding:8px 9px 4px;border-radius:0;resize:none;font-size:11px;line-height:1.5;box-shadow:none;background:var(--wb-card, var(--ui-surface))}
 .info-card-editor.has-fields .info-card-textarea{flex:0 0 34px;min-height:34px;padding-top:7px;white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:hidden;overflow-y:auto}
 .info-card-title-input:focus{box-shadow:inset 0 0 0 1.5px var(--ui-action,#2563EB),0 0 0 3px rgba(0,47,167,.07)}
 .info-card-title-input::placeholder,.info-card-textarea::placeholder{color:rgba(71,85,105,.48);font-weight:500}
-.info-field-actions{display:flex;min-height:27px;align-items:center;justify-content:space-between;padding:3px 7px 4px;border-top:1px solid rgba(15,23,42,.07);color:#94a3b8;font-size:9px}
-.info-field-add{display:flex;height:21px;align-items:center;gap:3px;padding:0 6px;border:0;border-radius:6px;background:transparent;color:var(--ui-action,#2563EB);font-size:9px;font-weight:800;cursor:pointer;letter-spacing:0}
-.info-field-add:hover{background:rgba(0,47,167,.08)}
-.info-field-add > span{font-size:12px;line-height:1}
-.info-field-add kbd{display:inline-flex;min-width:16px;height:16px;align-items:center;justify-content:center;margin-left:2px;border:1px solid rgba(0,47,167,.16);border-radius:4px;background:#f4f6fa;color:#64748b;font-family:inherit;font-size:9px;font-weight:700;line-height:1;box-shadow:0 1px 0 rgba(15,23,42,.06)}
 .info-field-menu{position:absolute;z-index:90;top:calc(100% + 7px);left:0;width:100%;padding:8px;border:1px solid rgba(15,23,42,.13);border-radius:12px;background:rgba(250,251,253,.98);box-shadow:0 18px 40px rgba(15,23,42,.24),inset 0 1px 0 #fff;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
 .info-field-menu-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:2px 3px 7px;color:#172033}
 .info-field-menu-head strong{font-size:10px;font-weight:850;letter-spacing:0}
@@ -24027,8 +23986,6 @@ window.addEventListener('click', closeWallpaperPop)
 .info-field-menu-empty{padding:10px;color:#64748b;font-size:10px;text-align:center}
 .info-card-foot{display:flex;align-items:center;gap:6px;min-height:16px;padding:0 2px;color:#64748b;font-size:9px;font-weight:650;line-height:1.3}
 .info-card-foot-dot{width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:var(--ui-action,#2563EB);box-shadow:0 0 0 3px rgba(0,47,167,.1)}
-.wc-toolbar-note{padding:0 7px;color:rgba(255,255,255,.62);font-size:10px;font-weight:650;white-space:nowrap}
-.light .wc-toolbar-note{color:#64748b}
 .canvas-card.is-prompt{
   /* matte gray node + Klein blue accents; outer box follows ratio via JS width/height */
   background:#E8EBF0!important;
@@ -24084,21 +24041,11 @@ window.addEventListener('click', closeWallpaperPop)
 .cit-progress span{font-size:11px;font-variant-numeric:tabular-nums}
 .cit-phase{margin:0;color:#aab3c2;font-size:11px;line-height:1.5;min-height:16px}
 .cit-error{margin:0;padding:7px 8px;border-left:3px solid rgba(239,68,68,.72);border-radius:4px;background:rgba(239,68,68,.1);color:#ffb4ab;font-size:10px;line-height:1.45;word-break:break-word}
-.cit-inputs{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .cit-label{font-size:10px;color:#929dac;margin-right:2px}
-.cit-btn{height:26px;padding:0 9px;border:1px solid rgba(181,193,211,.22);border-radius:7px;background:rgba(255,255,255,.06);color:#d9e0ea;font-size:10px;cursor:pointer;white-space:nowrap}
-.cit-btn:hover:not(:disabled){background:rgba(255,255,255,.11)}
-.cit-btn:disabled{opacity:.4;cursor:not-allowed}
-.cit-btn.danger{border-color:rgba(239,68,68,.5);background:rgba(239,68,68,.16);color:#ffb4ab}
 .cit-single{display:flex;align-items:center;gap:10px}
 .cit-single-thumb{width:56px;height:56px;object-fit:cover;border-radius:8px;border:1px solid rgba(181,193,211,.24);flex:none}
 .cit-single-main{display:flex;flex-direction:column;gap:6px;min-width:0;flex:1}
-.cit-single-main .cit-btn{width:100%}
 .cit-single-label{font-size:10px;color:#929dac;font-weight:700}
-.cit-secondary{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
-.cit-link{height:22px;padding:0 7px;border:1px solid transparent;border-radius:6px;background:transparent;color:#929dac;font-size:10px;cursor:pointer;white-space:nowrap}
-.cit-link:hover:not(:disabled){background:rgba(52,120,236,.14);color:#dce8ff}
-.cit-link:disabled{opacity:.45;cursor:not-allowed}
 .cit-result{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 8px;border-top:1px solid rgba(181,193,211,.16);padding-top:8px}
 .cit-result>span{font-size:10px;color:#aab3c2}
 .cit-result-note{grid-column:1/-1;font-size:9px;line-height:1.45;color:#7f8998}
@@ -24109,15 +24056,11 @@ window.addEventListener('click', closeWallpaperPop)
 .canvas-import-extension-link.primary{margin-top:0;flex:1}
 .cit-region{margin:0;padding:5px 8px;border-left:3px solid #3478ec;border-radius:4px;background:rgba(52,120,236,.12);color:#8db6ff;font-size:11px;font-weight:750;font-variant-numeric:tabular-nums;line-height:1.45}
 .light .cit-region{background:rgba(0,47,167,.07);color:var(--ui-action,#2563EB)}
-.cit-result-actions{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}
-.cit-btn.primary{border-color:rgba(52,120,236,.72);background:#3478ec;color:#fff;font-weight:800}
-.cit-btn.primary:hover:not(:disabled){filter:brightness(1.08)}
 .cit-matting{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid rgba(181,193,211,.2);border-radius:11px;background:rgba(255,255,255,.04)}
 .cit-matting-head{display:flex;flex-direction:column;gap:3px}
 .cit-matting-head strong{font-size:12px;color:#edf1f7}
 .cit-matting-meta{font-size:10px;color:#aab3c2;font-variant-numeric:tabular-nums}
 .cit-matting-note{margin:0;font-size:10px;line-height:1.5;color:#aab3c2}
-.cit-matting-actions{display:flex;gap:6px;justify-content:flex-end}
 .light .cit-drag{color:#7b8798}
 .light .cit-badge{background:#dde2e8;color:#334155}
 .light .cit-status.is-running{color:#a15c00}
@@ -24126,14 +24069,8 @@ window.addEventListener('click', closeWallpaperPop)
 .light .cit-status.is-cancelled{color:#667085}
 .light .cit-phase,.light .cit-result>span,.light .cit-label,.light .cit-single-label{color:#667085}
 .light .cit-result-note{color:#7b8798}
-.light .cit-btn{color:#334155;border-color:rgba(51,65,85,.17);background:#f8fafc}
-.light .cit-btn:hover:not(:disabled){background:#e2e8f0}
-.light .cit-btn.primary{border-color:var(--ui-action,#2563EB);background:var(--ui-action,#2563EB);color:#fff}
-.light .cit-link{color:#667085}
-.light .cit-link:hover:not(:disabled){background:rgba(0,47,167,.08);color:var(--ui-action,#2563EB)}
 .light .cit-single-thumb{border-color:rgba(51,65,85,.18)}
 .light .cit-error{background:rgba(239,68,68,.07);color:#b42318}
-.light .cit-btn.danger{color:#b42318;border-color:rgba(239,68,68,.35);background:rgba(239,68,68,.07)}
 .light .cit-matting{background:rgba(255,255,255,.55);border-color:rgba(51,65,85,.14)}
 .light .cit-matting-head strong{color:#172033}
 .light .cit-matting-meta,.light .cit-matting-note{color:#667085}
@@ -24154,14 +24091,12 @@ window.addEventListener('click', closeWallpaperPop)
 .seedream-operation-ref-source{display:flex;align-items:center;justify-content:space-between;gap:8px}.seedream-operation-frame-select{min-width:0;max-width:72%;height:25px;padding:0 7px;border:1px solid rgba(132,169,231,.2);border-radius:7px;background:rgba(0,0,0,.2);color:#d9e7ff;font:600 10px/1 inherit;outline:none}.seedream-operation-frame-select:focus{border-color:#5d9aff}.light .seedream-operation-frame-select{background:#fff;color:#34445b;border-color:rgba(0,47,167,.16)}
 .seedream-operation-label{font-size:10px;color:#9db8df;font-weight:750}.light .seedream-operation-label{color:#65748c}.seedream-operation-ref-rail{display:flex;align-items:center;gap:6px;min-width:0;overflow-x:auto}.seedream-operation-ref{position:relative;width:42px;height:42px;flex:0 0 42px;padding:0;border:0;border-radius:8px;overflow:hidden;background:#202a3c;cursor:pointer}.seedream-operation-ref img{width:100%;height:100%;display:block;object-fit:cover}.seedream-operation-ref i{position:absolute;right:3px;bottom:2px;padding:1px 4px;border-radius:4px;background:rgba(0,0,0,.66);color:#fff;font:700 8px/1 sans-serif;font-style:normal}.seedream-operation-empty{font-size:10px;color:#8fa4c4}
 .seedream-operation-prompt{flex:1;min-height:92px;resize:vertical;border:1px solid rgba(132,169,231,.2);border-radius:11px;background:rgba(3,8,18,.46);color:#ecf4ff;padding:9px;font:500 12px/1.5 inherit;outline:none;box-sizing:border-box}.seedream-operation-body.is-compose .seedream-operation-prompt{min-height:66px}.seedream-operation-prompt:focus{border-color:#5d9aff;box-shadow:0 0 0 2px rgba(93,154,255,.16)}.light .seedream-operation-prompt{background:#fff;color:#172033;border-color:rgba(0,47,167,.14)}
-.seedream-operation-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;color:#9db8df}.light .seedream-operation-foot{color:#65748c}.seedream-operation-run{min-width:62px;height:28px;padding:0 10px;border:0;border-radius:8px;background:#3478ec;color:#fff;font:800 11px/1 inherit;cursor:pointer}.seedream-operation-run:disabled{opacity:.45;cursor:not-allowed}.seedream-operation-error{margin:0;color:#ff9a9a;font-size:10px;line-height:1.35;white-space:pre-wrap}
+.seedream-operation-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;color:#9db8df}.light .seedream-operation-foot{color:#65748c}.seedream-operation-error{margin:0;color:#ff9a9a;font-size:10px;line-height:1.35;white-space:pre-wrap}
 .seedream-edit-addon{position:absolute;left:0;top:calc(100% + 14px);width:max(100%,840px);max-width:calc(100vw - 32px);max-height:min(860px,calc(100vh - 28px));overflow:auto;display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid rgba(92,154,255,.48);border-radius:18px;background:linear-gradient(145deg,#111a2c,#090e18);color:#e6efff;box-shadow:0 18px 46px rgba(0,12,40,.42),inset 0 1px 0 rgba(255,255,255,.1);z-index:80;box-sizing:border-box}
-.seedream-edit-addon-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.seedream-edit-addon-head>div{display:flex;align-items:baseline;gap:8px;min-width:0}.seedream-edit-addon-kicker{font-size:10px;color:#8fb1e8;font-weight:700}.seedream-edit-addon-head strong{font-size:13px;color:#f3f7ff}.seedream-edit-addon-close{width:26px;height:26px;border:0;border-radius:8px;background:rgba(255,255,255,.08);color:#b8c8e1;font-size:18px;line-height:1;cursor:pointer}.seedream-edit-addon-close:hover{background:rgba(255,122,0,.2);color:#ffd0a6}
-.seedream-edit-scope-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:3px;border:1px solid rgba(132,169,231,.16);border-radius:10px;background:rgba(0,0,0,.2)}.seedream-edit-scope-row button{height:32px;border:0;border-radius:7px;background:transparent;color:#92a8c8;font:750 11px/1 inherit;cursor:pointer}.seedream-edit-scope-row button.on{background:#285dbd;color:#fff;box-shadow:0 4px 12px rgba(20,62,139,.24)}
-.seedream-edit-mode-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.seedream-edit-mode-row button,.seedream-edit-brush-tools button,.seedream-edit-options button{height:30px;border:1px solid rgba(132,169,231,.24);border-radius:8px;background:rgba(255,255,255,.06);color:#b6c9e8;font:700 10px/1 inherit;cursor:pointer}.seedream-edit-mode-row button.on,.seedream-edit-brush-tools button.on,.seedream-edit-options button.on{border-color:#5d9aff;background:#285dbd;color:#fff}
+.seedream-edit-addon-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.seedream-edit-addon-head>div{display:flex;align-items:baseline;gap:8px;min-width:0}.seedream-edit-addon-kicker{font-size:10px;color:#8fb1e8;font-weight:700}.seedream-edit-addon-head strong{font-size:13px;color:#f3f7ff}.seedream-edit-addon-close{width:26px;height:26px;border:0;border-radius:8px;background:rgba(255,255,255,.08);color:#b8c8e1;font-size:18px;line-height:1;cursor:pointer}.seedream-edit-addon-close:hover{background:rgba(255,122,0,.2);color:#ffd0a6}.seedream-edit-options button{height:30px;border:1px solid rgba(132,169,231,.24);border-radius:8px;background:rgba(255,255,255,.06);color:#b6c9e8;font:700 10px/1 inherit;cursor:pointer}.seedream-edit-options button.on{border-color:#5d9aff;background:#285dbd;color:#fff}
 .seedream-edit-ref-row{display:flex;gap:7px;align-items:stretch;overflow-x:auto}.seedream-edit-ref-row button{position:relative;display:flex;align-items:center;gap:6px;min-width:120px;height:48px;padding:5px;border:1px solid rgba(132,169,231,.2);border-radius:9px;background:rgba(255,255,255,.045);color:#a8b9d6;font:650 10px/1 inherit;cursor:pointer;text-align:left}.seedream-edit-ref-row button.on{border-color:#ffae62;box-shadow:0 0 0 1px rgba(255,174,98,.2)}.seedream-edit-ref-row button.marked{border-color:#5d9aff}.seedream-edit-ref-row button.add{justify-content:center;min-width:100px;border-style:dashed}.seedream-edit-ref-row img{width:38px;height:38px;object-fit:cover;border-radius:6px;flex:0 0 auto}.seedream-edit-ref-picker{display:flex;gap:6px;align-items:center;overflow-x:auto;padding:6px;border:1px solid rgba(132,169,231,.14);border-radius:9px;background:rgba(0,0,0,.22)}.seedream-edit-ref-picker button{width:54px;height:44px;padding:0;flex:0 0 auto;border:0;border-radius:6px;overflow:hidden;background:#111;cursor:pointer}.seedream-edit-ref-picker img{width:100%;height:100%;object-fit:cover}.seedream-edit-ref-picker span{padding:5px;color:#8ea5c7;font-size:10px}
-.seedream-edit-stage{display:flex;flex-direction:column;gap:7px}.seedream-edit-board{position:relative;min-height:360px;height:clamp(360px,48vh,520px);display:flex;align-items:center;justify-content:center;overflow:hidden;border:1px dashed rgba(127,171,246,.44);border-radius:12px;background:#070c16;touch-action:none;cursor:crosshair;user-select:none;pointer-events:auto}.seedream-edit-board.bbox{cursor:crosshair}.seedream-edit-board-image{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;user-select:none}.seedream-edit-board-mask{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.seedream-edit-box{position:absolute;border:2px solid #ff9f43;background:rgba(255,122,0,.18);box-shadow:0 0 0 1px rgba(255,255,255,.16),0 0 18px rgba(255,122,0,.22);pointer-events:none}.seedream-edit-brush-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.seedream-edit-brush-tools button{padding:0 10px}.seedream-edit-brush-tools button:disabled{opacity:.38;cursor:not-allowed}.seedream-edit-brush-tools label{display:flex;align-items:center;gap:5px;margin-left:auto;color:#9eb6da;font-size:10px}.seedream-edit-brush-tools input{width:160px;accent-color:#ff7a00}.seedream-edit-brush-tools b{min-width:20px;color:#ffd0a6}.seedream-edit-selection-status{min-height:26px;display:flex;align-items:center;justify-content:space-between;gap:8px;color:#9eb6da;font-size:10px;line-height:1.4}.seedream-edit-selection-status button{height:26px;padding:0 9px;border:1px solid rgba(132,169,231,.24);border-radius:7px;background:rgba(255,255,255,.06);color:#b6c9e8;font:700 10px/1 inherit;cursor:pointer}.seedream-edit-prompt{width:100%;min-height:86px;resize:vertical;box-sizing:border-box;padding:10px;border:1px solid rgba(132,169,231,.2);border-radius:10px;background:rgba(3,8,18,.54);color:#ecf4ff;outline:none;font:500 12px/1.5 inherit}.seedream-edit-prompt:focus{border-color:#5d9aff;box-shadow:0 0 0 2px rgba(93,154,255,.16)}.seedream-edit-parameter-strip{width:100%;min-height:46px;overflow:visible}.seedream-edit-ratio-menu{display:grid;grid-template-columns:repeat(3,minmax(52px,1fr));min-width:188px;max-height:none}.seedream-edit-addon-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#9db8df;font-size:10px}.seedream-edit-run{min-width:104px;height:34px;padding:0 13px;border:0;border-radius:8px;background:#3478ec;color:#fff;font:800 11px/1 inherit;cursor:pointer}.seedream-edit-run:disabled{opacity:.45;cursor:not-allowed}.seedream-edit-run:hover:not(:disabled){background:#4b8bf5}
-.light .seedream-edit-addon{background:#f3f6fb;color:#172033;border-color:rgba(0,47,167,.3);box-shadow:0 18px 42px rgba(15,23,42,.18),inset 0 1px 0 #fff}.light .seedream-edit-addon-head strong{color:#172033}.light .seedream-edit-addon-kicker{color:#5e7190}.light .seedream-edit-addon-close{background:rgba(0,0,0,.05);color:#52617a}.light .seedream-edit-scope-row{background:rgba(255,255,255,.72);border-color:rgba(0,47,167,.12)}.light .seedream-edit-scope-row button{color:#53647d}.light .seedream-edit-scope-row button.on{background:var(--ui-action,#2563EB);color:#fff}.light .seedream-edit-selection-status,.light .seedream-edit-brush-tools label,.light .seedream-edit-addon-foot{color:#65748c}.light .seedream-edit-mode-row button,.light .seedream-edit-brush-tools button,.light .seedream-edit-selection-status button,.light .seedream-edit-ref-row button{background:#e9eef7;color:#4a5870;border-color:rgba(0,47,167,.14)}.light .seedream-edit-mode-row button.on,.light .seedream-edit-brush-tools button.on{background:var(--ui-action,#2563EB);color:#fff;border-color:var(--ui-action,#2563EB)}.light .seedream-edit-prompt{background:#fff;color:#172033;border-color:rgba(0,47,167,.15)}
+.seedream-edit-stage{display:flex;flex-direction:column;gap:7px}.seedream-edit-board{position:relative;min-height:360px;height:clamp(360px,48vh,520px);display:flex;align-items:center;justify-content:center;overflow:hidden;border:1px dashed rgba(127,171,246,.44);border-radius:12px;background:#070c16;touch-action:none;cursor:crosshair;user-select:none;pointer-events:auto}.seedream-edit-board.bbox{cursor:crosshair}.seedream-edit-board-image{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;user-select:none}.seedream-edit-board-mask{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.seedream-edit-box{position:absolute;border:2px solid #ff9f43;background:rgba(255,122,0,.18);box-shadow:0 0 0 1px rgba(255,255,255,.16),0 0 18px rgba(255,122,0,.22);pointer-events:none}.seedream-edit-prompt{width:100%;min-height:86px;resize:vertical;box-sizing:border-box;padding:10px;border:1px solid rgba(132,169,231,.2);border-radius:10px;background:rgba(3,8,18,.54);color:#ecf4ff;outline:none;font:500 12px/1.5 inherit}.seedream-edit-prompt:focus{border-color:#5d9aff;box-shadow:0 0 0 2px rgba(93,154,255,.16)}.seedream-edit-ratio-menu{display:grid;grid-template-columns:repeat(3,minmax(52px,1fr));min-width:188px;max-height:none}
+.light .seedream-edit-addon{background:#f3f6fb;color:#172033;border-color:rgba(0,47,167,.3);box-shadow:0 18px 42px rgba(15,23,42,.18),inset 0 1px 0 #fff}.light .seedream-edit-addon-head strong{color:#172033}.light .seedream-edit-addon-kicker{color:#5e7190}.light .seedream-edit-addon-close{background:rgba(0,0,0,.05);color:#52617a}.light .seedream-edit-ref-row button{background:#e9eef7;color:#4a5870;border-color:rgba(0,47,167,.14)}.light .seedream-edit-prompt{background:#fff;color:#172033;border-color:rgba(0,47,167,.15)}
 .seedream-edit-addon{width:max(100%,1040px);font-size:14px;gap:12px;padding:16px;border-radius:16px}
 .seedream-compose-editor-addon{max-width:100%;box-sizing:border-box}.seedream-compose-editor-addon .seedream-compose-board{max-height:560px}.seedream-compose-model-static .pc-chip{opacity:1}
 .canvas-card.is-seedream-operation{background:#1b1e24!important;border-color:rgba(185,194,210,.28);box-shadow:0 14px 34px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.055)}
@@ -24179,16 +24114,13 @@ window.addEventListener('click', closeWallpaperPop)
 .seedream-operation-foot{justify-content:flex-start;min-height:30px}.seedream-operation-foot>span{margin-right:auto}.seedream-operation-resolution{display:flex;align-items:center;gap:3px;padding:2px;border-radius:8px;background:rgba(255,255,255,.055)}.seedream-operation-resolution button{min-width:36px;height:25px;padding:0 7px;border:0;border-radius:6px;background:transparent;color:#9facbd;font:750 10px/1 inherit;cursor:pointer}.seedream-operation-resolution button.on{background:#525b69;color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}.light .seedream-operation-resolution{background:rgba(51,65,85,.07)}.light .seedream-operation-resolution button{color:#64748b}.light .seedream-operation-resolution button.on{background:#667085;color:#fff}
 .seedream-edit-addon{max-height:none;overflow:visible}
 .seedream-edit-addon-head{min-height:32px}.seedream-edit-addon-kicker{font-size:11px}.seedream-edit-addon-head strong{font-size:15px}.seedream-edit-addon-close{width:30px;height:30px;font-size:20px}
-.seedream-edit-mode-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.seedream-edit-mode-row button,.seedream-edit-brush-tools button{height:36px;font-size:12px}.seedream-edit-capability-note{display:flex;align-items:center;justify-content:center;min-height:36px;border:1px dashed rgba(132,169,231,.2);border-radius:8px;color:#91a9cb;font-size:12px;font-weight:650}
 .seedream-edit-ref-picker{gap:8px;padding:8px}.seedream-edit-ref-picker button{width:112px;height:72px;display:flex;align-items:center;gap:7px;padding:6px;border:1px solid rgba(132,169,231,.2);background:#0b1220}.seedream-edit-ref-picker img{width:54px;height:58px;object-fit:contain;background:#050912}.seedream-edit-ref-picker button span{min-width:0;padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;color:#c7d5ea;font-size:11px}
 .seedream-edit-dual-stage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}.seedream-edit-dual-stage.single{grid-template-columns:minmax(0,1fr)}
 .seedream-edit-board{height:clamp(360px,46vh,540px);min-height:360px;border-style:solid;border-color:rgba(125,158,211,.34);border-radius:10px;background:#050a13;box-shadow:inset 0 0 0 1px rgba(255,255,255,.025);transition:border-color .16s,box-shadow .16s}.seedream-edit-board.active{border-color:#4f8ff7;box-shadow:0 0 0 2px rgba(79,143,247,.18),inset 0 0 0 1px rgba(255,255,255,.04)}.seedream-edit-board.marked{border-color:#ff9f43}.seedream-edit-board-head{position:absolute;left:10px;right:10px;top:10px;z-index:5;display:flex;align-items:center;gap:7px;pointer-events:none}.seedream-edit-board-head span{padding:5px 8px;border-radius:7px;background:rgba(4,9,18,.78);color:#fff;font-size:12px;font-weight:800;box-shadow:0 2px 12px rgba(0,0,0,.24)}.seedream-edit-board-head small{padding:5px 8px;border-radius:7px;background:rgba(4,9,18,.62);color:#a9bddb;font-size:11px;font-weight:650}.seedream-edit-board-head button{margin-left:auto;width:26px;height:26px;border:0;border-radius:7px;background:rgba(4,9,18,.78);color:#c4d2e7;font-size:17px;pointer-events:auto;cursor:pointer}.seedream-edit-board-image{object-fit:contain;background:#050a13}.seedream-edit-board-mask{z-index:2}.seedream-edit-box{z-index:3}
 .seedream-edit-board:not(.bbox){cursor:none}
-.seedream-edit-add-board{min-height:360px;height:clamp(360px,46vh,540px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;border:1px dashed rgba(125,158,211,.35);border-radius:10px;background:rgba(6,12,22,.66);color:#9eb4d3;cursor:pointer}.seedream-edit-add-board:hover{border-color:#4f8ff7;background:rgba(42,93,189,.12);color:#dce9ff}.seedream-edit-add-board b{font-size:28px;font-weight:400}.seedream-edit-add-board span{font-size:13px;font-weight:800}.seedream-edit-add-board small{max-width:220px;font-size:11px;line-height:1.5;color:#7188aa}
-.seedream-edit-brush-tools{min-height:40px;padding:2px 0}.seedream-edit-brush-tools button{padding:0 14px}.seedream-edit-brush-tools label{font-size:12px}.seedream-edit-selection-status{min-height:34px;font-size:12px}.seedream-edit-selection-status button{height:30px;font-size:11px}.seedream-edit-prompt{min-height:100px;padding:12px;font-size:13px}
-.seedream-edit-parameter-strip{min-height:58px;border-radius:12px}.seedream-edit-parameter-strip>.pc-dd{flex:1 1 25%}.seedream-edit-parameter-strip .pc-chip{min-height:54px;padding:7px 8px}.seedream-edit-parameter-strip .pc-chip-val{font-size:13px}.seedream-edit-parameter-strip .pc-chip-lab{font-size:11px}.seedream-edit-model-chip .pc-chip-ico{width:19px;height:19px}.seedream-edit-model-chip .pc-chip-val{max-width:150px}.seedream-edit-model-menu{min-width:270px!important;max-height:none!important;padding:8px!important}.seedream-edit-model-menu .pc-dd-item{min-height:48px;padding:8px 10px!important}.seedream-edit-model-menu .pc-dd-ico{width:28px;height:28px}.seedream-edit-model-menu .pc-dd-item>span{display:flex;flex-direction:column;gap:3px;min-width:0}.seedream-edit-model-menu .pc-dd-item b{font-size:12px}.seedream-edit-model-menu .pc-dd-item small{font-size:10px;color:#8290a5}.seedream-edit-ratio-menu{grid-template-columns:repeat(3,minmax(64px,1fr));min-width:232px;padding:8px}.seedream-edit-ratio-menu .pc-dd-item,.seedream-edit-parameter-strip .pc-dd-menu-row .pc-dd-item{min-height:40px;font-size:12px}.seedream-edit-cost-cell .pc-chip{cursor:default;opacity:1}.seedream-edit-cost-cell .pc-chip-val{color:#1f5fd1}
-.light .seedream-edit-board,.light .seedream-edit-board-image{background:#e8edf5}.light .seedream-edit-board-head span,.light .seedream-edit-board-head small,.light .seedream-edit-board-head button{background:rgba(255,255,255,.9);color:#26364e}.light .seedream-edit-add-board{background:rgba(255,255,255,.46);color:#536987}.light .seedream-edit-capability-note{color:#667995}.light .seedream-edit-ref-picker button{background:#fff}.light .seedream-edit-ref-picker button span{color:#334155}
-@media (max-width:900px){.seedream-edit-addon{width:calc(100vw - 24px);left:50%;transform:translateX(-50%)}.seedream-edit-board{height:clamp(300px,44vh,420px);min-height:300px}.seedream-edit-brush-tools label{margin-left:0}}
+.seedream-edit-add-board{min-height:360px;height:clamp(360px,46vh,540px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;border:1px dashed rgba(125,158,211,.35);border-radius:10px;background:rgba(6,12,22,.66);color:#9eb4d3;cursor:pointer}.seedream-edit-add-board:hover{border-color:#4f8ff7;background:rgba(42,93,189,.12);color:#dce9ff}.seedream-edit-add-board b{font-size:28px;font-weight:400}.seedream-edit-add-board span{font-size:13px;font-weight:800}.seedream-edit-add-board small{max-width:220px;font-size:11px;line-height:1.5;color:#7188aa}.seedream-edit-prompt{min-height:100px;padding:12px;font-size:13px}.seedream-edit-model-menu{min-width:270px!important;max-height:none!important;padding:8px!important}.seedream-edit-model-menu .pc-dd-item{min-height:48px;padding:8px 10px!important}.seedream-edit-model-menu .pc-dd-ico{width:28px;height:28px}.seedream-edit-model-menu .pc-dd-item>span{display:flex;flex-direction:column;gap:3px;min-width:0}.seedream-edit-model-menu .pc-dd-item b{font-size:12px}.seedream-edit-model-menu .pc-dd-item small{font-size:10px;color:#8290a5}.seedream-edit-ratio-menu{grid-template-columns:repeat(3,minmax(64px,1fr));min-width:232px;padding:8px}.seedream-edit-ratio-menu .pc-dd-item{min-height:40px;font-size:12px}
+.light .seedream-edit-board,.light .seedream-edit-board-image{background:#e8edf5}.light .seedream-edit-board-head span,.light .seedream-edit-board-head small,.light .seedream-edit-board-head button{background:rgba(255,255,255,.9);color:#26364e}.light .seedream-edit-add-board{background:rgba(255,255,255,.46);color:#536987}.light .seedream-edit-ref-picker button{background:#fff}.light .seedream-edit-ref-picker button span{color:#334155}
+@media (max-width:900px){.seedream-edit-addon{width:calc(100vw - 24px);left:50%;transform:translateX(-50%)}.seedream-edit-board{height:clamp(300px,44vh,420px);min-height:300px}}
 @media (max-width:720px){.seedream-edit-dual-stage,.seedream-edit-dual-stage.single{grid-template-columns:1fr}.seedream-edit-board,.seedream-edit-add-board{height:360px;min-height:360px}.seedream-edit-addon{font-size:13px}.seedream-edit-model-menu{min-width:240px!important}}
 .prompt-card-body{position:relative;display:flex;flex-direction:column;gap:6px;padding:8px 10px 10px;height:100%;width:100%;min-height:0;box-sizing:border-box;overflow:visible}
 .prompt-card-body > *{width:100%;max-width:100%;box-sizing:border-box}
@@ -24199,9 +24131,7 @@ window.addEventListener('click', closeWallpaperPop)
 .prompt-card-drag{font-size:14px;line-height:1;color:rgba(15,23,42,.28);margin-right:2px;letter-spacing:-1px}
 .canvas-card.is-prompt{cursor:grab}
 .canvas-card.is-prompt.dragging{cursor:grabbing}
-.canvas-card.is-prompt .prompt-card-ta,
-.canvas-card.is-prompt .prompt-card-strip,
-.canvas-card.is-prompt .prompt-card-gen{cursor:auto}
+.canvas-card.is-prompt .prompt-card-ta{cursor:auto}
 .canvas-card.is-prompt .pc-chip{cursor:pointer}
 .prompt-card-title{display:flex;align-items:center;gap:5px;min-width:0}
 .prompt-card-badge{font-size:10px;font-weight:800;letter-spacing:.02em;padding:3px 9px;border-radius:999px;color:#fff;background:var(--ui-action,#2563EB);border:0;box-shadow:0 2px 8px rgba(0,47,167,.25)}
@@ -24244,10 +24174,6 @@ window.addEventListener('click', closeWallpaperPop)
 .media-description-task-loading{box-shadow:inset 3px 0 0 var(--canvas-ui-accent)}
 .media-description-task-failed{box-shadow:inset 3px 0 0 var(--canvas-ui-danger,#dc2626)}
 .media-description-task-failed .media-description-task-copy>strong{color:var(--canvas-ui-danger,#dc2626)}
-.media-description-task-actions{display:flex;justify-content:flex-end;gap:8px;width:100%;margin-top:4px}
-.media-description-task-actions button{height:30px;padding:0 11px;border:1px solid var(--canvas-ui-border);border-radius:7px;background:var(--canvas-ui-surface);color:var(--canvas-ui-text);font-size:11px;font-weight:700;cursor:pointer}
-.media-description-task-actions button.primary{border-color:var(--canvas-ui-accent);background:var(--canvas-ui-accent);color:#fff}
-.media-description-task-actions button:disabled{opacity:.45;cursor:not-allowed}
 .prompt-mention-menu{position:absolute;right:auto;z-index:80;max-height:176px;overflow-y:auto;padding:4px;border-radius:10px;background:#fff;border:1px solid rgba(15,23,42,.12);box-shadow:0 10px 26px rgba(15,23,42,.2);scrollbar-width:thin}
 .prompt-mention-option{width:100%;height:38px;padding:4px 6px;border:0;border-radius:7px;background:transparent;color:#334155;display:flex;align-items:center;gap:7px;text-align:left;cursor:pointer}
 .prompt-mention-option:hover,.prompt-mention-option.active{color:var(--ui-action,#2563EB);background:rgba(0,47,167,.1)}
@@ -24263,24 +24189,6 @@ window.addEventListener('click', closeWallpaperPop)
 .light .prompt-mention-option:hover,.light .prompt-mention-option.active{color:var(--ui-action,#2563EB);background:rgba(0,47,167,.1)}
 .light .prompt-mention-copy small,.light .prompt-mention-empty{color:rgba(15,23,42,.5)}
 .light .prompt-mention-option.active .prompt-mention-copy small{color:rgba(0,47,167,.66)}
-.prompt-card-refs{
-  flex:0 0 auto;display:flex;align-items:center;gap:6px;min-width:0;min-height:34px;max-height:40px;
-  padding:3px 7px;border-radius:10px;background:rgba(255,255,255,.85);
-  box-shadow:inset 0 0 0 1px rgba(15,23,42,.06);
-}
-.prompt-card-refs-lab{flex:0 0 auto;font-size:11px;font-weight:800;color:rgba(15,23,42,.4)}
-.prompt-card-refs-rail{display:flex;gap:6px;overflow-x:auto;min-width:0;flex:1;scrollbar-width:thin}
-.prompt-card-refs-hint{font-size:11px;font-weight:650;color:rgba(15,23,42,.35);white-space:nowrap}
-.prompt-card-info-links{display:flex;align-items:center;gap:6px;min-width:0;min-height:30px;padding:4px 7px;border-radius:10px;background:rgba(255,255,255,.72);box-shadow:inset 0 0 0 1px rgba(15,23,42,.06)}
-.prompt-card-info-links-lab{flex:0 0 auto;color:rgba(15,23,42,.42);font-size:10px;font-weight:800}
-.prompt-card-info-link{display:flex;align-items:center;gap:5px;min-width:0;max-width:120px;height:22px;padding:0 7px;border:0;border-radius:7px;background:rgba(255,122,0,.1);color:#a94800;cursor:pointer}
-.prompt-card-info-link strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;letter-spacing:0}
-.prompt-card-info-link span{font-size:11px;opacity:.56}
-.prompt-card-info-link:hover{background:rgba(255,122,0,.18);color:#7d3600}
-
-.prompt-card-strip{display:flex;align-items:stretch;border-radius:12px;padding:2px;background:#fff;box-shadow:inset 0 0 0 1px rgba(15,23,42,.08);gap:0;flex-shrink:0;min-height:42px;width:100%}
-.canvas-card.is-prompt.prompt-dd-open .prompt-card-strip{z-index:30!important}
-.light .prompt-card-strip{background:#fff;box-shadow:inset 0 0 0 1px rgba(15,23,42,.08)}
 .pc-sep{width:1px;margin:10px 0;background:rgba(15,23,42,.1);flex-shrink:0}
 .light .pc-sep{background:rgba(15,23,42,.1)}
 .pc-dd{position:relative;flex:1;min-width:0}
@@ -24303,37 +24211,8 @@ window.addEventListener('click', closeWallpaperPop)
 .light .pc-dd-item{color:#334155}
 .light .pc-dd-item:hover{background:rgba(0,47,167,.08);color:var(--ui-action,#2563EB)}
 .light .pc-dd-item.on{background:rgba(0,47,167,.12);color:var(--ui-action,#2563EB)}
-.prompt-card-gen{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;border:0;border-radius:12px;cursor:pointer;padding:0 12px;min-height:36px;height:36px;background:var(--ui-action,#2563EB);color:#fff;box-shadow:0 6px 14px rgba(0,47,167,.24);transition:transform .15s ease,filter .15s ease;font-size:13px;font-weight:800;flex:0 0 36px;box-sizing:border-box}
-.prompt-card-gen:hover{filter:brightness(1.06)}
-.prompt-card-gen:active{transform:scale(.985)}
-.prompt-card-gen-main{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:800}
-.prompt-card-gen-ico{font-size:13px;opacity:.95}
 .canvas-card.is-prompt .prompt-card-body,
-.canvas-card.is-prompt .prompt-card-editor,
-.canvas-card.is-prompt .prompt-card-strip,
-.canvas-card.is-prompt .prompt-card-refs,
-.canvas-card.is-prompt .prompt-card-gen{width:100%!important;max-width:none!important}
-.prompt-card-refs{display:flex;align-items:center;gap:4px;min-height:0;min-width:0}
-.prompt-card-refs-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px}
-.prompt-card-refs-title{font-size:10px;font-weight:750;letter-spacing:.06em;color:rgba(255,255,255,.42);text-transform:uppercase}
-.light .prompt-card-refs-title{color:rgba(15,23,42,.42)}
-.prompt-card-refs-count{font-size:11px;font-weight:800;color:rgba(255,255,255,.45);padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
-.prompt-card-refs-count.on{color:#fff;background:rgba(255,122,0,.88);box-shadow:0 2px 8px rgba(255,122,0,.25)}
-.light .prompt-card-refs-count{color:rgba(15,23,42,.45);background:rgba(15,23,42,.04);box-shadow:inset 0 0 0 1px rgba(15,23,42,.08)}
-.light .prompt-card-refs-count.on{color:#fff;background:#FF7A00}
-.prompt-card-refs-rail{display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding:2px 1px 4px;scrollbar-width:thin}
-.prompt-card-refs-rail::-webkit-scrollbar{height:4px}
-.prompt-card-ref-thumb{position:relative;flex:0 0 32px;width:32px;height:32px;border:0;border-radius:8px;padding:0;overflow:hidden;cursor:pointer;background:#fff;box-shadow:inset 0 0 0 1px rgba(15,23,42,.1)}
-.prompt-card-ref-thumb img{width:100%;height:100%;object-fit:cover;display:block}
-.prompt-card-ref-thumb:hover{box-shadow:inset 0 0 0 1px rgba(255,80,80,.7),0 0 0 1px rgba(255,80,80,.25)}
-.prompt-card-ref-thumb.mentioned{box-shadow:inset 0 0 0 2px var(--ui-action,#2563EB),0 0 0 2px rgba(0,47,167,.18)}
-.prompt-card-ref-ph{display:flex;align-items:center;justify-content:center;width:100%;height:100%;font-size:10px;font-weight:700;color:rgba(255,255,255,.55)}
-.prompt-card-ref-idx{position:absolute;left:3px;bottom:3px;min-width:14px;height:14px;padding:0 3px;border-radius:6px;font-size:9px;font-weight:800;font-style:normal;line-height:14px;text-align:center;color:#fff;background:rgba(0,47,167,.88)}
-.prompt-card-refs-empty{font-size:11px;line-height:1.35;color:rgba(255,255,255,.34);padding:6px 8px;border-radius:12px;background:rgba(255,255,255,.03);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
-.light .prompt-card-refs-empty{color:rgba(15,23,42,.4);background:rgba(15,23,42,.03);box-shadow:inset 0 0 0 1px rgba(15,23,42,.06)}
-.light .prompt-card-ref-thumb{background:rgba(15,23,42,.04);box-shadow:inset 0 0 0 1px rgba(15,23,42,.08)}
-.prompt-card-gen-ref{flex-shrink:0;padding:8px 12px;border-radius:12px;font-size:11px;font-weight:750;color:rgba(255,255,255,.78);background:rgba(0,0,0,.18);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}
-.prompt-card-gen-ref.on{color:#fff;background:rgba(255,122,0,.92);box-shadow:0 4px 12px rgba(255,122,0,.28)}
+.canvas-card.is-prompt .prompt-card-editor{width:100%!important;max-width:none!important}
 .prompt-control-hint{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px;padding:7px 10px;border-radius:12px;border:.5px solid rgba(0,47,167,.28);background:rgba(0,47,167,.12);font-size:11px;color:var(--tx);line-height:1.35}
 .prompt-control-hint-x{border:0;background:transparent;color:#FF7A00;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap}
 .canvas-card.stale{box-shadow:0 0 0 2px rgba(255,122,0,.75),0 10px 28px rgba(255,122,0,.16)}
@@ -24400,7 +24279,7 @@ window.addEventListener('click', closeWallpaperPop)
 .light .redeem-message.is-error{color:#b91c1c}
 
 /* ─── 图片查看器 ─── */
-.viewer-overlay{position:fixed;inset:0;z-index:10100;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;touch-action:none;overscroll-behavior:contain}
+.viewer-overlay{position:fixed;inset:0;z-index:10100;background:var(--wb-image-viewer-scrim);display:flex;align-items:center;justify-content:center;touch-action:none;overscroll-behavior:contain}
 .viewer-return{position:absolute;top:calc(14px + env(safe-area-inset-top,0px));left:14px;z-index:5;display:flex;align-items:center;gap:4px;min-height:32px;padding:6px 9px;border:0;border-radius:7px;background:rgba(255,255,255,.08);color:rgba(255,255,255,.85);font:inherit;font-size:12px;cursor:pointer}
 .viewer-return svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 .viewer-return:hover{background:rgba(255,255,255,.15);color:#fff}
@@ -24485,7 +24364,7 @@ window.addEventListener('click', closeWallpaperPop)
   .viewer-tip{font-size:11.5px;padding:4px 10px;border-radius:12px}
 }
 .chat-user-attachment-preview.is-clickable{cursor:zoom-in}
-.studio-settings-button.theme-btn{width:auto;padding-inline:9px}
+/* 设置按钮已改为齿轮图标，跟随 .theme-btn 的 30×30 圆形基准 */
 .studio-synced-history{margin:8px 0;padding:8px 10px;border:1px solid color-mix(in srgb,var(--td) 25%,transparent);border-radius:8px}
 .studio-synced-history summary{cursor:pointer}
 .studio-synced-history article{margin-top:8px}
@@ -25452,15 +25331,6 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
 .light .chat-assign-hint{color:rgba(15,23,42,.42)}
 
 .prompt-card-ref-mini{font-size:9px;font-weight:800;padding:2px 6px;border-radius:999px;color:#fff;background:#FF7A00;box-shadow:0 2px 6px rgba(255,122,0,.28)}
-.prompt-card-gen{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;height:36px;min-height:36px;flex:0 0 36px;border:0;border-radius:12px;padding:0 12px;font-size:13px;font-weight:800;cursor:pointer;color:#fff;background:var(--ui-action,#2563EB);box-shadow:0 6px 14px rgba(0,47,167,.24)}
-.prompt-card-gen:hover{filter:brightness(1.06)}
-.prompt-card-gen-ico{font-size:11px;line-height:1}
-.prompt-card-ref-thumb{position:relative;flex:0 0 32px;width:32px;height:32px;border:0;border-radius:8px;padding:0;overflow:hidden;cursor:pointer;background:#fff;box-shadow:inset 0 0 0 1px rgba(15,23,42,.1)}
-.prompt-card-ref-thumb img{width:100%;height:100%;object-fit:cover;display:block}
-.prompt-card-ref-idx{position:absolute;left:2px;bottom:2px;min-width:12px;height:12px;padding:0 2px;border-radius:4px;font-size:8px;font-weight:800;font-style:normal;line-height:12px;text-align:center;color:#fff;background:var(--ui-action,#2563EB)}
-.prompt-card-ref-ph{color:rgba(15,23,42,.45)!important}
-.prompt-card-refs-title,.prompt-card-refs-empty{color:rgba(15,23,42,.42)!important}
-.light .prompt-card-refs-title,.light .prompt-card-refs-empty{color:rgba(15,23,42,.42)!important}
 .pc-chip-model{
   display:flex!important;
   flex-direction:column;
@@ -25480,30 +25350,6 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
 .infinite-cv.is-marquee{cursor:crosshair}
 .infinite-cv.is-space{cursor:grab}
 .infinite-cv.is-space.is-panning,.infinite-cv.is-panning{cursor:grabbing}
-
-.canvas-multi-bar{
-  position:absolute;z-index:32;left:0;top:0;
-  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;padding:7px 9px;border-radius:var(--canvas-float-radius);
-  max-width:min(920px,calc(100% - 32px));
-  background:var(--canvas-float-bg);border:1px solid var(--canvas-float-border);color:var(--canvas-float-text);
-  box-shadow:var(--canvas-float-shadow);
-  backdrop-filter:blur(16px) saturate(140%);-webkit-backdrop-filter:blur(16px) saturate(140%);
-  white-space:nowrap;pointer-events:auto;
-  transform:translate(-50%,-100%) translateY(6px) scale(.96);opacity:0;
-  transition:opacity .14s ease, transform .16s cubic-bezier(.2,.8,.2,1);
-}
-.canvas-multi-bar.show{opacity:1;transform:translate(-50%,-100%) scale(1)}
-.canvas-multi-bar-lab{font-size:12px;font-weight:800;color:var(--canvas-float-text)}
-.canvas-multi-bar-sub{font-size:11px;font-weight:700;color:var(--canvas-float-muted);padding:2px 8px;border-radius:999px;background:var(--canvas-float-icon)}
-.canvas-multi-bar-btn{
-  border:0;border-radius:9px;padding:6px 9px;font-size:11px;font-weight:800;cursor:pointer;
-  color:var(--canvas-float-text);background:var(--canvas-float-icon);
-}
-.canvas-multi-bar-btn svg{width:13px;height:13px;display:inline-block;vertical-align:-2px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.canvas-multi-bar-btn.accent{color:#fff;background:var(--ui-action,#2563EB);box-shadow:0 4px 12px rgba(0,47,167,.28)}
-.canvas-multi-bar-btn.danger{color:#fff;background:#dc2626;box-shadow:0 4px 12px rgba(220,38,38,.28)}
-.canvas-multi-bar-btn.danger:hover{filter:brightness(1.06)}
-.canvas-multi-bar-btn:hover{filter:brightness(1.05)}
 .canvas-card.selected.is-prompt{box-shadow:0 0 0 2px var(--ui-action,#2563EB),0 14px 32px rgba(0,47,167,.2)!important}
 .canvas-card.selected:not(.is-prompt){box-shadow:0 0 0 2px var(--ui-action,#2563EB),0 12px 32px rgba(0,47,167,.2)}
 
@@ -25514,54 +25360,13 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
   color:var(--canvas-float-text);pointer-events:none;
   transform-origin:50% var(--tool-panel-origin-y,100%);
 }
-.ctp-control-row{
-  width:max-content;max-width:100%;min-width:0;height:42px;display:flex;align-items:center;gap:6px;padding:4px 5px 4px 9px;box-sizing:border-box;
-  border:1px solid var(--canvas-float-border);border-radius:10px;background:var(--canvas-float-bg);
-  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:var(--canvas-float-shadow);pointer-events:auto;
-}
-.ctp-control-title{flex:0 0 auto;padding:0 5px 0 2px;font-size:11px;font-weight:720;color:var(--canvas-float-muted);white-space:nowrap}
-.ctp-control-scroll{min-width:0;display:flex;align-items:center;gap:3px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
-.ctp-control-scroll::-webkit-scrollbar{display:none}
-.ctp-control-item{
-  flex:0 0 auto;height:32px;display:inline-flex;align-items:center;gap:6px;padding:0 9px;border:0;border-radius:7px;
-  background:transparent;color:var(--canvas-ui-text-soft);font-family:inherit;font-size:11px;font-weight:650;line-height:1;white-space:nowrap;cursor:pointer;
-}
-.ctp-control-item svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.ctp-control-item:hover{background:var(--canvas-float-hover);color:var(--canvas-ui-text)}
-.ctp-control-item.active{background:var(--canvas-ui-accent);color:#fff}
-.ctp-control-item.cloud:not(.active){color:var(--canvas-ui-accent);box-shadow:inset 0 0 0 1px rgba(91,138,255,.2)}
-.ctp-control-group{
-  position:relative;flex:0 0 auto;height:32px;display:flex;align-items:center;border-radius:7px;
-  background:transparent;color:var(--canvas-ui-text-soft)
-}
-.ctp-control-group:hover{background:var(--canvas-float-hover);color:var(--canvas-ui-text)}
-.ctp-control-group.active{background:var(--canvas-ui-accent);color:#fff}
-.ctp-control-group>svg{position:absolute;left:9px;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
-.ctp-control-group-select{width:108px;height:32px;color:inherit}
-.ctp-control-group-select.compact .cselect-trigger{
-  height:32px;min-height:32px;padding:0 23px 0 29px;border:0;border-radius:7px;background:transparent;color:inherit;box-shadow:none
-}
-.ctp-control-group-select.compact .cselect-trigger:hover:not(:disabled),.ctp-control-group-select.compact.open .cselect-trigger{border:0;background:transparent;box-shadow:none}
-.ctp-control-group-select .cselect-trigger-copy strong{font-size:11px;font-weight:650}
-.ctp-control-group-select .cselect-chevron{width:6px;height:6px}
-.ctp-x{flex:0 0 30px;width:30px;height:30px;border:0;border-radius:7px;background:transparent;color:var(--canvas-float-muted);cursor:pointer;font-size:18px;line-height:1}
-.ctp-x:hover{background:var(--canvas-float-hover);color:var(--canvas-ui-text)}
-.sam3-flow{display:flex;flex-direction:column;gap:8px}
-.sam3-mode{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-.sam3-step{font-size:11px;font-weight:700;opacity:.65;letter-spacing:.02em}
-.sam3-tag-list{max-height:180px;overflow:auto;display:flex;flex-direction:column;gap:6px;padding:6px 0}
-.sam3-tag-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.sam3-en{font-family:ui-monospace,Consolas,monospace;font-size:12px}
-.sam3-zh{font-size:12px;opacity:.75}
-.sam3-zh::before{content:'· ';opacity:.5}
-.sam3-tag-acts{display:flex;gap:6px;margin-top:2px}
 .ctp-form{
-  position:absolute;right:0;top:50px;width:300px;max-width:calc(100vw - 24px);max-height:min(62vh,520px);box-sizing:border-box;
+  position:absolute;right:0;top:calc(100% + 8px);width:300px;max-width:calc(100vw - 24px);max-height:min(62vh,520px);box-sizing:border-box;
   display:flex;flex-direction:column;gap:8px;overflow-y:auto;overscroll-behavior:contain;padding:12px;
   border:1px solid var(--canvas-float-border);border-radius:10px;background:var(--canvas-float-bg);
   backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:var(--canvas-float-shadow);pointer-events:auto;
 }
-.infinite-cv.is-canvas-motion .ctp-control-row,.infinite-cv.is-canvas-motion .ctp-form{
+.infinite-cv.is-canvas-motion .ctp-form{
   backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:0 6px 18px rgba(15,23,42,.16)
 }
 .ctp-form-title{font-size:12px;opacity:.7;margin-bottom:2px}
@@ -25583,11 +25388,6 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
 .ctp-watermark-mode button.active{background:var(--canvas-ui-accent);color:#fff}
 .ctp-watermark-mode button:focus-visible{outline:2px solid color-mix(in srgb,var(--canvas-ui-accent) 58%,transparent);outline-offset:1px}
 .ctp-hint{margin:0;font-size:11px;opacity:.55;line-height:1.4}
-.ctp-actions{display:flex;gap:8px;margin-top:6px}
-.ctp-btn{flex:1;border:0;border-radius:10px;padding:8px 10px;font-size:12px;font-weight:600;cursor:pointer}
-.ctp-btn.ghost{background:rgba(255,255,255,.08);color:inherit}
-.ctp-btn.primary{background:var(--ui-action,#2563EB);color:#fff}
-.ctp-btn:disabled{opacity:.5;cursor:not-allowed}
 .grid-split-head,.grid-split-custom-label{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .grid-split-head span,.grid-split-custom-label span{font-size:11px;color:var(--canvas-float-muted)}
 .grid-split-head strong{font-size:12px;font-variant-numeric:tabular-nums;color:var(--canvas-ui-text)}
@@ -25608,13 +25408,6 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
   box-shadow:inset 0 0 0 1px rgba(255,255,255,.9),inset 0 0 0 2px rgba(0,47,167,.45);
 }
 .canvas-grid-split-overlay b{position:absolute;left:10px;top:10px;padding:4px 7px;border-radius:6px;background:rgba(10,18,35,.78);color:#fff;font-size:11px;line-height:1;font-variant-numeric:tabular-nums;box-shadow:0 4px 12px rgba(0,0,0,.22)}
-.prompt-card-gen-copy{display:flex;align-items:baseline;gap:8px;min-width:0}
-.prompt-card-gen-copy b{font-size:13px;line-height:1;font-weight:800}
-.prompt-card-gen-copy small{font-size:9px;line-height:1;color:rgba(255,255,255,.76);font-weight:600;white-space:nowrap}
-.prompt-card-gen-copy small.is-state{color:rgba(255,255,255,.6);font-weight:500}
-.wc-tool-billing{position:absolute;left:4px;right:4px;bottom:3px;display:block;overflow:hidden;text-overflow:ellipsis;font-size:8px;line-height:1;font-style:normal;text-align:center;color:#9fc0ff;white-space:nowrap;transition:opacity .12s ease,transform .12s ease}
-.light .wc-tool-billing{color:var(--ui-action,#2563EB)}
-.canvas-multi-billing{font-size:9px;font-style:normal;opacity:.74;margin-left:3px;white-space:nowrap}
 .ctp-billing{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:10px;background:rgba(0,47,167,.12);box-shadow:inset 0 0 0 1px rgba(91,138,255,.2)}
 .ctp-billing span{font-size:10px;color:rgba(255,255,255,.5)}
 .ctp-billing strong{font-size:11px;color:#b8ccff;text-align:right}
@@ -25692,29 +25485,37 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
 }
 .prompt-card-badge.video{background:#ff6a00;box-shadow:0 2px 8px rgba(255,106,0,.28)}
 .prompt-card-ref-mini.video{color:#ffb47e;border-color:rgba(255,106,0,.28);background:rgba(255,106,0,.1)}
-.prompt-card-ref-thumb video{width:100%;height:100%;display:block;object-fit:cover;pointer-events:none}
-.prompt-card-ref-thumb.video{background:#0c0d11;box-shadow:inset 0 0 0 1px rgba(255,106,0,.34)}
 .pc-chip-toggle.on .pc-chip-val{color:#7ea0ff}
 .canvas-card.is-prompt:has(.prompt-card-badge.video){border-color:rgba(255,106,0,.3)}
 
-/* Shared two-axis node resizing. Content uses em units so text remains crisp while following card size. */
-.canvas-node-resize-handle{
-  position:absolute;right:3px;bottom:3px;z-index:26;width:22px;height:22px;padding:0;border:0;border-radius:6px;
-  background:rgba(8,11,18,.58);color:rgba(255,255,255,.82);cursor:nwse-resize;opacity:0;
-  transition:opacity .14s ease,background .14s ease,color .14s ease;touch-action:none;
+/* Keep the resize area usable without drawing a control over the card. */
+.canvas-node-resize-handle {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  z-index: 26;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  appearance: none;
+  background: transparent;
+  cursor: nwse-resize;
+  touch-action: none;
 }
-.canvas-node-resize-handle span{position:absolute;right:3px;bottom:3px;display:block;width:13px;height:13px;content:''}
-.canvas-node-resize-handle span::before,.canvas-node-resize-handle span::after{
-  position:absolute;display:block;border-radius:999px;background:currentColor;content:'';transform:rotate(-45deg);transform-origin:center;
+.canvas-node-resize-handle:focus-visible {
+  outline: 2px solid var(--ui-focus, var(--canvas-ui-accent));
+  outline-offset: -2px;
 }
-.canvas-node-resize-handle span::before{right:0;bottom:0;width:13px;height:2.5px}
-.canvas-node-resize-handle span::after{right:5px;bottom:3px;width:8px;height:2.5px}
-.canvas-card:hover>.canvas-node-resize-handle,.canvas-card.selected>.canvas-node-resize-handle,.canvas-card.active>.canvas-node-resize-handle,.canvas-card.node-resizing>.canvas-node-resize-handle{opacity:1}
-.canvas-node-resize-handle:hover,.canvas-node-resize-handle:focus-visible,.canvas-card.node-resizing>.canvas-node-resize-handle{background:#8e949c;color:#fff;outline:none}
-.canvas-card.is-prompt>.canvas-node-resize-handle,.canvas-card.is-info>.canvas-node-resize-handle{right:-2px;bottom:-2px;box-shadow:0 3px 10px rgba(15,23,42,.22)}
+.canvas-card.is-prompt > .canvas-node-resize-handle,
+.canvas-card.is-info > .canvas-node-resize-handle {
+  right: -2px;
+  bottom: -2px;
+}
 
 .canvas-card.is-prompt,.canvas-card.is-info,.canvas-card.is-video,.canvas-card.is-seedream-operation{font-size:var(--node-ui-font,12px)}
-.seedream-operation-body{gap:.833em;padding:1.167em}.seedream-operation-badge{font-size:.917em}.seedream-operation-status,.seedream-operation-label,.seedream-operation-foot,.seedream-operation-empty,.seedream-operation-error{font-size:.833em}.seedream-operation-prompt{font-size:1em}.seedream-operation-run{font-size:.917em}
+.seedream-operation-body{gap:.833em;padding:1.167em}.seedream-operation-badge{font-size:.917em}.seedream-operation-status,.seedream-operation-label,.seedream-operation-foot,.seedream-operation-empty,.seedream-operation-error{font-size:.833em}.seedream-operation-prompt{font-size:1em}
 .prompt-card-body{gap:.5em;padding:.667em .833em .833em}
 .prompt-card-head{gap:.667em;min-height:2em}
 .prompt-card-title{gap:.417em}
@@ -25723,9 +25524,6 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
 .prompt-card-ref-mini,.prompt-card-info-mini{font-size:.75em;padding:.3em .7em}
 .prompt-card-editor{min-height:3.333em;border-radius:1em}
 .prompt-card-ta{min-height:3.333em;border-radius:1em;padding:.667em .833em 1em;font-size:1em;line-height:1.45}
-.prompt-card-strip{align-items:stretch;min-height:3.5em;border-radius:1em;padding:.167em}
-.prompt-card-strip>.pc-dd{display:flex;flex:1 1 0;min-width:0}
-.prompt-card-strip>.pc-sep{width:max(1px,.083em);flex:0 0 max(1px,.083em);margin:.75em 0}
 .pc-chip{flex:1;min-width:0;min-height:100%;gap:.083em;padding:.5em .333em;border-radius:.833em;box-sizing:border-box;font-family:inherit;font-size:inherit;line-height:inherit}
 .pc-chip-val{display:flex;align-items:center;justify-content:center;min-height:1.333em;font-size:1em;line-height:1.15}
 .pc-chip-lab{font-size:.833em;line-height:1.1}
@@ -25738,15 +25536,6 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
 .pc-dd-ico{width:1.167em;height:1.167em;border-radius:.333em}
 .pc-dd-item-model{gap:.667em;padding:.75em .833em!important;border-radius:1em!important}
 .pc-dd-menu-model{min-width:15.667em;max-height:20em;padding:.5em}
-.prompt-card-refs{gap:.5em;min-height:2.833em;max-height:3.333em;padding:.25em .583em;border-radius:.833em}
-.prompt-card-refs-lab{font-size:.917em}
-.prompt-card-ref-thumb{flex-basis:2.667em;width:2.667em;height:2.667em;border-radius:.667em}
-.prompt-card-ref-idx{min-width:1.167em;height:1.167em;padding:0 .25em;border-radius:.5em;font-size:.75em;line-height:1.167em}
-.prompt-card-info-links{gap:.5em;min-height:2.5em;padding:.333em .583em;border-radius:.833em}
-.prompt-card-info-links-lab,.prompt-card-info-link strong{font-size:.833em}
-.prompt-card-info-link{gap:.417em;max-width:10em;height:1.833em;padding:0 .583em;border-radius:.583em}
-.prompt-card-gen{gap:.583em;height:3em;min-height:3em;flex-basis:3em;padding:0 1em;border-radius:1em;font-size:1.083em}
-.prompt-card-gen-copy b{font-size:1em}.prompt-card-gen-copy small{font-size:.692em}
 
 .info-card-body{gap:.667em;padding:.917em}
 .info-card-head{gap:.583em;min-height:2.167em}
@@ -25763,16 +25552,12 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
 .info-field-remove{width:1.667em;height:1.667em;border-radius:.5em;font-size:1.25em}
 .info-card-textarea{min-height:4.333em;padding:.667em .75em .333em;font-size:.917em}
 .info-card-editor.has-fields .info-card-textarea{flex-basis:2.833em;min-height:2.833em;padding-top:.583em}
-.info-field-actions{min-height:2.25em;padding:.25em .583em .333em;font-size:.75em}
-.info-field-add{height:2.333em;gap:.333em;padding:0 .667em;border-radius:.667em;font-size:1em}
 .info-card-foot{gap:.5em;min-height:1.333em;font-size:.75em}
 
 .canvas-video-head{height:2.667em;padding:0 .333em;gap:.583em}
 .canvas-video-drag{font-size:1.167em}.canvas-video-kind{height:2em;padding:0 .667em;font-size:.75em}
 .canvas-video-head strong{font-size:.917em}.canvas-video-head time{font-size:.75em}
 .canvas-card-video{top:0;height:100%}
-.canvas-video-window-play{top:50%;height:3.167em;padding:0 1.167em 0 .917em;gap:.583em;border-radius:.667em;font-size:.917em}
-.canvas-video-window-play svg{width:1.417em;height:1.417em}
 .canvas-video-uploading{right:.667em;top:.667em;height:1.667em;padding:0 .583em;font-size:.75em}
 .canvas-card .canvas-resolution-badge{font-size:var(--node-ui-label-font,10px)}
 .benefit-center{height:100%;overflow:auto;padding:28px 34px 110px;color:var(--tx);background:rgba(15,16,19,.28)}
@@ -25794,7 +25579,7 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
 @media(max-width:520px){.benefit-head h2{font-size:22px}.benefit-ledgers{grid-template-columns:1fr 1fr}.benefit-ledgers article{padding:14px}.benefit-ledgers article strong{font-size:20px}.invite-overview{grid-template-columns:1fr 1fr}.invite-overview div:last-child{grid-column:1/-1}}
 
 /* 订阅中心支付层：金额以 PayServer sched_price 为唯一展示值 */
-.payment-overlay{position:fixed;inset:0;z-index:10020;display:grid;place-items:center;padding:20px;background:rgba(4,5,8,.72);backdrop-filter:blur(14px)}
+.payment-overlay{position:fixed;inset:0;z-index:10020;display:grid;place-items:center;padding:20px;background:var(--wb-scrim-override,rgba(4,5,8,.72));backdrop-filter:blur(14px)}
 .payment-dialog{width:min(440px,100%);max-height:min(760px,calc(100dvh - 32px));overflow:auto;padding:22px;border:1px solid rgba(255,255,255,.12);border-radius:20px;background:#15171c;color:#f4f6fa;box-shadow:0 24px 80px rgba(0,0,0,.44);animation:payment-in .25s cubic-bezier(.16,1,.3,1)}
 .payment-dialog *{letter-spacing:0}.payment-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:18px}.payment-dialog-head span{font-size:11px;color:#8e96a6}.payment-dialog-head h2{margin:4px 0 0;font-size:20px}.payment-dialog-head>button{width:32px;height:32px;border:1px solid rgba(255,255,255,.1);border-radius:9px;background:#1d2027;color:#aeb5c2;font-size:20px;cursor:pointer}
 .payment-summary{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:16px;border:1px solid rgba(255,255,255,.08);border-radius:16px;background:#101217}.payment-summary span,.payment-summary small{font-size:12px;color:#8e96a6}.payment-summary strong{grid-row:1/3;grid-column:2;font-size:26px;color:#fff}.payment-summary small{grid-column:1}
@@ -25864,9 +25649,7 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
   --canvas-float-icon:color-mix(in srgb,var(--ui-text,#172033) 5%,transparent);
   --canvas-float-sep:color-mix(in srgb,var(--ui-border,#D7DDE6) 76%,transparent);
 }
-.infinite-cv{background-color:var(--canvas-ui-bg)!important;color:var(--canvas-ui-text);font-size:14px}
-.canvas-grid-bg{background-image:radial-gradient(circle,rgba(203,213,225,.26) 1.35px,transparent 1.5px);background-size:24px 24px}
-.light .canvas-grid-bg{background-image:radial-gradient(circle,rgba(51,65,85,.2) 1.25px,transparent 1.45px)}
+.infinite-cv{color:var(--canvas-ui-text);font-size:14px}
 .canvas-card.is-prompt,.canvas-card.is-info,.canvas-card.is-video,.canvas-card.is-seedream-operation{
   color:var(--canvas-ui-text);border-color:var(--canvas-ui-border-strong);font-family:inherit;
 }
@@ -25877,27 +25660,16 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
 .canvas-card .canvas-resolution-badge{font-family:inherit;font-weight:700;letter-spacing:0}
 
 /* Floating and inline control bars use one 40px visual rhythm. */
-.wc-toolbar-float,.canvas-hud,.canvas-multi-bar,.canvas-frame-head,.canvas-frame-draw-tools{
+.canvas-hud{
   border-color:var(--canvas-ui-border);background:var(--canvas-float-bg);color:var(--canvas-ui-text);box-shadow:0 12px 32px rgba(0,0,0,.3),inset 0 1px 0 rgba(255,255,255,.055);
 }
-.wc-toolbar-float{min-height:40px;padding:4px 6px;border-radius:12px;gap:3px}
-.wc-tool{min-width:52px;height:32px;padding:0 8px;border-radius:8px;color:var(--canvas-ui-text-soft);font-size:12px}
-.wc-tool-label{font-size:12px;font-weight:650}
-.wc-tool:hover,.wc-tool.on{background:var(--canvas-ui-accent-soft);color:#fff}
-.wc-tool.accent{color:#8eb2ff}
-.wc-tool.accent:hover{background:var(--canvas-ui-accent);color:#fff}
-.wc-tool.danger:hover{background:rgba(239,68,68,.18);color:#fecaca}
+
 .canvas-hud{min-height:40px;padding:4px 6px;border:1px solid var(--canvas-ui-border);border-radius:12px;gap:4px}
 .canvas-hud-btn,.canvas-grid-snap{height:30px;border-radius:8px;background:var(--canvas-float-icon);color:var(--canvas-ui-text-soft);font-size:12px}
 .canvas-hud-btn:hover,.canvas-grid-snap:hover{background:var(--canvas-ui-accent-soft);color:var(--canvas-ui-text)}
 .canvas-hud-zoom{font-size:12px;font-weight:700;color:var(--canvas-ui-text);font-variant-numeric:tabular-nums}
 .canvas-grid-snap.on{background:var(--canvas-ui-accent-soft);color:#9dbbff}
 .canvas-grid-snap.on .canvas-grid-snap-track{background:var(--canvas-ui-accent)}
-.canvas-multi-bar{min-height:40px;border-radius:12px;font-size:12px}
-.canvas-multi-bar-btn{min-height:30px;border-radius:8px;font-size:12px}
-.canvas-frame-head{min-height:40px;border-radius:10px 10px 0 0;font-size:12px}
-.canvas-frame-action,.canvas-frame-tool-switch button{min-height:30px;border-radius:8px;font-size:12px}
-.canvas-frame-action.primary{background:var(--canvas-ui-accent);color:#fff}
 
 /* Prompt and parameter controls inherit the resized node's type scale. */
 .prompt-card-badge,.info-card-badge,.canvas-video-kind{font-size:.846em;font-weight:700;letter-spacing:0}
@@ -25905,16 +25677,11 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
 .prompt-card-label-display,.prompt-card-label-input{flex-basis:6.769em;min-width:4.154em;max-width:11.846em;height:1.846em;padding:0 .462em;font:600 .846em/2.182 inherit}
 .prompt-card-rich-preview{padding:.667em .833em 1em;border-radius:1em;font-size:1em}
 .prompt-mention-chip{padding:.083em .25em;font-size:.917em}
-.prompt-card-output-switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:0 0 7.385em;height:2.154em;padding:.154em;border:1px solid var(--canvas-ui-border);border-radius:.615em;background:var(--canvas-ui-surface-soft);box-sizing:border-box}
-.prompt-card-output-switch button{min-width:0;padding:0 .615em;border:0;border-radius:.462em;background:transparent;color:var(--canvas-ui-muted);font-family:inherit;font-size:.846em;font-weight:650;line-height:2;cursor:pointer}
-.prompt-card-output-switch button:hover{color:var(--canvas-ui-text);background:var(--canvas-ui-surface-raised)}
-.prompt-card-output-switch button.active{background:var(--canvas-ui-accent);color:#fff;box-shadow:none}
 .prompt-card-ta,.info-card-title-input,.info-card-textarea,.seedream-operation-prompt,.seedream-edit-prompt{
-  border-color:var(--canvas-ui-border);background:var(--canvas-ui-surface-soft);color:var(--canvas-ui-text);font-family:inherit;font-size:1em;line-height:1.55;
+  border-color:var(--canvas-ui-border);background:var(--wb-card, var(--ui-surface));color:var(--ui-text);font-family:inherit;font-size:1em;line-height:1.55;
 }
 .prompt-card-ta::placeholder,.info-card-textarea::placeholder,.seedream-operation-prompt::placeholder,.seedream-edit-prompt::placeholder{color:var(--canvas-ui-muted)}
 .prompt-card-ta:focus,.info-card-title-input:focus,.info-card-textarea:focus,.seedream-operation-prompt:focus,.seedream-edit-prompt:focus{border-color:var(--canvas-ui-accent);box-shadow:0 0 0 2px rgba(37,99,235,.18)}
-.prompt-card-strip{min-height:3.385em;padding:.154em;border:1px solid var(--canvas-ui-border);border-radius:.769em;background:var(--canvas-ui-surface-soft)}
 .pc-chip{min-height:3.077em;border-radius:.615em;color:var(--canvas-ui-text-soft);font-family:inherit}
 .pc-chip:hover,.pc-dd.open>.pc-chip{background:var(--canvas-ui-surface-raised);color:var(--canvas-ui-text)}
 .pc-chip-val{font-size:1em;font-weight:700;color:var(--canvas-ui-text)}
@@ -25923,9 +25690,6 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
 .pc-dd-menu{border-color:var(--canvas-ui-border);background:var(--canvas-ui-surface);color:var(--canvas-ui-text);box-shadow:0 16px 42px rgba(0,0,0,.38)}
 .pc-dd-item{min-height:2.769em;border-radius:.615em;color:var(--canvas-ui-text-soft);font-size:.923em}
 .pc-dd-item:hover,.pc-dd-item.on{background:var(--canvas-ui-accent-soft);color:var(--canvas-ui-text)}
-.prompt-card-gen{min-height:3.077em;border-radius:.769em;background:var(--canvas-ui-accent);font-size:1em;font-weight:700;box-shadow:none}
-.prompt-card-gen-ico{font-size:.846em}
-.prompt-card-gen:hover{background:var(--canvas-ui-accent-hover)}
 
 /* Seedream uses the same system while keeping orange only for spatial emphasis. */
 .canvas-card.is-seedream-operation{border-color:var(--canvas-ui-border-strong);box-shadow:0 14px 34px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.04)}
@@ -25951,109 +25715,17 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
 .seedream-operation-resolution{min-height:2.667em;padding:.167em;border-radius:.667em;background:var(--canvas-ui-surface-soft)}
 .seedream-operation-resolution button{height:2.333em;min-width:3.167em;border-radius:.5em;color:var(--canvas-ui-muted);font:650 1em/1 inherit}
 .seedream-operation-resolution button.on{background:#4b5563;color:#fff}
-.seedream-operation-run,.seedream-edit-run{height:2.833em;border-radius:.667em;background:var(--canvas-ui-accent);font-size:.923em;font-weight:700}
-.seedream-operation-run:hover:not(:disabled),.seedream-edit-run:hover:not(:disabled){background:var(--canvas-ui-accent-hover)}
 .seedream-edit-addon{border-color:var(--canvas-ui-border-strong);background:var(--canvas-ui-surface);color:var(--canvas-ui-text);box-shadow:0 22px 58px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.05)}
-.seedream-edit-addon-kicker,.seedream-edit-selection-status,.seedream-edit-brush-tools label,.seedream-edit-addon-foot{color:var(--canvas-ui-muted)}
-.seedream-edit-mode-row button,.seedream-edit-brush-tools button{border-color:var(--canvas-ui-border);background:var(--canvas-ui-surface-raised);color:var(--canvas-ui-text-soft)}
-.seedream-edit-mode-row button.on,.seedream-edit-brush-tools button.on{border-color:var(--canvas-ui-accent);background:var(--canvas-ui-accent);color:#fff}
+.seedream-edit-addon-kicker{color:var(--canvas-ui-muted)}
 .seedream-edit-board{border-color:var(--canvas-ui-border-strong);background:var(--canvas-ui-bg)}
 .seedream-edit-board.active{border-color:var(--canvas-ui-accent);box-shadow:0 0 0 2px rgba(37,99,235,.2)}
 .seedream-edit-board.marked{border-color:var(--canvas-ui-warning)}
-
-.light .wc-tool:hover,.light .wc-tool.on,.light .wc-tool.accent:hover{color:var(--canvas-ui-accent)}
-.light .wc-tool.accent:hover{background:var(--canvas-ui-accent-soft)}
 .light .prompt-card-ta,.light .info-card-title-input,.light .info-card-textarea,.light .seedream-operation-prompt,.light .seedream-edit-prompt{background:var(--canvas-ui-surface-soft);color:var(--canvas-ui-text)}
 .light .seedream-compose-editor,.light .seedream-operation-refs{background:var(--canvas-ui-surface-raised)}
 .light .seedream-compose-head-tools select,.light .seedream-operation-frame-select{background:#fff;color:var(--canvas-ui-text)}
 .light .seedream-edit-addon{background:var(--canvas-ui-surface);color:var(--canvas-ui-text)}
 
-/* Canvas UI refinement: one dot layer, readable parameter states and stable floating panels. */
-.canvas-grid-bg,
-.light .canvas-grid-bg{
-  background-image:none!important;
-}
-.prompt-card-strip{
-  position:relative;
-  align-items:stretch;
-  min-height:3.692em;
-  overflow:visible;
-}
-.prompt-card-strip>.pc-dd{
-  flex:1 1 0;
-  min-width:0;
-}
-.prompt-card-strip .pc-chip{
-  min-height:3.385em;
-  padding:.462em .538em;
-}
-.prompt-card-strip .pc-chip-val,
-.prompt-card-strip .pc-chip-lab{
-  max-width:100%;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-}
-.prompt-card-strip .pc-chip-val{font-size:1em;line-height:1.2;font-variant-numeric:tabular-nums}
-.prompt-card-strip .pc-chip-lab{font-size:.769em;line-height:1.2;letter-spacing:0}
-.prompt-card-strip .pc-sep{margin:.692em 0}
-.prompt-card-strip .pc-dd-menu{
-  z-index:180;
-  max-width:min(21.538em,calc(100vw - 32px));
-  border-radius:.769em;
-}
-.prompt-card-strip .pc-dd-menu-model{
-  width:20em;
-  min-width:18.462em;
-  max-width:min(21.538em,calc(100vw - 32px));
-  max-height:22.154em;
-  padding:.538em;
-  overflow-x:hidden;
-}
-.prompt-card-strip .pc-dd-menu-model .pc-dd-item{
-  min-height:3.231em;
-  padding:.615em .769em!important;
-}
-.prompt-card-strip .pc-dd-menu-model .pc-dd-item>span{
-  min-width:0;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-}
-.prompt-card-strip .pc-dd-menu-model .pc-dd-item>.pc-dd-model-copy{
-  display:flex;
-  min-width:0;
-  flex-direction:column;
-  align-items:flex-start;
-  gap:.15em;
-  overflow:hidden;
-  text-overflow:clip;
-  white-space:normal;
-}
-.prompt-card-strip .pc-dd-model-copy strong,
-.prompt-card-strip .pc-dd-model-copy small{
-  max-width:100%;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-}
-.prompt-card-strip .pc-dd-model-copy strong{font-size:1em;line-height:1.2}
-.prompt-card-strip .pc-dd-model-copy small{color:var(--canvas-ui-muted);font-size:.78em;font-weight:500;line-height:1.15}
-.prompt-card-strip .pc-dd-model .pc-chip-ico{box-shadow:0 0 0 2px rgba(37,99,235,.24)}
-.prompt-card-strip .pc-dd-quality .pc-chip-val{color:#8b7cf6}
-.prompt-card-strip .pc-dd-ratio .pc-chip-val,
-.prompt-card-strip .pc-dd-ratio-follow .pc-chip-val{color:#8795ff}
-.prompt-card-strip .pc-dd-count .pc-chip-val{color:#e5e7eb}
-.prompt-card-strip .pc-dd-duration .pc-chip-val{color:#ff9a42}
-.prompt-card-strip .pc-dd-resolution .pc-chip-val{color:#4cc9f0}
-.prompt-card-strip .pc-dd-audio .pc-chip.on .pc-chip-val{color:#34d399}
-.light .prompt-card-strip .pc-dd-quality .pc-chip-val{color:#6d5bd0}
-.light .prompt-card-strip .pc-dd-ratio .pc-chip-val,
-.light .prompt-card-strip .pc-dd-ratio-follow .pc-chip-val{color:#4f5fd5}
-.light .prompt-card-strip .pc-dd-count .pc-chip-val{color:#334155}
-.light .prompt-card-strip .pc-dd-duration .pc-chip-val{color:#c75a00}
-.light .prompt-card-strip .pc-dd-resolution .pc-chip-val{color:#087ea4}
-.light .prompt-card-strip .pc-dd-audio .pc-chip.on .pc-chip-val{color:#078449}
+/* Canvas UI refinement: readable parameter states and stable floating panels. */
 
 .canvas-node-menu{
   width:248px;
@@ -26093,7 +25765,6 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
   white-space:nowrap;
 }
 .seedream-operation-resolution{flex:0 0 auto;min-width:max-content;max-width:100%}
-.seedream-operation-run{min-width:72px;max-width:100%;margin-right:0;white-space:nowrap;flex:0 0 auto}
 
 .pc-duration-menu{
   width:16.308em;
@@ -26114,7 +25785,6 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
 @media (max-width:720px){
   .canvas-node-menu{width:min(248px,calc(100% - 20px))}
   .canvas-context-menu{width:min(232px,calc(100% - 20px))}
-  .prompt-card-strip .pc-dd-menu-model{width:18.462em;min-width:16.923em}
   .pc-duration-menu{width:15.231em;min-width:15.231em}
 }
 .agent-slot-warning{align-self:center;max-width:250px;margin-right:6px;color:#d9a441;font-size:11px;line-height:1.3}.light .agent-slot-warning{color:#9a6700}
@@ -26355,10 +26025,11 @@ body.ln-scroll-locked{overflow:hidden}
   border:1px solid rgba(255,255,255,.88) !important;
   border-radius:50% !important;
   background:rgba(255,255,255,.48) !important;
-  box-shadow:0 0 0 1px rgba(255,255,255,.18),0 2px 9px rgba(0,0,0,.32),inset 0 0 0 2px rgba(255,255,255,.12) !important;
-  opacity:.34 !important;
-  transform:translate(-50%,-50%) scale(.86) !important;
-  transition:opacity .18s ease,transform .18s ease,box-shadow .18s ease !important;
+  box-shadow:0 0 0 3px rgba(255,255,255,.12),0 2px 11px rgba(0,0,0,.38),inset 0 0 0 2px rgba(255,255,255,.18) !important;
+  opacity:var(--canvas-port-opacity, 0) !important;
+  pointer-events:var(--canvas-port-events, none);
+  transform:translate(-50%,-50%) !important;
+  transition:opacity .15s ease !important;
 }
 .canvas-link-handle::before{
   content:'' !important;
@@ -26381,26 +26052,39 @@ body.ln-scroll-locked{overflow:hidden}
   animation:canvas-link-wave-inner 1.7s ease-in-out .18s infinite;
   pointer-events:none;
 }
-.canvas-link-handle.out{left:calc(100% + 12px) !important;right:auto !important;top:50% !important}
-.canvas-link-handle.in{left:-12px !important;right:auto !important;top:50% !important;background:rgba(255,255,255,.48) !important;box-shadow:0 0 0 1px rgba(255,255,255,.18),0 2px 9px rgba(0,0,0,.32),inset 0 0 0 2px rgba(255,255,255,.12) !important}
-.canvas-card:hover>.canvas-link-handle,
-.canvas-card.active>.canvas-link-handle,
-.canvas-card.selected>.canvas-link-handle,
-.canvas-card.link-source>.canvas-link-handle,
-.canvas-card.link-target>.canvas-link-handle,
-.canvas-card.dragging>.canvas-link-handle{
-  opacity:1 !important;
-  transform:translate(-50%,-50%) scale(1) !important;
-  box-shadow:0 0 0 3px rgba(255,255,255,.12),0 2px 11px rgba(0,0,0,.38),inset 0 0 0 2px rgba(255,255,255,.18) !important;
+.canvas-link-handle::before,
+.canvas-link-handle::after{
+  animation-play-state:var(--canvas-port-motion, paused) !important;
+}
+.canvas-link-handle.out{left:calc(100% + 12px) !important}
+.canvas-link-handle.in{left:-12px !important}
+.canvas-card:hover:not(.link-source, .link-target) > .canvas-link-handle,
+.canvas-card > .canvas-link-handle:focus-visible,
+.canvas-card.link-source > .canvas-link-handle.out,
+.canvas-card.link-target > .canvas-link-handle.in{
+  --canvas-port-opacity:1;
+  --canvas-port-events:auto;
+  --canvas-port-motion:running;
+}
+.canvas-link-handle:focus-visible{
+  outline:2px solid var(--ui-action);
+  outline-offset:3px;
+}
+@media (hover:none){
+  .canvas-card:is(.active, .selected) > .canvas-resolution-badge{opacity:1}
+  .canvas-card:is(.active, .selected):not(.link-source, .link-target) > .canvas-link-handle{
+    --canvas-port-opacity:1;
+    --canvas-port-events:auto;
+    --canvas-port-motion:running;
+  }
+}
+@media (prefers-reduced-motion:reduce){
+  .canvas-resolution-badge,.canvas-link-handle{transition:none !important}
+  .canvas-link-handle::before,.canvas-link-handle::after{animation:none !important}
 }
 @keyframes canvas-link-wave{0%,100%{transform:scale(.72);opacity:.38}50%{transform:scale(1.05);opacity:.92}}
 @keyframes canvas-link-wave-inner{0%,100%{transform:scale(.72);opacity:.35}50%{transform:scale(1.18);opacity:.8}}
 
-.canvas-node-resize-handle{opacity:0;transition:opacity .15s ease}
-.canvas-card:hover>.canvas-node-resize-handle,
-.canvas-card.selected>.canvas-node-resize-handle,
-.canvas-card.active>.canvas-node-resize-handle,
-.canvas-card.node-resizing>.canvas-node-resize-handle{opacity:1}
 /* 待上传占位：去图标、轻量化为单行 */
 .canvas-blank-upload-icon{display:none}
 
@@ -26460,9 +26144,7 @@ strong .ga-inst-pill.is-debug{color:#fbbf24;background:rgba(251,191,36,.12);bord
   position:absolute !important;
   left:10px !important;right:10px !important;top:9px !important;
   z-index:24 !important;
-  pointer-events:none;
 }
-.canvas-card.is-prompt .prompt-card-head > *{pointer-events:auto}
 .canvas-card.is-prompt .prompt-card-editor{
   position:absolute !important;
   inset:0 !important;
@@ -26478,80 +26160,10 @@ strong .ga-inst-pill.is-debug{color:#fbbf24;background:rgba(251,191,36,.12);bord
   padding:11px 12px 12px !important;
   box-sizing:border-box !important;
 }
-.canvas-card.is-prompt .prompt-card-controlbar{
-  position:absolute !important;
-  left:8px !important;right:8px !important;bottom:8px !important;
-  z-index:26 !important;
-  display:grid !important;
-  grid-template-columns:minmax(0,1fr) auto !important;
-  grid-template-rows:auto auto !important;
-  align-items:stretch !important;
-  gap:4px !important;
-  padding:4px !important;
-  border:1px solid rgba(15,23,42,.1) !important;
-  border-radius:11px !important;
-  background:rgba(255,255,255,.86) !important;
-  box-shadow:0 5px 16px rgba(15,23,42,.14),inset 0 1px 0 rgba(255,255,255,.9) !important;
-  backdrop-filter:blur(12px) saturate(125%) !important;
-  -webkit-backdrop-filter:blur(12px) saturate(125%) !important;
-}
-.canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip{
-  grid-column:1;grid-row:1;
-  width:auto !important;min-width:0 !important;
-  min-height:34px !important;padding:2px !important;
-  border-radius:8px !important;
-  background:rgba(248,250,252,.9) !important;
-  box-shadow:inset 0 0 0 1px rgba(15,23,42,.08) !important;
-}
-.canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip{
-  height:36px !important;min-height:36px !important;align-items:stretch !important;
-}
-.canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip > .pc-dd{height:36px !important;min-height:36px !important}
-.canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip{
-  height:32px !important;min-height:32px !important;padding:2px 3px !important;gap:1px !important;
-}
-.canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip-val{font-size:10px !important}
-.canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip-lab{font-size:8px !important}
-.canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-gen{
-  grid-column:2;grid-row:1;
-  width:auto !important;min-width:72px !important;height:36px !important;min-height:36px !important;
-  flex:0 0 auto !important;padding:0 10px !important;
-  border-radius:8px !important;box-shadow:0 4px 10px rgba(0,47,167,.2) !important;
-}
-
-.canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-refs,
-.canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-info-links{
-  grid-column:1/-1;grid-row:2;
-  min-width:0 !important;min-height:24px !important;max-height:28px !important;
-  padding:2px 5px !important;border-radius:7px !important;
-  overflow:hidden !important;
-}
-.canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-refs .prompt-card-refs-rail{gap:4px !important}
-.canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-refs .prompt-card-ref-thumb{width:22px !important;height:22px !important;flex-basis:22px !important;border-radius:5px !important}
-.canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-info-links{display:flex !important;overflow-x:auto !important}
-.canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-info-links + .prompt-card-gen{grid-row:1}
   .canvas-card.is-prompt .prompt-card-head{
     left:0 !important;right:0 !important;top:-30px !important;height:24px !important;
   }
   .canvas-card.is-prompt .prompt-card-editor{padding:8px !important}
-  .canvas-card.is-prompt .prompt-card-controlbar{grid-template-columns:86px minmax(0,1fr) 92px !important}
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch{
-    grid-column:1 !important;grid-row:1 !important;
-    width:86px !important;height:36px !important;min-height:36px !important;
-    padding:3px !important;border-radius:8px !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch button{
-    font-size:10px !important;line-height:1 !important;padding:0 4px !important;border-radius:6px !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip{grid-column:2 !important;grid-row:1 !important}
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-gen{
-    grid-column:3 !important;grid-row:1 !important;width:92px !important;min-width:92px !important;
-    padding:0 6px !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-gen .prompt-card-gen-copy{gap:3px !important}
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-gen .prompt-card-gen-copy small{max-width:38px;overflow:hidden;text-overflow:ellipsis}
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-refs,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-info-links{grid-row:auto !important}
 
   /* ── 提示词节点：底部控制条脱离卡片内容区，作为悬浮工具栏 ── */
   .canvas-card.is-prompt .prompt-card-head{
@@ -26565,281 +26177,30 @@ strong .ga-inst-pill.is-debug{color:#fbbf24;background:rgba(251,191,36,.12);bord
   .canvas-card.is-prompt .prompt-card-rich-preview{
     width:100% !important;height:100% !important;min-height:0 !important;padding:11px 12px !important;
   }
-  .canvas-card.is-prompt .prompt-card-controlbar{
-    position:absolute !important;
-    left:50% !important;right:auto !important;top:calc(100% + 8px) !important;bottom:auto !important;
-    transform:translateX(-50%) !important;
-    width:calc(100% + 16px) !important;max-width:calc(100vw - 24px) !important;
-    display:grid !important;
-    grid-template-columns:86px minmax(0,1fr) 92px !important;
-    grid-template-rows:36px auto !important;
-    align-items:stretch !important;gap:4px !important;padding:4px !important;
-    min-height:0 !important;height:auto !important;
-    border:1px solid rgba(15,23,42,.1) !important;border-radius:11px !important;
-    background:rgba(255,255,255,.9) !important;
-    box-shadow:0 8px 22px rgba(15,23,42,.2),inset 0 1px 0 rgba(255,255,255,.95) !important;
-    backdrop-filter:blur(14px) saturate(130%) !important;
-    -webkit-backdrop-filter:blur(14px) saturate(130%) !important;
-    overflow:visible !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch{
-    grid-column:1 !important;grid-row:1 !important;
-    width:86px !important;height:36px !important;min-height:36px !important;
-    flex:none !important;padding:3px !important;border-radius:8px !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch button{
-    min-width:0 !important;height:30px !important;padding:0 4px !important;
-    border:0 !important;border-radius:6px !important;font-size:10px !important;line-height:1 !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip{
-    grid-column:2 !important;grid-row:1 !important;
-    width:auto !important;height:36px !important;min-height:36px !important;
-    flex:1 1 auto !important;padding:2px !important;border-radius:8px !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip > .pc-dd{
-    height:32px !important;min-height:32px !important;flex:1 1 0 !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip{
-    width:100% !important;height:32px !important;min-height:32px !important;
-    padding:2px 3px !important;gap:1px !important;border-radius:6px !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip-val{font-size:10px !important}
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip-lab{font-size:8px !important}
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-gen{
-    grid-column:3 !important;grid-row:1 !important;
-    width:92px !important;min-width:92px !important;height:36px !important;min-height:36px !important;
-    flex:none !important;padding:0 6px !important;border-radius:8px !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-refs,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-info-links{
-    grid-column:1/-1 !important;grid-row:2 !important;
-    width:auto !important;min-width:0 !important;min-height:24px !important;max-height:28px !important;
-    padding:2px 5px !important;border-radius:7px !important;overflow:hidden !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-refs .prompt-card-ref-thumb{
-    width:22px !important;height:22px !important;flex-basis:22px !important;border-radius:5px !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-info-links{display:flex !important;overflow-x:auto !important}
-  .light .canvas-card.is-prompt .prompt-card-controlbar{background:rgba(255,255,255,.94) !important}
-  @media (max-width:760px){
-    .canvas-card.is-prompt .prompt-card-controlbar{grid-template-columns:78px minmax(0,1fr) 84px !important;width:calc(100% + 12px) !important;max-width:calc(100vw - 16px) !important}
-    .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch{width:78px !important}
-    .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-gen{width:84px !important;min-width:84px !important}
-  }
 
   .canvas-world.has-prompt-floating{z-index:21 !important}
 
   /* ── 控制条简化：长胶囊容器 + 内圆按钮 ── */
-  .canvas-card.is-prompt .prompt-card-controlbar{
-    grid-template-columns:86px minmax(0,1fr) 92px !important;
-    grid-template-rows:36px auto !important;
-    gap:4px !important;
-    padding:4px 6px !important;
-    border-radius:999px !important;
-    background:rgba(255,255,255,.92) !important;
-    box-shadow:0 8px 22px rgba(15,23,42,.2),inset 0 1px 0 rgba(255,255,255,.96) !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch{
-    width:86px !important;height:36px !important;min-height:36px !important;
-    padding:3px !important;border:0 !important;border-radius:999px !important;
-    background:rgba(15,23,42,.08) !important;box-shadow:none !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch button{
-    height:30px !important;min-height:30px !important;padding:0 5px !important;
-    border:0 !important;border-radius:999px !important;font-size:10px !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip{
-    width:auto !important;height:36px !important;min-height:36px !important;
-    padding:0 2px !important;gap:3px !important;border:0 !important;border-radius:999px !important;
-    background:transparent !important;box-shadow:none !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip > .pc-sep{display:none !important}
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip > .pc-dd{
-    height:36px !important;min-height:36px !important;flex:1 1 0 !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip{
-    width:100% !important;height:32px !important;min-height:32px !important;
-    padding:2px 5px !important;border:1px solid rgba(15,23,42,.08) !important;
-    border-radius:999px !important;background:rgba(15,23,42,.055) !important;
-    box-shadow:none !important;gap:1px !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip:hover,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-dd.open .pc-chip{
-    background:rgba(0,47,167,.1) !important;border-color:rgba(0,47,167,.22) !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip-val{
-    max-width:100% !important;font-size:10px !important;line-height:1.1 !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip-lab{
-    font-size:8px !important;line-height:1 !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-gen{
-    width:92px !important;min-width:92px !important;height:36px !important;min-height:36px !important;
-    padding:0 8px !important;border-radius:999px !important;box-shadow:none !important;
-    white-space:nowrap !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-ico{display:none !important}
-  .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy{
-    display:flex !important;align-items:baseline !important;flex-direction:row !important;
-    min-width:0 !important;white-space:nowrap !important;gap:3px !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy b,
-  .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy small{
-    white-space:nowrap !important;writing-mode:horizontal-tb !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy small{
-    max-width:40px;overflow:hidden;text-overflow:ellipsis;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-refs,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-info-links{
-    grid-column:1/-1 !important;grid-row:2 !important;
-    min-width:0 !important;min-height:24px !important;max-height:28px !important;
-    padding:2px 6px !important;border-radius:999px !important;overflow:hidden !important;
-    background:rgba(15,23,42,.045) !important;box-shadow:none !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-refs .prompt-card-ref-thumb{
-    width:22px !important;height:22px !important;flex-basis:22px !important;border-radius:999px !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-info-links{display:flex !important;overflow-x:auto !important}
-  .light .canvas-card.is-prompt .prompt-card-controlbar{background:rgba(255,255,255,.96) !important}
-  @media (max-width:760px){
-    .canvas-card.is-prompt .prompt-card-controlbar{grid-template-columns:78px minmax(0,1fr) 84px !important;width:calc(100% + 12px) !important;max-width:calc(100vw - 16px) !important}
-    .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch{width:78px !important}
-    .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-gen{width:84px !important;min-width:84px !important}
-  }
   /* 单行短文案：视觉只保留值，字段说明通过 title/aria-label 提供 */
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-chip{
-    flex-direction:row !important;
-    align-items:center !important;
-    justify-content:center !important;
-    gap:3px !important;
-    white-space:nowrap !important;
-    line-height:1 !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-chip-lab{display:none !important}
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-chip-val{
-    min-width:0 !important;
-    max-width:100% !important;
-    overflow:hidden !important;
-    text-overflow:ellipsis !important;
-    white-space:nowrap !important;
-    line-height:1 !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-chip-model .pc-chip-ico{
-    display:block !important;
-    width:14px !important;height:14px !important;
-    margin:0 !important;border-radius:50% !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-chip-model .pc-chip-val{
-    font-size:10px !important;font-weight:800 !important;letter-spacing:.02em !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-dd-model .pc-chip{
-    padding-left:4px !important;padding-right:4px !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-dd-quality .pc-chip-val{font-size:9px !important}
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-dd-count .pc-chip-val,
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-dd-resolution .pc-chip-val,
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-dd-ratio .pc-chip-val,
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-dd-duration .pc-chip-val{font-variant-numeric:tabular-nums}
-  .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy{
-    flex-direction:row !important;align-items:center !important;gap:4px !important;
-    white-space:nowrap !important;line-height:1 !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy b,
-  .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy small{
-    white-space:nowrap !important;writing-mode:horizontal-tb !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy small{
-    max-width:none !important;overflow:visible !important;text-overflow:clip !important;
-    font-size:9px !important;line-height:1 !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch button{
-    white-space:nowrap !important;writing-mode:horizontal-tb !important;
-  }
   /* ── 画布控制层单色规范：仅灰、灰白、白，状态用明度区分 ── */
-  .canvas-card.is-prompt .prompt-card-controlbar,
-  .wc-toolbar-float,
-  .canvas-hud,
-  .canvas-frame-head,
-  .canvas-frame-draw-tools{
+  .canvas-hud{
     background:rgba(255,255,255,.08) !important;
     border-color:rgba(255,255,255,.14) !important;
     color:#d7d9dd !important;
     box-shadow:0 0 0 1px rgba(255,255,255,.1),inset 0 1px 0 rgba(255,255,255,.08),0 8px 32px rgba(0,0,0,.2) !important;
   }
-  .canvas-card.is-prompt .prompt-card-output-switch,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-refs,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-info-links{
-    background:rgba(255,255,255,.055) !important;
-    border-color:rgba(255,255,255,.1) !important;
-    box-shadow:none !important;
-  }
-  .canvas-card.is-prompt .prompt-card-output-switch button,
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-chip,
   .canvas-hud-btn,
-  .canvas-grid-snap,
-  .canvas-frame-action,
-  .canvas-frame-draw-tools>button,
-  .canvas-frame-tool-switch button,
-  .wc-tool{
+  .canvas-grid-snap{
     background:rgba(255,255,255,.055) !important;
     border-color:rgba(255,255,255,.11) !important;
     color:#bfc3c9 !important;
   }
-  .canvas-card.is-prompt .prompt-card-output-switch button:hover,
-  .canvas-card.is-prompt .prompt-card-output-switch button.active,
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-chip:hover,
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-dd.open .pc-chip,
   .canvas-hud-btn:hover,
   .canvas-grid-snap:hover,
-  .canvas-grid-snap.on,
-  .canvas-frame-action:hover,
-  .canvas-frame-action.active,
-  .canvas-frame-draw-tools>button:hover,
-  .canvas-frame-draw-tools>button.active,
-  .canvas-frame-tool-switch button:hover,
-  .canvas-frame-tool-switch button.active,
-  .wc-tool:hover,
-  .wc-tool.on,
-  .wc-tool.accent:hover,
-  .wc-tool.danger:hover{
+  .canvas-grid-snap.on{
     background:rgba(255,255,255,.16) !important;
     border-color:rgba(255,255,255,.24) !important;
     color:#fff !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-chip-val,
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-chip-model-fallback,
-  .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy,
-  .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy b,
-  .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy small{
-    color:#eef0f2 !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-dd-quality .pc-chip-val,
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-dd-ratio .pc-chip-val,
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-dd-ratio-follow .pc-chip-val,
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-dd-count .pc-chip-val,
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-dd-duration .pc-chip-val,
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-dd-resolution .pc-chip-val,
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-dd-audio .pc-chip-val{
-    color:#d7d9dd !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar .pc-chip-model .pc-chip-ico{
-    filter:grayscale(1) brightness(1.35) contrast(.72) !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-gen,
-  .canvas-frame-action.primary,
-  .wc-tool.accent{
-    background:rgba(255,255,255,.14) !important;
-    border-color:rgba(255,255,255,.2) !important;
-    color:#fff !important;
-    box-shadow:none !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-gen:hover,
-  .canvas-frame-action.primary:hover,
-  .wc-tool.accent:hover{
-    background:rgba(255,255,255,.21) !important;
-    border-color:rgba(255,255,255,.3) !important;
   }
   .canvas-card.is-prompt .prompt-card-badge,
   .canvas-card.is-prompt .prompt-card-badge.video{
@@ -26848,211 +26209,40 @@ strong .ga-inst-pill.is-debug{color:#fbbf24;background:rgba(251,191,36,.12);bord
     color:#fff !important;
     box-shadow:0 2px 8px rgba(0,0,0,.18) !important;
   }
-  .canvas-blank-upload-icon,
-  .canvas-blank-upload button,
-  .canvas-video-window-play{
+  .canvas-blank-upload-icon{
     background:rgba(255,255,255,.1) !important;
     border-color:rgba(255,255,255,.18) !important;
     color:#eef0f2 !important;
   }
-  .canvas-blank-upload button:hover,
-  .canvas-video-window-play:hover,
-  .canvas-video-window-play:focus-visible{
-    background:rgba(255,255,255,.18) !important;
-    border-color:rgba(255,255,255,.28) !important;
-    color:#fff !important;
-  }
   .canvas-frame-resize{background:#8e949c !important;border-color:#eef0f2 !important}
-  .light .canvas-card.is-prompt .prompt-card-controlbar,
-  .light .wc-toolbar-float,
-  .light .canvas-hud,
-  .light .canvas-frame-head,
-  .light .canvas-frame-draw-tools{
+  .light .canvas-hud{
     background:rgba(15,23,42,.07) !important;
     border-color:rgba(15,23,42,.14) !important;
     color:#47505b !important;
     box-shadow:0 0 0 1px rgba(15,23,42,.05),inset 0 1px 0 rgba(255,255,255,.7),0 8px 24px rgba(15,23,42,.12) !important;
   }
-  .light .canvas-card.is-prompt .prompt-card-output-switch,
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip,
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-refs,
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-info-links,
-  .light .canvas-card.is-prompt .prompt-card-output-switch button,
-  .light .canvas-card.is-prompt .prompt-card-controlbar .pc-chip,
   .light .canvas-hud-btn,
-  .light .canvas-grid-snap,
-  .light .canvas-frame-action,
-  .light .canvas-frame-draw-tools>button,
-  .light .canvas-frame-tool-switch button,
-  .light .wc-tool{
+  .light .canvas-grid-snap{
     background:rgba(15,23,42,.055) !important;
     border-color:rgba(15,23,42,.12) !important;
     color:#4b535d !important;
   }
-  .light .canvas-card.is-prompt .prompt-card-output-switch button.active,
-  .light .canvas-card.is-prompt .prompt-card-controlbar .pc-chip:hover,
-  .light .canvas-card.is-prompt .prompt-card-controlbar .pc-dd.open .pc-chip,
   .light .canvas-hud-btn:hover,
-  .light .canvas-grid-snap.on,
-  .light .canvas-frame-action:hover,
-  .light .canvas-frame-action.active,
-  .light .canvas-frame-draw-tools>button:hover,
-  .light .canvas-frame-draw-tools>button.active,
-  .light .canvas-frame-tool-switch button:hover,
-  .light .canvas-frame-tool-switch button.active,
-  .light .wc-tool:hover,
-  .light .wc-tool.on,
-  .light .wc-tool.accent:hover,
-  .light .wc-tool.danger:hover{
+  .light .canvas-grid-snap.on{
     background:rgba(15,23,42,.14) !important;
     border-color:rgba(15,23,42,.22) !important;
     color:#1f252c !important;
   }
-  .light .canvas-card.is-prompt .prompt-card-controlbar .pc-chip-val,
-  .light .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy,
-  .light .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy b,
-  .light .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy small{
-    color:#343a42 !important;
-  }
   .canvas-grid-snap.on .canvas-grid-snap-track{background:#8e949c !important}
   .canvas-grid-snap.on .canvas-grid-snap-track i{background:#fff !important}
-  .canvas-frame-width input{accent-color:#8e949c !important}
   .canvas-blank-upload small{color:#aeb3ba !important}
   .canvas-media-upload-error{border-color:rgba(255,255,255,.18) !important;background:rgba(255,255,255,.08) !important;color:#c8ccd1 !important}
   .canvas-media-upload-error:hover{border-color:rgba(255,255,255,.28) !important;background:rgba(255,255,255,.16) !important;color:#fff !important}
   /* 覆盖旧的高优先级深色底，确保控制条实际渲染只用白色透明灰阶 */
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch{
-    background:rgba(255,255,255,.055) !important;
-    border-color:rgba(255,255,255,.1) !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip{
-    background:rgba(255,255,255,.055) !important;
-    border-color:rgba(255,255,255,.11) !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip:hover,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-dd.open .pc-chip{
-    background:rgba(255,255,255,.16) !important;
-    border-color:rgba(255,255,255,.24) !important;
-  }
   /* 边缘严格对齐：悬浮栏与提示词卡外框同宽同左边线 */
-  .canvas-card.is-prompt .prompt-card-controlbar{
-    left:-1px !important;
-    right:auto !important;
-    width:calc(100% + 2px) !important;
-    max-width:none !important;
-    transform:none !important;
-    box-sizing:border-box !important;
-  }
   /* ── 控制条单层结构：仅保留外层容器底色，内部组不再套背景 ── */
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-refs,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-info-links{
-    background:transparent !important;
-    border:0 !important;
-    box-shadow:none !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch button,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip{
-    background:rgba(255,255,255,.14) !important;
-    border:1px solid rgba(255,255,255,.22) !important;
-    box-shadow:none !important;
-    color:#f0f3f8 !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch button:hover,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch button.active,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip:hover,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-dd.open .pc-chip{
-    background:rgba(255,255,255,.26) !important;
-    border-color:rgba(255,255,255,.36) !important;
-    box-shadow:none !important;
-    color:#fff !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-gen{
-    background:rgba(255,255,255,.24) !important;
-    border:1px solid rgba(255,255,255,.32) !important;
-    box-shadow:none !important;
-    color:#fff !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-gen:hover{
-    background:rgba(255,255,255,.32) !important;
-    border-color:rgba(255,255,255,.4) !important;
-    box-shadow:none !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-refs .prompt-card-ref-thumb{
-    border:1px solid rgba(255,255,255,.14) !important;
-    box-shadow:none !important;
-  }
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch,
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip,
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-refs,
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-info-links{
-    background:transparent !important;border:0 !important;box-shadow:none !important;
-  }
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch button,
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip{
-    background:rgba(15,23,42,.07) !important;border-color:rgba(15,23,42,.13) !important;box-shadow:none !important;color:#4b535d !important;
-  }
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch button:hover,
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch button.active,
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip:hover,
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-dd.open .pc-chip{
-    background:rgba(15,23,42,.16) !important;border-color:rgba(15,23,42,.24) !important;box-shadow:none !important;color:#1f252c !important;
-  }
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-gen{background:rgba(15,23,42,.14) !important;border-color:rgba(15,23,42,.2) !important;box-shadow:none !important;color:#1f252c !important}
 
   /* ── 对齐修正：去掉空网格行占位；控件统一高度垂直居中；图片/视频为切换器 ── */
-  .canvas-card.is-prompt .prompt-card-controlbar{
-    grid-template-rows:36px !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch{
-    background:rgba(255,255,255,.12) !important;
-    border:1px solid rgba(255,255,255,.22) !important;
-    box-shadow:none !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch button{
-    background:transparent !important;
-    border:0 !important;
-    box-shadow:none !important;
-    height:28px !important;
-    min-height:28px !important;
-    color:#dfe4ec !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch button.active{
-    background:rgba(255,255,255,.26) !important;
-    border:0 !important;
-    box-shadow:none !important;
-    color:#fff !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip{
-    height:36px !important;
-    min-height:36px !important;
-    background:rgba(255,255,255,.14) !important;
-    border:1px solid rgba(255,255,255,.22) !important;
-    box-shadow:none !important;
-  }
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch{
-    background:rgba(15,23,42,.07) !important;
-    border-color:rgba(15,23,42,.13) !important;
-    box-shadow:none !important;
-  }
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch button{
-    background:transparent !important;
-    border:0 !important;
-    box-shadow:none !important;
-    color:#4b535d !important;
-  }
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch button.active{
-    background:rgba(15,23,42,.16) !important;
-    border:0 !important;
-    box-shadow:none !important;
-    color:#1f252c !important;
-  }
-  .light .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip{
-    background:rgba(15,23,42,.07) !important;
-    border-color:rgba(15,23,42,.13) !important;
-    box-shadow:none !important;
-  }
 
   /* ── 浪浪输入区：桌面左右各内收 10%，手机保留固定安全边距 ── */
   .ga-panel .chat-embed{padding-bottom:0 !important}
@@ -27087,6 +26277,10 @@ strong .ga-inst-pill.is-debug{color:#fbbf24;background:rgba(251,191,36,.12);bord
     min-height:0 !important;
   }
   .ga-panel .assistant-preset-copy{padding:0 18px !important;gap:4px !important}
+  .assistant-preset-copy strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+  .assistant-preset-status{margin:6px 3px;color:var(--td);font-size:12px;line-height:1.5}
+  .assistant-session-presets-head button[aria-disabled="true"]{opacity:.6;cursor:wait}
+  .assistant-session-presets button:focus-visible{outline:2px solid var(--ui-focus-ring,var(--ui-action,#2563EB));outline-offset:-2px}
 
   /* ── 顶栏自定义头像与资料弹层 ── */
   .topbar-av{overflow:hidden;flex:none}
@@ -27129,10 +26323,10 @@ strong .ga-inst-pill.is-debug{color:#fbbf24;background:rgba(251,191,36,.12);bord
     z-index:10015;display:flex;align-items:flex-start;justify-content:flex-start;
     pointer-events:none;
   }
-  .assistant-asset-float.open{pointer-events:auto}
+  .assistant-asset-float.open .shared-asset-library{pointer-events:auto}
   .assistant-asset-float .shared-asset-library{
-    width:min(400px,52vw);
-    max-height:100%;
+    width:100%;min-width:0;
+    max-height:var(--dock-float-height,calc(100dvh - 80px));
     overflow:hidden;
     border-radius:16px;
     background:rgba(24,28,30,.92);
@@ -27245,33 +26439,6 @@ strong .ga-inst-pill.is-debug{color:#fbbf24;background:rgba(251,191,36,.12);bord
   }
 
   /* 最终控制条对比度覆盖：只改颜色，不改尺寸与布局 */
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip{
-    background:rgba(255,255,255,.2) !important;
-    border-color:rgba(255,255,255,.3) !important;
-    color:#f7f8fa !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch button{
-    background:transparent !important;
-    border:0 !important;
-    color:#eef1f5 !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-output-switch button.active,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-chip:hover,
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-strip .pc-dd.open .pc-chip{
-    background:rgba(255,255,255,.32) !important;
-    border-color:rgba(255,255,255,.42) !important;
-    color:#fff !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-gen{
-    background:rgba(255,255,255,.28) !important;
-    border-color:rgba(255,255,255,.36) !important;
-    color:#fff !important;
-  }
-  .canvas-card.is-prompt .prompt-card-controlbar > .prompt-card-gen:hover{
-    background:rgba(255,255,255,.36) !important;
-    border-color:rgba(255,255,255,.46) !important;
-  }
   /* 提示词默认是节点预览：单击不抢焦点，双击后才进入文本编辑 */
   .canvas-card.is-prompt .prompt-card-ta.is-readonly{
     pointer-events:none !important;
@@ -27537,11 +26704,7 @@ strong .ga-inst-pill.is-debug{color:#fbbf24;background:rgba(251,191,36,.12);bord
    /* ── 画布排版最终修正：中文字体与紧凑屏规则统一 ── */
    .app-shell .infinite-cv,
    .app-shell .infinite-cv .canvas-card,
-   .app-shell .infinite-cv .wc-toolbar-float,
-   .app-shell .infinite-cv .canvas-hud,
-   .app-shell .infinite-cv .canvas-multi-bar,
-   .app-shell .infinite-cv .canvas-frame-head,
-   .app-shell .infinite-cv .canvas-frame-draw-tools{
+   .app-shell .infinite-cv .canvas-hud{
      --canvas-readable-font:"Barlow","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC","Segoe UI",system-ui,sans-serif;
      font-family:var(--canvas-readable-font) !important;
      font-synthesis:none;
@@ -27552,10 +26715,7 @@ strong .ga-inst-pill.is-debug{color:#fbbf24;background:rgba(251,191,36,.12);bord
    .app-shell .infinite-cv .canvas-blank-upload,
    .app-shell .infinite-cv .canvas-blank-upload strong,
    .app-shell .infinite-cv .canvas-blank-upload small,
-   .app-shell .infinite-cv .canvas-blank-upload button,
-   .app-shell .infinite-cv .wc-tool-label,
-   .app-shell .infinite-cv .canvas-hud,
-   .app-shell .infinite-cv .canvas-frame-head{
+   .app-shell .infinite-cv .canvas-hud{
      font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC","Segoe UI",system-ui,sans-serif !important;
    }
    .app-shell .infinite-cv .prompt-card-label-display,
@@ -27563,27 +26723,6 @@ strong .ga-inst-pill.is-debug{color:#fbbf24;background:rgba(251,191,36,.12);bord
      font-size:13px !important;
      line-height:24px !important;
      font-weight:650 !important;
-   }
-   .app-shell .infinite-cv .prompt-card-controlbar .pc-chip-val{
-     font-size:12px !important;
-     line-height:1.15 !important;
-     font-weight:650 !important;
-   }
-   .app-shell .infinite-cv .prompt-card-controlbar .pc-dd-quality .pc-chip-val{
-     font-size:11px !important;
-   }
-   .app-shell .infinite-cv .prompt-card-controlbar .prompt-card-output-switch button{
-     font-size:12px !important;
-     line-height:1 !important;
-     font-weight:650 !important;
-   }
-   .app-shell .infinite-cv .prompt-card-controlbar .prompt-card-gen-copy b{
-     font-size:13px !important;
-     font-weight:750 !important;
-   }
-   .app-shell .infinite-cv .prompt-card-controlbar .prompt-card-gen-copy small{
-     font-size:11px !important;
-     font-weight:600 !important;
    }
    .app-shell .infinite-cv .canvas-blank-upload{
      gap:10px;
@@ -27600,221 +26739,17 @@ strong .ga-inst-pill.is-debug{color:#fbbf24;background:rgba(251,191,36,.12);bord
      font-size:11px !important;
      line-height:1.35 !important;
    }
-   .app-shell .infinite-cv .canvas-blank-upload button{
-     min-height:30px;
-     font-size:12px !important;
-     line-height:1 !important;
-     font-weight:700 !important;
-     white-space:nowrap;
-   }
-   /* 控制条旧规则使用了更高选择器优先级，数值与中文按钮在这里统一收口。 */
-   .app-shell .infinite-cv .canvas-card.is-prompt .prompt-card-controlbar .pc-chip-val,
-   .app-shell .infinite-cv .canvas-card.is-prompt .prompt-card-controlbar .pc-chip-lab,
-   .app-shell .infinite-cv .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-output-switch button,
-   .app-shell .infinite-cv .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy,
-   .app-shell .infinite-cv .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy b,
-   .app-shell .infinite-cv .canvas-card.is-prompt .prompt-card-controlbar .prompt-card-gen-copy small{
-     font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC","Segoe UI",system-ui,sans-serif !important;
-   }
-   .app-shell .infinite-cv .canvas-card.is-prompt .prompt-card-controlbar .pc-chip-val{
-     font-size:12px !important;
-     line-height:1.15 !important;
-     font-weight:650 !important;
-   }
-   .app-shell .infinite-cv .canvas-card.is-prompt .prompt-card-controlbar .pc-dd-quality .pc-chip-val{
-     font-size:11px !important;
-   }
-   .app-shell.light .infinite-cv .canvas-blank-upload button{
-     background:rgba(15,23,42,.07) !important;
-     border-color:rgba(15,23,42,.16) !important;
-     color:#1D4ED8 !important;
-   }
-   .app-shell.light .infinite-cv .canvas-blank-upload button:hover,
-   .app-shell.light .infinite-cv .canvas-blank-upload button:focus-visible{
-     background:rgba(15,23,42,.14) !important;
-     border-color:rgba(15,23,42,.28) !important;
-     color:#172033 !important;
-   }
 
     .app-shell.light .infinite-cv .canvas-card.is-prompt .prompt-card-badge{
       color:#2563EB !important;
     }
 
-      .canvas-card.is-prompt .prompt-card-reference-orb{
-        position:absolute !important;
-        z-index:27 !important;
-        left:50% !important;
-        right:auto !important;
-        transform:translateX(-50%) !important;
-        top:calc(100% + 58px) !important;
-        display:flex !important;
-        align-items:center !important;
-        gap:6px !important;
-        max-width:calc(100vw - 32px) !important;
-        min-height:32px !important;
-        padding:4px 9px !important;
-        box-sizing:border-box !important;
-        border:1px solid rgba(15,23,42,.1) !important;
-        border-radius:999px !important;
-        background:rgba(255,255,255,.92) !important;
-        box-shadow:0 4px 14px rgba(15,23,42,.14),inset 0 1px 0 rgba(255,255,255,.9) !important;
-        backdrop-filter:blur(10px) saturate(125%) !important;
-        -webkit-backdrop-filter:blur(10px) saturate(125%) !important;
-      }
-      .canvas-card.is-prompt .prompt-card-reference-orb .prompt-card-refs-lab{
-        flex:0 0 auto !important;
-        color:rgba(15,23,42,.48) !important;
-        font-size:10px !important;
-        font-weight:650 !important;
-        line-height:1 !important;
-      }
-      .canvas-card.is-prompt .prompt-card-reference-orb .prompt-card-refs-rail{
-        display:flex !important;
-        align-items:center !important;
-        gap:5px !important;
-        min-width:0 !important;
-        max-width:calc(100vw - 90px) !important;
-        overflow-x:auto !important;
-        overflow-y:hidden !important;
-        scrollbar-width:none !important;
-      }
-      .canvas-card.is-prompt .prompt-card-reference-orb .prompt-card-refs-rail::-webkit-scrollbar{display:none}
-      .canvas-card.is-prompt .prompt-card-reference-orb .prompt-card-ref-thumb{
-        position:relative !important;
-        flex:0 0 24px !important;
-        width:24px !important;
-        height:24px !important;
-        border-radius:50% !important;
-        overflow:hidden !important;
-        cursor:pointer !important;
-        touch-action:manipulation;
-      }
-      .canvas-card.is-prompt .prompt-card-reference-orb .prompt-card-ref-idx{
-        left:auto !important;
-        right:0 !important;
-        bottom:0 !important;
-        min-width:11px !important;
-        height:11px !important;
-        padding:0 2px !important;
-        border-radius:50% !important;
-        font-size:7px !important;
-        line-height:11px !important;
-      }
-      .canvas-card.is-prompt .prompt-card-reference-orb .prompt-card-ref-thumb:focus-visible{
-        outline:2px solid var(--ui-action,#2563EB) !important;
-        outline-offset:2px !important;
-      }
-      .canvas-card.is-prompt .prompt-card-reference-orb .prompt-card-ref-thumb.video{background:#353b44 !important}
-      .light .canvas-card.is-prompt .prompt-card-reference-orb{
-        border-color:rgba(15,23,42,.12) !important;
-        background:rgba(255,255,255,.96) !important;
-      }
-
-      /* ── 选中态收纳：控制条/参考图条未选中时收起，选中后展开 ── */
-      .canvas-card.is-prompt .prompt-card-controlbar,
-      .canvas-card.is-prompt .prompt-card-reference-orb{
-        opacity:0 !important;
-        visibility:hidden !important;
-        pointer-events:none !important;
-        transition:opacity .16s ease,visibility .16s ease !important;
-      }
-      .canvas-card.is-prompt.selected .prompt-card-controlbar,
-      .canvas-card.is-prompt.selected .prompt-card-reference-orb,
-      .canvas-card.is-prompt.prompt-dd-open .prompt-card-controlbar,
-      .canvas-card.is-prompt.prompt-mention-open .prompt-card-controlbar,
-      .canvas-card.is-prompt.ai-edit-open .prompt-card-controlbar{
-        opacity:1 !important;
-        visibility:visible !important;
-        pointer-events:auto !important;
-      }
-
-      /* 提示词卡生成参数：五项收纳为一个入口，面板内连续配置。 */
-      .canvas-card.is-prompt .prompt-card-strip.prompt-params-collapse{
-        position:relative !important;
-        display:flex !important;
-        align-items:stretch !important;
-        overflow:visible !important;
-      }
       .infinite-cv:has(.canvas-card.is-prompt.prompt-dd-open) .canvas-world{
         z-index:320 !important;
       }
       .canvas-card.is-prompt.prompt-dd-open{
         z-index:200 !important;
       }
-      .canvas-card.is-prompt.prompt-dd-open .prompt-card-controlbar{
-        z-index:280 !important;
-      }
-      .canvas-card.is-prompt.prompt-dd-open .prompt-card-strip.prompt-params-collapse{
-        z-index:300 !important;
-      }
-      .canvas-card.is-prompt .prompt-params-collapse > .pc-dd-params{
-        position:relative !important;
-        width:100% !important;
-        height:36px !important;
-        min-height:36px !important;
-        flex:1 1 auto !important;
-      }
-      .canvas-card.is-prompt .prompt-params-collapse .pc-params-trigger{
-        width:100% !important;
-        height:36px !important;
-        min-height:36px !important;
-        display:flex !important;
-        flex-direction:row !important;
-        align-items:center !important;
-        justify-content:center !important;
-        gap:7px !important;
-        padding:0 10px !important;
-        overflow:visible !important;
-        text-align:center !important;
-        white-space:nowrap !important;
-        font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC","Segoe UI",system-ui,sans-serif !important;
-      }
-      .pc-params-icon{position:relative;display:block;flex:0 0 16px;width:16px;height:14px;color:currentColor;opacity:.76}
-      .pc-params-icon i{position:absolute;left:1px;right:1px;height:1px;border-radius:1px;background:currentColor}
-      .pc-params-icon i:nth-child(1){top:2px}
-      .pc-params-icon i:nth-child(2){top:7px}
-      .pc-params-icon i:nth-child(3){top:12px}
-      .pc-params-icon i::after{content:'';position:absolute;top:-2px;width:5px;height:5px;border:1px solid currentColor;border-radius:50%;background:inherit}
-      .pc-params-icon i:nth-child(1)::after{left:2px}
-      .pc-params-icon i:nth-child(2)::after{right:1px}
-      .pc-params-icon i:nth-child(3)::after{left:6px}
-      .pc-params-trigger-copy{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:6px;min-width:0;max-width:calc(100% - 44px);flex:0 1 auto;overflow:visible}
-      .pc-params-trigger-copy strong{font-size:11px;font-weight:750;line-height:1.35;color:inherit}
-      .pc-params-trigger-copy small{display:block;min-width:0;padding:1px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;font-weight:600;line-height:1.35;color:inherit;opacity:.62}
-      .pc-params-chevron{flex:0 0 7px;width:7px;height:7px;margin-left:0;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:translateY(-2px) rotate(45deg);opacity:.62;transition:transform .16s ease}
-      .pc-dd-params.open .pc-params-chevron{transform:translateY(1px) rotate(225deg)}
-
-      .canvas-card.is-prompt .prompt-card-strip .pc-params-menu{
-        position:absolute !important;
-        left:calc(50% + 100px) !important;
-        right:auto !important;
-        top:auto !important;
-        bottom:calc(100% + 8px) !important;
-        z-index:240 !important;
-        width:330px !important;
-        min-width:300px !important;
-        max-width:min(350px,calc(100vw - 28px)) !important;
-        max-height:min(480px,calc(100vh - 104px)) !important;
-        transform:translateX(-50%) !important;
-        display:grid !important;
-        grid-template-columns:1fr !important;
-        gap:0 !important;
-        padding:7px !important;
-        overflow-x:hidden !important;
-        overflow-y:auto !important;
-        border:1px solid rgba(255,255,255,.14) !important;
-        border-radius:12px !important;
-        background:rgba(25,28,34,.98) !important;
-        color:#f5f7fb !important;
-        box-shadow:0 18px 42px rgba(0,0,0,.34),inset 0 1px 0 rgba(255,255,255,.07) !important;
-        backdrop-filter:blur(20px) saturate(125%) !important;
-        -webkit-backdrop-filter:blur(20px) saturate(125%) !important;
-        font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC","Segoe UI",system-ui,sans-serif !important;
-        font-synthesis:none;
-        text-rendering:optimizeLegibility;
-        letter-spacing:0;
-      }
-      .pc-params-menu button,.pc-params-menu input{font-family:inherit !important;letter-spacing:0}
       .pc-params-head{display:flex;align-items:center;justify-content:space-between;min-height:30px;padding:0 3px 5px 7px}
       .pc-params-head strong{font-size:13px;font-weight:700;line-height:1.25;letter-spacing:0;color:#fff}
       .pc-params-head button{display:grid;place-items:center;width:25px;height:25px;padding:0;border:0;border-radius:6px;background:transparent;color:rgba(255,255,255,.54);font-family:inherit;font-size:18px;font-weight:400;line-height:1;cursor:pointer}
@@ -27834,27 +26769,20 @@ strong .ga-inst-pill.is-debug{color:#fbbf24;background:rgba(251,191,36,.12);bord
       .pc-param-duration{display:grid;grid-template-columns:32px minmax(0,1fr);align-items:center;gap:8px;min-width:0}
       .pc-param-duration strong{color:#fff;font-size:11px;font-weight:650;text-align:right;font-variant-numeric:tabular-nums}
       .pc-param-duration .pc-duration-range{width:100%;min-width:0;margin:0}
-
-      .light .canvas-card.is-prompt .prompt-card-strip .pc-params-menu{
-        border-color:rgba(15,23,42,.12) !important;
-        background:rgba(255,255,255,.98) !important;
-        color:#172033 !important;
-        box-shadow:0 18px 42px rgba(15,23,42,.18),inset 0 1px 0 #fff !important;
-      }
-      .light .pc-params-head strong{color:#172033}
-      .light .pc-params-head button{color:#64748b}
-      .light .pc-params-head button:hover{background:rgba(15,23,42,.07);color:#172033}
-      .light .pc-param-group{border-top-color:rgba(15,23,42,.08)}
-      .light .pc-param-label,.light .pc-param-empty,.light .pc-param-follow{color:#7a8798}
-      .light .pc-param-options button{border-color:rgba(15,23,42,.1);background:rgba(15,23,42,.045);color:#526072}
-      .light .pc-param-options button:hover{border-color:rgba(15,23,42,.2);background:rgba(15,23,42,.08);color:#172033}
-      .light .pc-param-options button.on{border-color:rgba(37,99,235,.42);background:rgba(37,99,235,.12);color:#1d4ed8}
-      .light .pc-param-duration strong{color:#172033}
+      html[data-theme="light"] .pc-params-head strong{color:#172033}
+      html[data-theme="light"] .pc-params-head button{color:#64748b}
+      html[data-theme="light"] .pc-params-head button:hover{background:rgba(15,23,42,.07);color:#172033}
+      html[data-theme="light"] .pc-param-group{border-top-color:rgba(15,23,42,.08)}
+      html[data-theme="light"] .pc-param-label,.light .pc-param-empty,.light .pc-param-follow{color:#7a8798}
+      html[data-theme="light"] .pc-param-options button{border-color:rgba(15,23,42,.1);background:rgba(15,23,42,.045);color:#526072}
+      html[data-theme="light"] .pc-param-options button:hover{border-color:rgba(15,23,42,.2);background:rgba(15,23,42,.08);color:#172033}
+      html[data-theme="light"] .pc-param-options button.on{border-color:rgba(37,99,235,.42);background:rgba(37,99,235,.12);color:#1d4ed8}
+      html[data-theme="light"] .pc-param-duration strong{color:#172033}
 
       @media (max-width:760px){
-        .canvas-card.is-prompt .prompt-card-strip .pc-params-menu{left:50% !important;width:330px !important;min-width:286px !important;max-width:calc(100vw - 18px) !important}
         .pc-param-model-options{grid-template-columns:1fr}
-        .pc-params-trigger-copy{grid-template-columns:auto minmax(0,1fr);gap:4px}
       }
 </style>
 <style src="../styles/lalang-deeix-chat.css"></style>
+<style src="../styles/prompt-card-controls.css"></style>
+<style src="../styles/canvas-node-bars.css"></style>

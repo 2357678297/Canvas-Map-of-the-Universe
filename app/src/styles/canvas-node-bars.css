@@ -1,0 +1,238 @@
+/* Canvas node chrome. Keep geometry and state colors here; node kinds only choose actions. */
+.app-shell .infinite-cv {
+  --node-bar-height: 32px;
+  --node-bar-icon-width: 44px;
+  --node-bar-icon-size: 18px;
+  --node-bar-radius: 999px;
+  --node-bar-gap: 4px;
+  --node-bar-pad: 8px;
+  --node-bar-fg: var(--ui-text, var(--canvas-float-text));
+  --node-bar-muted: var(--ui-text-soft, var(--canvas-ui-text-soft));
+  --node-bar-border: var(--wb-float-border, var(--canvas-float-border));
+  --node-bar-tint: var(--wb-float-bg, var(--canvas-float-bg));
+  --node-bar-opaque: var(--ui-surface, var(--canvas-ui-surface));
+  --node-bar-surface: linear-gradient(var(--node-bar-tint), var(--node-bar-tint)), var(--node-bar-opaque);
+  --node-bar-chip: color-mix(in srgb, var(--node-bar-fg) 6%, transparent);
+  --node-bar-selected: color-mix(in srgb, var(--node-bar-fg) 9%, var(--wb-selected, transparent));
+  --node-bar-hover: color-mix(in srgb, var(--node-bar-fg) 13%, var(--wb-hover, transparent));
+  --node-bar-focus: var(--ui-focus, var(--canvas-ui-accent));
+  --node-bar-shadow: 0 4px 16px color-mix(in srgb, var(--ui-page-bg, var(--canvas-ui-bg)) 28%, transparent);
+}
+
+.canvas-node-bar {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--node-bar-gap);
+  inline-size: max-content;
+  max-inline-size: 100%;
+  padding: var(--node-bar-pad);
+  border: 1px solid var(--node-bar-border);
+  border-radius: var(--node-bar-radius);
+  background: var(--node-bar-surface);
+  color: var(--node-bar-fg);
+  box-shadow: var(--node-bar-shadow);
+  font: 650 12px/1.25 "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  white-space: nowrap;
+  user-select: none;
+}
+.wc-toolbar-float > .canvas-node-bar:has(.canvas-node-action-box:is(:hover, :focus-within)),
+.canvas-frame-ui > .canvas-node-bar:has(.canvas-node-action-box:is(:hover, :focus-within)) { z-index: 1; }
+.canvas-node-bar :is(.node-bar-caption, .node-bar-count) { padding-inline: 7px; color: var(--node-bar-muted); }
+.canvas-node-bar .node-bar-caption { min-width: 0; max-width: 20ch; overflow: hidden; text-overflow: ellipsis; }
+.canvas-node-bar .node-bar-separator { inline-size: 1px; block-size: 18px; margin-inline: 2px; background: var(--node-bar-border); }
+
+.canvas-node-action-box {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.app-shell .infinite-cv .canvas-node-action,
+.app-shell .infinite-cv .node-bar-select .cselect-trigger,
+.app-shell .infinite-cv .node-bar-field {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 6px;
+  inline-size: var(--node-bar-icon-width);
+  block-size: var(--node-bar-height);
+  min-inline-size: 0;
+  min-block-size: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--node-bar-radius);
+  background: var(--node-bar-chip);
+  color: var(--node-bar-fg);
+  box-shadow: none;
+  font: inherit;
+  white-space: nowrap;
+  outline-offset: 2px;
+  transition: background-color .14s ease, color .14s ease;
+}
+.app-shell .infinite-cv :is(.canvas-node-action, .node-bar-select .cselect-trigger) { cursor: pointer; touch-action: manipulation; }
+.app-shell .infinite-cv .canvas-node-action.node-action--label,
+.app-shell .infinite-cv .node-bar-select .cselect-trigger,
+.app-shell .infinite-cv .node-bar-field { inline-size: auto; padding-inline: 10px; }
+.app-shell .infinite-cv .node-bar-select .cselect-trigger { inline-size: 100%; justify-content: space-between; }
+.app-shell .infinite-cv :is(.canvas-node-action, .node-bar-select .cselect-trigger):is(.node-action--primary, [aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--node-bar-selected);
+}
+.app-shell .infinite-cv :is(.canvas-node-action, .node-bar-select .cselect-trigger):not(:disabled):is(:hover, :active) {
+  background: var(--node-bar-hover);
+}
+.app-shell .infinite-cv .canvas-node-action.node-action--danger:not(:disabled):hover {
+  background: color-mix(in srgb, var(--canvas-ui-danger) 17%, transparent);
+}
+.app-shell .infinite-cv .canvas-node-action:disabled { opacity: .44; cursor: not-allowed; }
+.app-shell .infinite-cv :is(.canvas-node-action, .node-bar-select .cselect-trigger, .node-bar-field):focus-visible,
+.app-shell .infinite-cv .node-bar-field:has(input:focus-visible) {
+  outline: 2px solid var(--node-bar-focus);
+  outline-offset: 2px;
+}
+.canvas-node-glyph {
+  display: block;
+  flex: none;
+  inline-size: var(--node-bar-icon-size);
+  block-size: var(--node-bar-icon-size);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.canvas-node-action-tip {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  inline-size: max-content;
+  max-inline-size: min(300px, calc(100vw - 32px));
+  padding: 5px 9px;
+  border: 1px solid var(--node-bar-border);
+  border-radius: 14px;
+  background: var(--node-bar-surface);
+  color: var(--node-bar-fg);
+  box-shadow: var(--node-bar-shadow);
+  visibility: hidden;
+  font: 650 11px/16px "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  cursor: default;
+}
+.canvas-node-action-tip strong { flex: none; }
+.canvas-node-action-tip small { color: var(--node-bar-muted); font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
+.canvas-node-action-tip::before { content: ''; position: absolute; inset: -7px 0 auto; height: 7px; }
+.infinite-cv:not(.node-tips-dismissed) .canvas-node-action-box:has(> .canvas-node-action:focus-visible:not([aria-expanded="true"])) > .canvas-node-action-tip,
+.infinite-cv:not(.node-tips-dismissed) :is(.canvas-node-bar, .canvas-node-action-scope):not(:has(.canvas-node-action:focus-visible)) .canvas-node-action-box:hover:not(:has(> [aria-expanded="true"])) > .canvas-node-action-tip {
+  visibility: visible;
+}
+.canvas-node-bar:is([data-node-bar="reference"], [data-node-bar="image-tools"]) .canvas-node-action-tip,
+.wc-toolbar-float:has(.canvas-reference-bar) .canvas-node-action-tip {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+.canvas-node-bar:is([data-node-bar="reference"], [data-node-bar="image-tools"]) .canvas-node-action-tip::before,
+.wc-toolbar-float:has(.canvas-reference-bar) .canvas-node-action-tip::before { inset: auto 0 -7px; }
+
+/* Secondary strip: connected content, not a second set of primary actions. */
+.canvas-node-bar.canvas-reference-bar { max-inline-size: min(438px, 100%); padding: 4px 8px; flex-wrap: nowrap; }
+.canvas-reference-rail { display: flex; min-width: 0; gap: var(--node-bar-gap); overflow: auto hidden; scrollbar-width: thin; overscroll-behavior: contain; }
+.app-shell .infinite-cv .canvas-node-action.node-action--thumbnail {
+  position: relative;
+  inline-size: var(--node-bar-height);
+  overflow: hidden;
+}
+.app-shell .infinite-cv .canvas-reference-bar .canvas-node-action:focus-visible { outline-offset: -2px; }
+.canvas-node-action.node-action--thumbnail :is(img, video) { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.canvas-reference-index {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 0 3px;
+  border-radius: var(--node-bar-radius);
+  background: var(--node-bar-opaque);
+  font: 700 10px/13px system-ui, sans-serif;
+}
+.canvas-reference-bar .canvas-node-action.is-mentioned { box-shadow: inset 0 0 0 2px var(--node-bar-focus); }
+.canvas-reference-bar .canvas-node-action.is-mentioned::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--node-bar-focus); border-radius: inherit; pointer-events: none; }
+.canvas-reference-info { max-inline-size: 120px; overflow: hidden; text-overflow: ellipsis; }
+.canvas-reference-bar .canvas-node-glyph { inline-size: 13px; block-size: 13px; }
+.canvas-node-bar.canvas-node-bar--embedded { max-inline-size: 100%; padding: 4px; }
+.canvas-node-bar.canvas-node-bar--embedded .node-bar-caption { font-size: 11px; }
+
+/* Controls attached to a selection are positioned in viewport coordinates. */
+.wc-toolbar-float {
+  position: absolute;
+  z-index: 25;
+  display: grid;
+  justify-items: center;
+  gap: var(--node-bar-gap);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  transform: translate(-50%, 6px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity .14s ease, transform .16s cubic-bezier(.2,.8,.2,1);
+}
+.wc-toolbar-float.show { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+.wc-toolbar-float.show > .canvas-node-bar { pointer-events: auto; }
+.canvas-multi-bar {
+  position: absolute;
+  z-index: 32;
+  max-width: calc(100% - 32px);
+  transform: translate(-50%, 6px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity .14s ease, transform .16s cubic-bezier(.2,.8,.2,1);
+}
+.canvas-multi-bar.show { opacity: 1; visibility: visible; pointer-events: auto; transform: translate(-50%, 0); }
+.canvas-node-bar.canvas-frame-head { cursor: grab; }
+.canvas-frame-head:active { cursor: grabbing; }
+.app-shell .infinite-cv .node-bar-field.canvas-frame-title { width: 112px; cursor: text; }
+.canvas-frame-ratio { width: 80px; }
+.ctp-control-row { pointer-events: auto; }
+.ctp-control-group-select { width: 102px; }
+.canvas-frame-color { cursor: pointer; }
+.canvas-frame-color input { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
+.canvas-frame-width input { width: 70px; margin: 0; accent-color: var(--ui-action); }
+.canvas-frame-width b { min-width: 14px; text-align: end; font-variant-numeric: tabular-nums; }
+.info-fields-bar { margin: 3px 6px 6px; }
+.canvas-node-bar.video-playback-bar { position: absolute; z-index: 3; top: 50%; left: 50%; transform: translate(-50%, -50%); }
+
+.canvas-video-settings {
+  position: fixed;
+  z-index: 9000;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 1fr;
+  width: min(330px, var(--canvas-panel-max-width, calc(100vw - 24px)));
+  max-height: min(480px, var(--canvas-panel-max-height, calc(100vh - 24px)));
+  padding: 7px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--wb-float-border);
+  border-radius: 14px;
+  background: linear-gradient(var(--wb-float-bg), var(--wb-float-bg)), var(--ui-surface);
+  box-shadow: var(--wb-float-shadow);
+  color: var(--ui-text);
+  font-family: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  outline: none;
+}
+.canvas-video-settings:not([data-positioned]) { visibility: hidden; }
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell .infinite-cv .canvas-node-action,
+  .wc-toolbar-float,
+  .canvas-multi-bar { transition: none; }
+}

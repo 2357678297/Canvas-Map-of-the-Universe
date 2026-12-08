@@ -29,7 +29,6 @@ export function mediaId(value) {
 
 export async function createAssetsRouter({ assets, dataDir, readRemote }) {
   const router = express.Router();
-  const assetRoot = join(dataDir, 'assets');
   const uploadRoot = join(dataDir, 'uploads');
   await mkdir(uploadRoot, { recursive: true });
   for (const name of await readdir(uploadRoot)) {
@@ -114,10 +113,7 @@ export async function createAssetsRouter({ assets, dataDir, readRemote }) {
   router.post('/direct-upload/complete', async (req, res) => {
     const id = String(req.body?.id || '');
     const existing = assets.get(id);
-    if (existing) {
-      const { path, previewPath, ...item } = existing;
-      return res.json({ ok: true, item, persistent: true });
-    }
+    if (existing) return res.json({ ok: true, item: existing, persistent: true });
     const row = pending.get(id);
     if (!row) throw missing();
     if (row.finalizing || row.active.size) throw desktopError('上传处理中', 'DESKTOP_UPLOAD_BUSY', 409);
@@ -159,12 +155,29 @@ export async function createAssetsRouter({ assets, dataDir, readRemote }) {
     const source = req.body?.items;
     if (!Array.isArray(source) || !source.length || source.length > 10) throw desktopError('每次导入 1 到 10 个素材');
     const items = [];
-    for (const item of source) {
-      const value = item.url || item.originalUrl;
-      const data = String(value).startsWith('data:') ? dataMedia(value) : await readRemote(value);
-      items.push(await assets.save({ ...data, name: item.name, layout: item.layout }));
-    }
-    res.json({ ok: true, items, persistent: true });
+    const errors = [];
+    const controller = new AbortController();
+    const deadline = AbortSignal.timeout(45_000);
+    const signal = AbortSignal.any([controller.signal, deadline]);
+    const abort = () => controller.abort();
+    res.once('close', abort);
+    try {
+      for (const [index, item] of source.entries()) {
+        if (controller.signal.aborted) return;
+        const sourceUrl = item?.url || item?.originalUrl;
+        try {
+          const data = /^data:/i.test(sourceUrl || '')
+            ? dataMedia(sourceUrl)
+            : await readRemote(sourceUrl, { signal });
+          if (controller.signal.aborted) return;
+          const saved = await assets.save({ ...data, name: item?.name, layout: item?.layout, source: 'import' });
+          items.push({ ...saved, sourceUrl });
+        } catch (cause) {
+          errors.push({ index, code: cause.status ? cause.code : undefined, error: cause.status ? cause.message : '素材导入失败，请检查地址及网络' });
+        }
+      }
+      res.json({ ok: true, items, errors, persistent: true });
+    } finally { res.off('close', abort); }
   });
   router.post('/delete-batch', async (req, res) => {
     const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).slice(0, 50).map(mediaId).filter(Boolean))];
@@ -173,14 +186,29 @@ export async function createAssetsRouter({ assets, dataDir, readRemote }) {
     for (const id of ids) results.push({ id, ok: await assets.remove(id) });
     res.json({ ok: true, results, deleted: results.filter(row => row.ok).length });
   });
-  router.get('/:id/preview', (req, res) => {
+  router.get('/:id/info', async (req, res) => {
     const item = get(req.params.id);
-    res.sendFile(basename(item.previewPath || item.path), { root: assetRoot, headers: { 'Content-Type': item.previewPath ? 'image/webp' : item.mime } });
+    if (item.kind !== 'image') throw desktopError('只能查看图片信息');
+    const { path, mime } = assets.locate(item);
+    const metadata = await sharp(path).metadata().catch(() => null);
+    const frameHeight = metadata?.pageHeight ?? metadata?.height;
+    const rotated = metadata?.orientation >= 5 && metadata.orientation <= 8;
+    const width = rotated ? frameHeight : metadata?.width;
+    const height = rotated ? metadata?.width : frameHeight;
+    const format = ['png', 'jpeg', 'webp', 'gif'].includes(metadata?.format) ? `image/${metadata.format}` : mime;
+    // Only return file properties used by the information panel. Never pass metadata or asset records through.
+    const source = ['upload', 'import', 'generated'].includes(item.source) ? item.source : undefined;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, image: { width, height, mime: format, sizeBytes: item.size, source } });
+  });
+  router.get('/:id/preview', (req, res) => {
+    const { path, root, mime } = assets.locate(get(req.params.id), true);
+    res.sendFile(basename(path), { root, headers: { 'Content-Type': mime } });
   });
   router.get('/:id/crop', async (req, res) => {
     const item = get(req.params.id);
     if (item.kind !== 'image') throw desktopError('只能裁剪图片');
-    const image = sharp(item.path);
+    const image = sharp(assets.locate(item).path);
     const metadata = await image.metadata();
     const left = Math.max(0, Math.floor(Number(req.query.x) || 0));
     const top = Math.max(0, Math.floor(Number(req.query.y) || 0));
@@ -190,12 +218,11 @@ export async function createAssetsRouter({ assets, dataDir, readRemote }) {
     res.type('image/png').send(await image.extract({ left, top, width, height }).png().toBuffer());
   });
   router.get('/:id', (req, res) => {
-    const item = get(req.params.id);
-    res.sendFile(basename(item.path), { root: assetRoot, headers: { 'Content-Type': item.mime } });
+    const { path, root, mime } = assets.locate(get(req.params.id));
+    res.sendFile(basename(path), { root, headers: { 'Content-Type': mime } });
   });
   router.post('/:id/ensure-preview', (req, res) => {
-    const { path, previewPath, ...item } = get(req.params.id);
-    res.json({ ok: true, queued: false, item });
+    res.json({ ok: true, queued: false, item: get(req.params.id) });
   });
   router.patch('/:id/layout', (req, res) => {
     const item = get(req.params.id);

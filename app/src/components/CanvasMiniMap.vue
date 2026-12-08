@@ -1,6 +1,7 @@
 <template>
   <div
     class="canvas-mini-map"
+    data-sg-surface="soft"
     role="button"
     tabindex="0"
     aria-label="画布小地图，点击定位"

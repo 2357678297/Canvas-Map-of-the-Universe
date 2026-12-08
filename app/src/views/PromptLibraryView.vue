@@ -77,7 +77,7 @@
                 <span class="prompt-library-card__media">
                   <img
                     v-if="item.coverUrl && !brokenCovers.has(item.id)"
-                    :src="item.coverUrl"
+                    :src="coverSrc(item)"
                     :alt="item.title"
                     :loading="props.embedded ? 'eager' : 'lazy'"
                     referrerpolicy="no-referrer"
@@ -141,7 +141,7 @@
             <img
               v-if="active.coverUrl && !brokenCovers.has(active.id)"
               class="prompt-library-modal__image"
-              :src="active.coverUrl"
+              :src="coverSrc(active)"
               :alt="active.title"
               referrerpolicy="no-referrer"
               @error="markBroken(active.id)"
@@ -172,12 +172,14 @@
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { isDesktopStudio } from '../utils/desktopStudio.js'
 
 const props = defineProps({
   embedded: { type: Boolean, default: false },
   theme: { type: String, default: 'dark' },
   usePath: { type: String, default: '/arch-preview' },
   onUse: { type: Function, default: null },
+  defaultSource: { type: String, default: '' },
 })
 
 const emit = defineEmits(['use'])
@@ -192,7 +194,7 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = ref(24)
 const q = ref('')
-const source = ref('')
+const source = ref(props.defaultSource || '')
 const tag = ref('')
 const loading = ref(true)
 const error = ref('')
@@ -215,7 +217,13 @@ async function load(p = 1, scrollTop = false) {
     if (q.value.trim()) params.set('q', q.value.trim())
     if (source.value) params.set('source', source.value)
     if (tag.value) params.set('tag', tag.value)
-    const res = await fetch(`/api/prompts?${params}`)
+    // 桌面端走本机提示词库（与站上同源 JSON）；取不到再回退到站上接口
+    let res = null
+    if (isDesktopStudio) {
+      res = await fetch(`/api/desktop/prompts?${params}`)
+      if (!res.ok) res = null
+    }
+    if (!res) res = await fetch(`/api/prompts?${params}`)
     if (!res.ok) throw new Error(`请求失败 (${res.status})`)
     const data = await res.json()
     if (seq !== fetchSeq) return
@@ -241,6 +249,17 @@ function clearFilters() {
 
 function truncate(text) {
   return String(text || '').replace(/\s+/g, ' ').slice(0, 210)
+}
+
+/**
+ * 封面地址：桌面端走本机代取路由。
+ * 渲染进程禁止任何外联（安全策略不变），由本机服务按提示词 id 取图、
+ * 校验域名白名单与图片类型后落盘缓存，再回给渲染进程。
+ */
+function coverSrc(item) {
+  if (!item?.coverUrl) return ''
+  if (!isDesktopStudio) return item.coverUrl
+  return '/api/desktop/prompts/cover/' + encodeURIComponent(item.id)
 }
 
 function markBroken(id) {
@@ -270,6 +289,10 @@ function usePrompt(item) {
 watch(q, () => {
   window.clearTimeout(debounceTimer)
   debounceTimer = window.setTimeout(() => load(1), 320)
+})
+watch(() => props.defaultSource, value => {
+  source.value = value || ''
+  tag.value = ''
 })
 watch([source, tag], () => load(1))
 
@@ -387,7 +410,7 @@ onMounted(() => load(1))
   --pl-control: #242424;
   --pl-border: #343434;
   align-items: center;
-  background: #000000a8;
+  background: var(--wb-scrim-override, #000000a8);
   display: flex;
   inset: 0;
   justify-content: center;

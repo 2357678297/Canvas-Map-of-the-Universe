@@ -2,7 +2,7 @@
   "name": "walangx-studio",
   "productName": "Walangx Studio",
   "author": "Walangx Studio",
-  "version": "1.0.0",
+  "version": "2.0.10",
   "private": true,
   "type": "module",
   "main": "main.mjs",
@@ -10,9 +10,10 @@
     "prepare:desktop": "node scripts/prepare.mjs",
     "start": "electron .",
     "test:shell": "node --test scripts/shell.test.mjs",
-    "test:desktop": "node --test scripts/shell.test.mjs service/service.test.mjs",
+    "test:desktop": "node --test scripts/shell.test.mjs scripts/live-release.test.mjs service/service.test.mjs service/call-scripts.test.mjs",
     "dev:usage": "node scripts/usage-fixture.mjs",
     "setup:runtime": "install-electron",
+    "release:live": "node scripts/publish-live.mjs",
     "pack:win": "npm run prepare:desktop && electron-builder --win nsis --x64",
     "pack:dir": "npm run prepare:desktop && electron-builder --win dir --x64"
   },
@@ -21,6 +22,7 @@
   },
   "dependencies": {
     "express": "5.2.1",
+    "quickjs-emscripten": "0.32.0",
     "sharp": "0.35.3"
   },
   "devDependencies": {
@@ -31,24 +33,34 @@
   "build": {
     "appId": "cn.walangx.studio",
     "publish": null,
+    "electronDist": "node_modules/electron/dist",
     "artifactName": "WalangxStudio-Setup-${version}-${arch}.${ext}",
-    "directories": { "output": "out" },
+    "directories": {
+      "output": "out"
+    },
     "files": [
       "main.mjs",
       "preload.cjs",
       "host.mjs",
       "usage.mjs",
+      "live-release.mjs",
       "licenses/**/*",
       "onboarding/**/*",
       "runtime/**/*"
     ],
     "asarUnpack": [
       "node_modules/sharp/**",
-      "node_modules/@img/**"
+      "node_modules/@img/**",
+      "node_modules/@jitl/**/dist/*.wasm"
     ],
     "npmRebuild": false,
     "win": {
-      "target": "nsis"
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    },
+    "portable": {
+      "artifactName": "WalangxStudio-Portable-${version}-${arch}.${ext}",
+      "unpackDirName": true
     },
     "nsis": {
       "oneClick": false,

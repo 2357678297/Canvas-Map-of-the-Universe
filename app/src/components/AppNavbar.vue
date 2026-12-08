@@ -2,7 +2,8 @@
   <header class="product-nav">
     <div class="product-nav-inner">
       <router-link to="/arch-preview" class="product-brand" aria-label="返回工作台">
-        <img src="/logo.png" alt="" />
+        <img class="brand-mark brand-mark--ink" src="/lockup.png" alt="" width="338" height="108" />
+        <img class="brand-mark brand-mark--paper" src="/lockup-white.png" alt="" width="338" height="108" />
         <span class="product-brand-copy">
           <strong>walangx.cn</strong>
           <small>{{ route.path === '/affiliate' ? '代理工作台' : 'AI 创作工作台' }}</small>

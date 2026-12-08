@@ -76,7 +76,7 @@ defineExpose({ showDialog })
 .dialog-overlay {
   position: fixed; inset: 0; z-index: 1000;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(0,0,0,.5);
+  background: var(--wb-scrim-override, rgba(0,0,0,.5));
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }

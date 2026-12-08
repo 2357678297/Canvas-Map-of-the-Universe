@@ -6,8 +6,17 @@
     @wheel.stop
     @contextmenu.prevent
   >
+    <template v-if="menu.cardId">
+      <button type="button" class="canvas-context-item" @keydown.space.stop @keyup.space.stop @click.stop="emit('reset-card-size', menu.cardId)">
+        <span class="canvas-context-icon"><svg aria-hidden="true"><use href="#wc-icon-frame" /></svg></span><strong>恢复自适应比例</strong>
+      </button>
+      <div class="canvas-context-sep"></div>
+    </template>
     <button type="button" class="canvas-context-item" @click.stop="emit('upload')">
       <span class="canvas-context-icon"><svg aria-hidden="true"><use href="#wc-icon-upload" /></svg></span><strong>上传媒体</strong>
+    </button>
+    <button v-if="showUrlImport" type="button" class="canvas-context-item" @click.stop="emit('import-url')">
+      <span class="canvas-context-icon"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 13.5a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.7 1.7m2.7 4a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.7-1.7"/></svg></span><strong>从链接导入</strong>
     </button>
     <button type="button" class="canvas-context-item" @click.stop="emit('toggle-node')">
       <span class="canvas-context-icon"><svg aria-hidden="true"><use href="#wc-icon-plus" /></svg></span><strong>添加节点</strong><i>{{ nodeExpanded ? '⌃' : '⌄' }}</i>
@@ -63,6 +72,7 @@ defineProps({
   toolExpanded: { type: Boolean, default: false },
   pickedCount: { type: Number, default: 0 },
   grouped: { type: Boolean, default: false },
+  showUrlImport: { type: Boolean, default: false },
 })
-const emit = defineEmits(['upload', 'toggle-node', 'choose-node', 'toggle-tool', 'paste', 'import-workflow', 'group', 'ungroup', 'create-frame', 'remove-frame', 'remove-frame-tree'])
+const emit = defineEmits(['upload', 'import-url', 'toggle-node', 'choose-node', 'toggle-tool', 'paste', 'import-workflow', 'reset-card-size', 'group', 'ungroup', 'create-frame', 'remove-frame', 'remove-frame-tree'])
 </script>

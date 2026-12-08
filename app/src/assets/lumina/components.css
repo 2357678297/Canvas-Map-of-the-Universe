@@ -1003,7 +1003,7 @@
 
 /* Focus earns a gentle blue lift so the tap target reads clearly */
 .ln-composer.is-focus {
-  border-color: rgba(0, 113, 227, 0.45);
+  border-color: color-mix(in srgb, var(--ln-blue) 45%, transparent);
   box-shadow: 0 0 0 3px var(--ln-blue-mist), var(--ln-shadow-md);
 }
 
@@ -1303,7 +1303,7 @@
 }
 
 .ln-preset.is-on {
-  border-color: rgba(0, 113, 227, 0.45);
+  border-color: color-mix(in srgb, var(--ln-blue) 45%, transparent);
   box-shadow: 0 0 0 3px var(--ln-blue-mist);
 }
 
@@ -1510,7 +1510,7 @@
   min-height: 280px;
   border-radius: var(--ln-radius-xl);
   background:
-    radial-gradient(circle at 20% 20%, rgba(0, 113, 227, 0.08), transparent 40%),
+    radial-gradient(circle at 20% 20%, color-mix(in srgb, var(--ln-blue) 8%, transparent), transparent 40%),
     linear-gradient(var(--ln-canvas-grid) 1px, transparent 1px),
     linear-gradient(90deg, var(--ln-canvas-grid) 1px, transparent 1px),
     var(--ln-canvas-base);
@@ -1584,7 +1584,7 @@
 }
 
 .ln-layer.is-on {
-  border-color: rgba(0, 113, 227, 0.35);
+  border-color: color-mix(in srgb, var(--ln-blue) 35%, transparent);
   box-shadow: 0 0 0 3px var(--ln-blue-mist);
 }
 
@@ -1604,8 +1604,8 @@
 .ln-mask__overlay {
   position: absolute;
   inset: 28% 18% 22% 36%;
-  border: 1.5px dashed rgba(0, 113, 227, 0.9);
-  background: rgba(0, 113, 227, 0.22);
+  border: 1.5px dashed color-mix(in srgb, var(--ln-blue) 90%, transparent);
+  background: color-mix(in srgb, var(--ln-blue) 22%, transparent);
   border-radius: 10px;
 }
 
@@ -1635,7 +1635,7 @@
 }
 
 .ln-action.is-on {
-  border-color: rgba(0, 113, 227, 0.45);
+  border-color: color-mix(in srgb, var(--ln-blue) 45%, transparent);
   box-shadow: 0 0 0 3px var(--ln-blue-mist);
   background: var(--ln-blue-soft);
 }
@@ -2055,7 +2055,7 @@
   padding: 26px 22px;
   border-radius: 16px;
   background:
-    radial-gradient(circle at 80% 20%, rgba(0, 113, 227, 0.12), transparent 46%),
+    radial-gradient(circle at 80% 20%, color-mix(in srgb, var(--ln-blue) 12%, transparent), transparent 46%),
     var(--ln-white);
   border: 1px solid var(--ln-hairline);
   margin-bottom: 16px;
@@ -2596,7 +2596,7 @@
   color: var(--ln-blue);
 }
 .ln-edge--info {
-  border-color: rgba(0, 113, 227, 0.28);
+  border-color: color-mix(in srgb, var(--ln-blue) 28%, transparent);
 }
 
 .ln-edge--warn .ln-edge__icon {

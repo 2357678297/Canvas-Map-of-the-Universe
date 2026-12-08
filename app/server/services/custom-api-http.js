@@ -29,10 +29,20 @@ export async function customApiRequest(urlValue, options = {}) {
   return new Promise((resolve, reject) => {
     const call = https.request(url, {
       method: request.method, headers, signal: options.signal,
+      ...(options.redirect === 'manual' ? { agent: false } : {}),
       lookup: (_host, opts, callback) => opts?.all ? callback(null, [pinned]) : callback(null, pinned.address, pinned.family),
     }, response => {
-      if (response.statusCode >= 300 && response.statusCode < 400) { response.resume(); reject(customApiError('上游重定向被拒绝，请填写最终服务地址', 'CUSTOM_API_REDIRECT_BLOCKED')); return; }
-      resolve(new Response(Readable.toWeb(response), { status: response.statusCode, headers: Object.fromEntries(Object.entries(response.headers).filter(([, value]) => typeof value === 'string')) }));
+      if (response.statusCode >= 300 && response.statusCode < 400 && options.redirect !== 'manual') {
+        response.resume();
+        reject(customApiError('上游重定向被拒绝，请填写最终服务地址', 'CUSTOM_API_REDIRECT_BLOCKED'));
+        return;
+      }
+      const hasBody = request.method !== 'HEAD' && ![204, 205, 304].includes(response.statusCode);
+      if (!hasBody) response.resume();
+      resolve(new Response(hasBody ? Readable.toWeb(response) : null, {
+        status: response.statusCode,
+        headers: Object.fromEntries(Object.entries(response.headers).filter(([, value]) => typeof value === 'string')),
+      }));
     });
     call.on('error', () => reject(customApiError(options.signal?.aborted ? '请求已停止或超时' : '自定义服务连接失败，请检查地址', 'CUSTOM_API_CONNECTION_FAILED', 502)));
     if (buffer) call.write(buffer);

@@ -1,0 +1,471 @@
+/* 柔和玻璃 · 几何、材质和动效。颜色取自已绘制的主题文档。 */
+html[data-sg-theme="soft-glass"] {
+  /* 基础 → 语义 */
+  --sg-unit: 4px;
+  --sg-s1: var(--sg-unit);
+  --sg-s2: calc(2 * var(--sg-unit));
+  --sg-s3: calc(3 * var(--sg-unit));
+  --sg-s4: calc(4 * var(--sg-unit));
+  --sg-s5: calc(5 * var(--sg-unit));
+  --sg-s6: calc(6 * var(--sg-unit));
+  --sg-s8: calc(8 * var(--sg-unit));
+  --sg-gutter: var(--sg-s4);
+  --sg-canvas-inset: var(--sg-s4);
+  --sg-radius-sheet: var(--sg-s8);
+  --sg-radius-card: var(--sg-s6);
+  --sg-radius-inset: var(--sg-s4);
+  --sg-radius-pill: 999px;
+  --sg-control: 36px;
+  --sg-header: 52px;
+  --sg-rail: 56px;
+  --sg-orb-size: 64px;
+  --sg-hud-size: 48px;
+  --sg-stage-top: calc(var(--sg-header) + 2 * var(--sg-gutter));
+  --sg-canvas-edge: calc(var(--sg-gutter) + var(--sg-canvas-inset));
+  --sg-canvas-tools-top: calc(var(--sg-stage-top) + var(--sg-canvas-inset));
+  --sg-assistant-width: min(400px, 34vw);
+  --sg-assistant-tools-left: calc(var(--sg-canvas-edge) + var(--sg-assistant-width) + var(--sg-canvas-inset));
+  --sg-rail-left: var(--sg-canvas-edge);
+
+  --sg-soft: var(--wb-float-bg);
+  --sg-solid: var(--ui-surface);
+  --sg-clear: color-mix(in srgb, var(--sg-soft) 65%, transparent);
+  --sg-keyline: var(--ui-border);
+  --sg-shell-shadow: var(--wb-float-shadow);
+  --sg-shine: rgb(255 255 255 / .28);
+  --sg-glint: rgb(255 255 255 / .78);
+  --sg-occlusion: rgb(0 0 0 / .26);
+  --sg-focus: var(--ui-focus);
+  --sg-chrome-focus: var(--sg-focus);
+  --sg-soft-blur: 14px;
+  --sg-stage-bloom: color-mix(in srgb, var(--ui-text) 13%, transparent);
+  --sg-scene: radial-gradient(ellipse 58% 57% at 39% 15%, var(--sg-stage-bloom), transparent 85%);
+
+  --sg-t-focus: 150ms;
+  --sg-t-press: 105ms;
+  --sg-t-release: 230ms;
+  --sg-t-rim: 170ms;
+  --sg-t-enter: 230ms;
+  --sg-ease: cubic-bezier(.2, .8, .24, 1);
+}
+
+html[data-sg-theme="soft-glass"][data-theme="light"] {
+  --sg-shine: rgb(255 255 255 / .92);
+  --sg-glint: rgb(255 255 255 / .98);
+  --sg-occlusion: rgb(31 40 53 / .12);
+  --sg-stage-bloom: rgb(255 255 255 / .78);
+}
+
+/* 组件映射。Solid 是默认渲染路径，支持背景采样才打开 Soft/Clear。 */
+html[data-sg-theme="soft-glass"] :is([data-sg-surface], .tm, .project-popover, .project-actions, .canvas-context-menu) {
+  --sg-fill: var(--sg-solid);
+  --sg-tint: var(--sg-soft);
+  --sg-component-blur: var(--sg-soft-blur);
+  --sg-filter: none;
+  --sg-outline-shadow: inset 0 1px 0 var(--sg-shine), inset 0 -1px 0 var(--sg-occlusion), var(--sg-shell-shadow);
+  border: 1px solid var(--sg-keyline) !important;
+  background: var(--sg-fill) !important;
+  box-shadow: var(--sg-outline-shadow) !important;
+  color: var(--ui-text);
+  -webkit-backdrop-filter: var(--sg-filter);
+  backdrop-filter: var(--sg-filter);
+}
+
+html[data-sg-theme="soft-glass"] [data-sg-surface="clear"] {
+  --sg-tint: var(--sg-clear);
+  --sg-component-blur: 6px;
+}
+
+html[data-sg-theme="soft-glass"] .topbar [data-sg-surface] { --sg-tint: var(--wb-topbar-bg); }
+html[data-sg-theme="soft-glass"] .app-shell > .dock { --sg-tint: var(--wb-dock-bg); }
+
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  @media not (prefers-reduced-transparency: reduce) {
+    html[data-sg-theme="soft-glass"]:not([data-sg-solid]) :is([data-sg-surface]:not([data-sg-surface="solid"]), .tm, .project-popover, .project-actions, .canvas-context-menu) {
+      --sg-fill: var(--sg-tint);
+      --sg-filter: blur(var(--sg-component-blur)) saturate(.9);
+    }
+    html[data-sg-theme="soft-glass"]:not([data-sg-solid]) [data-sg-surface][data-sg-warped] {
+      --sg-filter: blur(4px) saturate(.9) var(--sg-warp);
+    }
+    html[data-sg-theme="soft-glass"]:not([data-sg-solid]) [data-sg-surface="clear"][data-sg-warped] {
+      --sg-filter: blur(1.4px) saturate(.9) var(--sg-warp);
+    }
+  }
+}
+
+/* 两个顶栏岛共用同一材质。采样在伪元素上，主题面板不被限制在岛的 backdrop root。 */
+html[data-sg-theme="soft-glass"] .app-shell > .topbar {
+  height: var(--sg-header);
+  flex: 0 0 var(--sg-header);
+  margin: var(--sg-gutter);
+  padding: 0;
+  gap: var(--sg-s3);
+  border: 0;
+  background: transparent !important;
+  box-shadow: none;
+  overflow: visible;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-sg-theme="soft-glass"] .app-shell .topbar :is(.topbar-logo, .topbar-right) {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: var(--sg-header);
+  gap: var(--sg-s2);
+  margin: 0;
+  padding: 0 var(--sg-s2);
+  border: 0 !important;
+  border-radius: var(--sg-radius-pill);
+  background: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-sg-theme="soft-glass"] .app-shell .topbar :is(.topbar-logo, .topbar-right)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  border: 1px solid var(--sg-keyline);
+  background: var(--sg-fill);
+  box-shadow: var(--sg-outline-shadow);
+  -webkit-backdrop-filter: var(--sg-filter);
+  backdrop-filter: var(--sg-filter);
+}
+
+html[data-sg-theme="soft-glass"] .app-shell .topbar-logo { padding-inline-end: var(--sg-s6); }
+html[data-sg-theme="soft-glass"] .app-shell .topbar-logo .logo-img {
+  width: var(--sg-control);
+  height: var(--sg-control);
+  margin: 0;
+  border-radius: 50%;
+  object-fit: contain;
+}
+html[data-sg-theme="soft-glass"] .app-shell .topbar .sg-brand-short {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: .02em;
+}
+html[data-sg-theme="soft-glass"] .app-shell .wp-wrap { position: static; }
+html[data-sg-theme="soft-glass"] .app-shell .topbar :is(.theme-btn, .topbar-av) {
+  display: grid;
+  place-items: center;
+  width: var(--sg-control);
+  min-width: var(--sg-control);
+  height: var(--sg-control);
+  flex: 0 0 auto;
+  border: 0;
+  padding: 0 !important;
+  border-radius: 50%;
+  color: var(--wb-icon);
+  background: transparent;
+}
+html[data-sg-theme="soft-glass"] .app-shell .topbar .topbar-av { background: var(--wb-hover); }
+html[data-sg-theme="soft-glass"] .app-shell .topbar .theme-btn[aria-expanded="true"] { background: var(--wb-selected); }
+
+/* 光球、工具坞与助手对齐画布内侧边距。 */
+html[data-sg-theme="soft-glass"] .app-shell :is(.dock, .ws-dock).dock-assistant-open {
+  --sg-rail-left: var(--sg-assistant-tools-left);
+}
+html[data-sg-theme="soft-glass"] .app-shell .ws-dock {
+  top: var(--sg-canvas-tools-top);
+  left: calc(var(--sg-rail-left) + (var(--sg-rail) - var(--sg-orb-size)) / 2);
+  transform: none;
+}
+html[data-sg-theme="soft-glass"] .app-shell .ws-dock-orb,
+html[data-sg-theme="soft-glass"] .app-shell .ws-dock-orb .orb-component-stage {
+  width: var(--sg-orb-size) !important;
+  height: var(--sg-orb-size) !important;
+  filter: none;
+}
+html[data-sg-theme="soft-glass"] .app-shell > .dock {
+  --sg-dock-top: calc(var(--sg-canvas-tools-top) + var(--sg-orb-size) + var(--sg-s3));
+  left: var(--sg-rail-left);
+  top: var(--sg-dock-top);
+  bottom: auto;
+  width: var(--sg-rail);
+  max-height: calc(100dvh - var(--sg-dock-top) - var(--sg-canvas-edge));
+  padding: var(--sg-s2) var(--sg-s1);
+  gap: var(--sg-s1);
+  border-radius: var(--sg-radius-pill);
+  transform: none;
+  animation: none;
+}
+html[data-sg-theme="soft-glass"] .app-shell .dock-account-actions { gap: var(--sg-s1); }
+html[data-sg-theme="soft-glass"] .app-shell .dock .d-sep {
+  width: var(--sg-s6);
+  margin: var(--sg-s1) 0;
+  flex: 0 0 1px;
+  background: var(--wb-divider);
+}
+html[data-sg-theme="soft-glass"] .app-shell .dock .d-sep:last-child,
+html[data-sg-theme="soft-glass"] .app-shell .dock .d-sep + .d-sep { display: none; }
+html[data-sg-theme="soft-glass"] .app-shell .dock .d-btn {
+  width: var(--sg-control);
+  min-width: var(--sg-control);
+  height: var(--sg-control);
+  min-height: var(--sg-control);
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent !important;
+  box-shadow: none !important;
+  transform: none;
+}
+html[data-sg-theme="soft-glass"] .app-shell .dock .d-btn.on {
+  background: var(--wb-selected) !important;
+  box-shadow: inset 0 0 0 1px var(--sg-focus) !important;
+}
+html[data-sg-theme="soft-glass"] .app-shell .dock .dock-tip {
+  color: var(--ui-text);
+  background: var(--sg-solid);
+  border-radius: var(--sg-radius-pill);
+  box-shadow: var(--sg-shell-shadow);
+  backdrop-filter: none;
+}
+
+/* 内容层用稳定底，保留壁纸选择和画布业务几何。 */
+html[data-sg-theme="soft-glass"] .app-shell {
+  background: var(--sg-scene), var(--wb-shell-bg) !important;
+  --tx: var(--ui-text);
+  --td: var(--ui-muted);
+  --ac: var(--ui-action);
+  --canvas-ui-bg: var(--wb-canvas-bg, var(--ui-background));
+  --canvas-ui-surface: var(--wb-canvas-surface, var(--ui-surface));
+  --canvas-ui-border: var(--wb-canvas-border, var(--ui-border));
+  --canvas-float-bg: var(--wb-float-bg);
+  --canvas-float-text: var(--ui-text);
+  --canvas-float-muted: var(--ui-muted);
+  --canvas-float-radius: var(--sg-radius-card);
+}
+html[data-sg-theme="soft-glass"] .app-shell [data-page="workspace"] > .pb.row {
+  margin-inline: var(--sg-gutter);
+  margin-block-end: var(--sg-gutter);
+}
+html[data-sg-theme="soft-glass"] .app-shell > .workspace-canvas-backdrop {
+  background-color: var(--canvas-ui-bg);
+  background-color: color-mix(in srgb, var(--canvas-ui-bg) calc(100% - 60% * var(--wallpaper-opacity, 0)), transparent);
+  background-image: var(--sg-scene);
+}
+html[data-sg-theme="soft-glass"] .canvas-hint-background { --sg-hint-color: var(--ui-muted); }
+html[data-sg-theme="soft-glass"] .canvas-hint-background .canvas-empty-hint { gap: var(--sg-s8); }
+html[data-sg-theme="soft-glass"] .canvas-hint-background :is(.canvas-empty-hint-ripple, .canvas-empty-hint-wheel, .canvas-empty-hint-arrow) { animation: none; }
+html[data-sg-theme="soft-glass"] .canvas-hint-background .canvas-empty-hint-icon { color: var(--sg-hint-color); width: 40px; height: 40px; }
+html[data-sg-theme="soft-glass"] .global-assistant .ga-panel:not(.ga-fullscreen) {
+  --sg-panel-border: 1px;
+  /* 输入框和预设卡的边距从面板外缘量起。 */
+  --sg-panel-padding: calc(var(--sg-s4) - var(--sg-panel-border));
+  left: var(--sg-canvas-edge);
+  top: var(--sg-canvas-tools-top);
+  bottom: var(--sg-canvas-edge);
+  width: var(--sg-assistant-width);
+  height: auto;
+  border: var(--sg-panel-border) solid var(--sg-keyline) !important;
+  border-radius: var(--sg-radius-sheet);
+  background: var(--wb-panel-bg) !important;
+  box-shadow: var(--sg-shell-shadow) !important;
+  color: var(--ui-text);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html[data-sg-theme="soft-glass"] .global-assistant :is(.ga-head, .chat-embed) {
+  padding-inline: var(--sg-panel-padding, var(--sg-s4));
+}
+html[data-sg-theme="soft-glass"] .ga-panel:not(.ga-fullscreen) .chat-embed {
+  padding-bottom: var(--sg-panel-padding) !important;
+}
+html[data-sg-theme="soft-glass"] .ga-panel:not(.ga-fullscreen) .chat-msgs {
+  width: auto;
+  max-width: none;
+  margin-inline: calc(-1 * var(--sg-panel-padding));
+  padding-inline: var(--sg-panel-padding);
+}
+html[data-sg-theme="soft-glass"] .ga-panel:not(.ga-fullscreen) .chat-bar {
+  width: 100% !important;
+  max-width: none !important;
+  padding-bottom: 0 !important;
+}
+html[data-sg-theme="soft-glass"] .global-assistant .ga-panel :is(.assistant-preset-card, .agent-composer-shell) {
+  border-radius: var(--sg-radius-card) !important;
+  border-color: var(--sg-keyline) !important;
+  background: var(--ui-surface-sunken) !important;
+  color: var(--ui-text);
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html[data-sg-theme="soft-glass"] .global-assistant .ga-panel :is(.assistant-preset-copy small, .assistant-session-presets-head strong, .agent-composer-input::placeholder) { color: var(--ui-muted); }
+html[data-sg-theme="soft-glass"] .global-assistant .ga-panel .agent-composer-input { color: var(--ui-text); }
+html[data-sg-theme="soft-glass"] .assistant-asset-float {
+  left: var(--sg-assistant-tools-left);
+  top: var(--sg-canvas-tools-top);
+  bottom: var(--sg-canvas-edge);
+}
+html[data-sg-theme="soft-glass"] .assistant-asset-float .shared-asset-library {
+  border-radius: var(--sg-radius-sheet);
+  color: var(--ui-text);
+  background: var(--sg-solid);
+  border-color: var(--sg-keyline);
+  box-shadow: var(--sg-shell-shadow);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html[data-sg-theme="soft-glass"] :is(.ga-panel.ga-fullscreen, .global-assistant.ga-fullscreen-host) {
+  top: var(--sg-stage-top) !important;
+  height: calc(100dvh - var(--sg-stage-top)) !important;
+}
+
+/* 小地图和 HUD 共用画布右侧内边距。 */
+html[data-sg-theme="soft-glass"] .app-shell .infinite-cv .canvas-hud {
+  height: var(--sg-hud-size);
+  min-height: var(--sg-hud-size);
+  gap: var(--sg-s1);
+  padding: var(--sg-s1) var(--sg-s2);
+  border-radius: var(--sg-radius-pill);
+}
+html[data-sg-theme="soft-glass"] .app-shell .infinite-cv :is(.canvas-hud-btn, .canvas-grid-snap) {
+  width: var(--sg-control);
+  min-width: var(--sg-control);
+  height: var(--sg-control);
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent !important;
+  box-shadow: none;
+  color: var(--wb-icon) !important;
+}
+html[data-sg-theme="soft-glass"] .app-shell .canvas-hud-zoom {
+  min-width: 46px;
+  padding-inline: var(--sg-s1);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text);
+}
+html[data-sg-theme="soft-glass"] .app-shell .infinite-cv .canvas-hud :is(.on, [aria-checked="true"]) {
+  color: var(--ui-text) !important;
+  background: var(--wb-selected) !important;
+  box-shadow: inset 0 0 0 1px var(--sg-focus);
+}
+html[data-sg-theme="soft-glass"] .app-shell .infinite-cv .canvas-mini-map {
+  right: var(--canvas-hud-edge, var(--sg-canvas-inset));
+  bottom: calc(var(--canvas-hud-edge, var(--sg-canvas-inset)) + var(--sg-hud-size) + var(--sg-s3));
+  width: 212px;
+  padding: 7px;
+  border-radius: var(--sg-radius-card);
+  color: var(--ui-text);
+}
+html[data-sg-theme="soft-glass"] .app-shell .canvas-mini-map-label { display: none; }
+html[data-sg-theme="soft-glass"] .app-shell .infinite-cv .canvas-mini-map-stage { border-radius: var(--sg-radius-inset); }
+html[data-sg-theme="soft-glass"] .app-shell .canvas-mini-map-item.map-node { background: var(--ui-action); box-shadow: none; }
+html[data-sg-theme="soft-glass"] .app-shell .canvas-mini-map-item.map-frame-outline { border-color: var(--ui-muted); background: var(--wb-hover); }
+html[data-sg-theme="soft-glass"] .app-shell .canvas-mini-map-viewport {
+  border-color: var(--sg-focus) !important;
+  background: var(--wb-selected) !important;
+}
+html[data-sg-theme="soft-glass"] .app-shell .infinite-cv .canvas-card:not(.is-import-text, .is-import-shape) {
+  border-radius: var(--sg-radius-card);
+  background-color: var(--canvas-ui-surface);
+  border-color: var(--canvas-ui-border);
+}
+html[data-sg-theme="soft-glass"] .app-shell .infinite-cv .canvas-context-menu {
+  border-radius: var(--sg-radius-card);
+  gap: var(--sg-s1);
+  padding: var(--sg-s2);
+}
+html[data-sg-theme="soft-glass"] :is(.project-popover, .project-actions) {
+  border-radius: var(--sg-radius-sheet);
+  animation: sg-rise var(--sg-t-enter) var(--sg-ease);
+}
+html[data-sg-theme="soft-glass"] .project-popover { padding: var(--sg-s4); }
+html[data-sg-theme="soft-glass"] .project-actions { border-radius: var(--sg-radius-card); }
+html[data-sg-theme="soft-glass"] :is(.project-row, .project-cover) { border-radius: var(--sg-radius-inset); }
+
+/* 有名的 SVG 控件保留可访问名称，旧主题下保留原图文排版。 */
+.sg-ui-icon, .sg-brand-short { display: none; }
+html[data-sg-theme="soft-glass"] .sg-brand-short { display: inline; }
+html[data-sg-theme="soft-glass"] .sg-legacy-label { display: none; }
+html[data-sg-theme="soft-glass"] .sg-ui-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+html[data-sg-theme="soft-glass"] .app-shell .dock .d-btn svg { width: 18px; height: 18px; }
+
+/* 不更改命中框；键盘先立即得到 2px 可见环，随后缓动到 2px 外距。 */
+html[data-sg-theme="soft-glass"] :is([data-sg-track], .tm, .project-popover, .project-actions, .ga-panel, .canvas-mini-map) :is(button, input:not([type="color"]), label.tm-file, summary, a[href]) {
+  outline-offset: 0;
+  transition: outline-offset var(--sg-t-focus) var(--sg-ease), scale var(--sg-t-release) var(--sg-ease), background-color var(--sg-t-rim) var(--sg-ease);
+}
+html[data-sg-theme="soft-glass"] :is([data-sg-track], .tm, .project-popover, .project-actions, .ga-panel) :is(button, input:not([type="color"]), summary, a[href]):focus-visible,
+html[data-sg-theme="soft-glass"] :is(.canvas-mini-map:focus-visible, .tm-file:focus-within) {
+  outline: 2px solid var(--sg-chrome-focus);
+  outline-offset: 2px;
+}
+html[data-sg-theme="soft-glass"] :is([data-sg-track], .tm, .project-popover) button:active:not(:disabled, [aria-disabled="true"]) {
+  scale: .955;
+  transition-duration: var(--sg-t-focus), var(--sg-t-press), var(--sg-t-rim);
+}
+html[data-sg-theme="soft-glass"] .app-shell :is(.topbar-right, .dock, .canvas-hud) button:hover:not(:disabled, .on, [aria-checked="true"], [aria-expanded="true"]) {
+  background: var(--wb-hover) !important;
+}
+html[data-sg-theme="soft-glass"] .app-shell :is(.topbar-right, .dock, .canvas-hud) button:disabled { opacity: .42; cursor: default; }
+
+/* 只移动边光，不移动文字、不动态改采样半径。 */
+html[data-sg-theme="soft-glass"] [data-sg-track]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  background: radial-gradient(ellipse 64px 40px at var(--sg-glint-x, 50%) var(--sg-glint-y, 50%), var(--sg-glint), transparent 90%);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity var(--sg-t-rim) var(--sg-ease);
+}
+html[data-sg-theme="soft-glass"] [data-sg-track][data-sg-lit]::after { opacity: 1; }
+@keyframes sg-rise {
+  from { opacity: 0; translate: 0 -4px; scale: .985; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+
+@media (max-height: 620px) {
+  html[data-sg-theme="soft-glass"] { --sg-orb-size: 48px; --sg-control: 32px; }
+  html[data-sg-theme="soft-glass"] .app-shell > .dock { overflow-y: auto; scrollbar-width: none; }
+}
+@media (pointer: coarse) and (min-width: 1080px) {
+  html[data-sg-theme="soft-glass"] { --sg-control: 44px; --sg-hud-size: 56px; --sg-header: 60px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-sg-theme="soft-glass"] { --sg-t-focus: 0ms; --sg-t-press: 0ms; --sg-t-release: 0ms; --sg-t-rim: 0ms; --sg-t-enter: 0ms; }
+  html[data-sg-theme="soft-glass"] :is([data-sg-track], .tm, .project-popover) button:active:not(:disabled, [aria-disabled="true"]) { scale: 1; }
+}
+@media (forced-colors: active) {
+  html[data-sg-theme="soft-glass"] { --sg-chrome-focus: Highlight; --sg-keyline: CanvasText; --sg-solid: Canvas; }
+  html[data-sg-theme="soft-glass"]:not([data-sg-solid]) :is([data-sg-surface], .tm, .project-popover, .project-actions, .canvas-context-menu) {
+    --sg-outline-shadow: none !important;
+    --sg-fill: Canvas !important;
+    --sg-filter: none !important;
+  }
+  html[data-sg-theme="soft-glass"] [data-sg-track]::after { display: none; }
+}

@@ -3,7 +3,10 @@
     <!-- Navigation -->
     <nav class="nav" :class="{ 'nav-scrolled': navScrolled }">
       <div class="nav-inner">
-        <div class="nav-logo"><img src="/favicon.png" alt="AI电商设计" style="width:55px;height:55px;object-fit:contain;transform:translateX(5px)" /></div>
+        <div class="nav-logo">
+          <img class="nav-lockup nav-lockup--ink" src="/lockup.png" alt="Vel 哇浪 AI" width="338" height="108" />
+          <img class="nav-lockup nav-lockup--paper" src="/lockup-white.png" alt="" aria-hidden="true" width="338" height="108" />
+        </div>
         <div class="nav-center">
           <a class="nav-link" href="#features">功能</a>
           <a class="nav-link" href="#platforms">平台</a>
@@ -44,7 +47,7 @@
       <div class="hero-copy">
         <p class="hero-sub" style="color:#f8fafc!important">一站式生成符合各电商平台规范的产品主图、详情页、SKU图，支持 10+ 平台规则自动适配</p>
         <div class="hero-actions">
-          <a href="/arch-preview" class="nav-cta hero-cta" style="background:var(--ui-action,#2563eb)!important;color:var(--ui-on-action,#fff)!important" @click="onPrimaryCta">开始使用 <span aria-hidden="true">→</span></a>
+          <a href="/arch-preview" class="nav-cta hero-cta" style="background:linear-gradient(180deg,var(--brand-ink-soft,#1a45c0),var(--brand-ink,#002fa7))!important;color:#fff!important;box-shadow:0 12px 34px rgba(0,47,167,.45)" @click="onPrimaryCta">开始使用 <span aria-hidden="true">→</span></a>
         </div>
       </div>
       <a class="hero-next" href="#features" aria-label="查看功能区"><span>向下查看功能</span><i aria-hidden="true"></i></a>
@@ -88,7 +91,7 @@
 
       <section id="toolbox" class="landing-section reveal">
         <div class="container"><div class="landing-workbench-strip">
-          <div><span class="section-kicker">03 / WORKSPACE</span><h2>所有图片工具，回到一张画布里</h2><p>压缩、圆角、水印、拼接和图层分解都在工作台完成，素材、任务和结果不再分散。</p></div>
+          <div><span class="section-kicker">03 / WORKSPACE</span><h2>所有图片工具，回到一张画布里</h2><p>压缩、圆角、水印、拼接和宫格切割都在工作台完成，素材、任务和结果不再分散。</p></div>
           <a class="landing-secondary-cta" href="/arch-preview">打开工作台<span aria-hidden="true">→</span></a>
         </div></div>
       </section>
@@ -524,8 +527,13 @@ onUnmounted(() => {
 .landing .nav-link{color:rgba(255,255,255,.78)}
 .landing .nav-link:hover{color:#fff;background:rgba(255,255,255,.08)}
 .nav-scrolled{background:rgba(8,10,16,.72);-webkit-backdrop-filter:blur(16px) saturate(1.2);backdrop-filter:blur(16px) saturate(1.2);border-bottom:1px solid rgba(255,255,255,.08)}
-[data-theme="light"] .landing .nav:not(.nav-scrolled) .nav-link{color:rgba(255,255,255,.78)}
-[data-theme="light"] .landing .nav:not(.nav-scrolled) .nav-link:hover{color:#fff;background:rgba(255,255,255,.1)}
+/* 浅色主题下导航是白色悬浮玻璃条（见 style.css [data-theme=light] .nav-inner），
+   文字必须用深色，否则白字压白条不可读 */
+[data-theme="light"] .landing .nav:not(.nav-scrolled) .nav-link{color:#334155}
+[data-theme="light"] .landing .nav:not(.nav-scrolled) .nav-link:hover{color:#0f172a;background:rgba(15,23,42,.06)}
+[data-theme="light"] .landing .nav:not(.nav-scrolled) .nav-text-btn{color:#334155}
+[data-theme="light"] .landing .nav:not(.nav-scrolled) .nav-text-btn:hover{color:#0f172a}
+[data-theme="light"] .landing .nav:not(.nav-scrolled) .nav-user{color:#475569}
 [data-theme="light"] .nav-scrolled{background:rgba(255,255,255,.9);border-bottom-color:rgba(15,23,42,.08)}
 [data-theme="light"] .landing .nav-scrolled .nav-link{color:#475569}
 [data-theme="light"] .landing .nav-scrolled .nav-link:hover{color:#172033;background:rgba(15,23,42,.05)}
@@ -591,7 +599,27 @@ onUnmounted(() => {
 @media(max-width:600px){.landing-auth-panel{padding:22px 20px 20px}.nav-right{gap:6px}.nav-user{display:none}.landing-auth-primary{padding:9px 15px;font-size:12px}}
 
 
-.nav-logo { background: #fff !important; box-shadow: none !important; width: 60px !important; height: 60px !important; border-radius: 50% !important; }
+/* 品牌区：横向 lockup（Vel 字标 + 哇浪）。深底用反白版，浅底用品牌蓝版，不做圆形底 */
+.nav-logo { background: transparent !important; box-shadow: none !important; width: auto !important; height: 44px !important; border-radius: 0 !important; padding: 0 !important; }
+.nav-logo:hover { transform: none !important; }
+.nav-logo .nav-lockup { display: block; width: auto; height: 36px; transition: opacity .2s ease; }
+.nav-logo .nav-lockup--ink { display: none; }
+.nav-logo:hover .nav-lockup { opacity: .86; }
+[data-theme="light"] .nav-logo { margin-left: 10px; }
+[data-theme="light"] .nav-logo .nav-lockup--ink { display: block; }
+[data-theme="light"] .nav-logo .nav-lockup--paper { display: none; }
+@media (prefers-color-scheme: light) {
+  html:not([data-theme="dark"]) .nav-logo .nav-lockup--ink { display: block; }
+  html:not([data-theme="dark"]) .nav-logo .nav-lockup--paper { display: none; }
+}
+@media (max-width: 600px) {
+  .nav-logo { height: 34px !important; }
+  .nav-logo .nav-lockup { height: 24px; }
+  .nav-link { white-space: nowrap; }
+}
+@media (max-width: 480px) {
+  .nav-center { display: none; }
+}
 
 
 /* ── Smooth scroll ── */

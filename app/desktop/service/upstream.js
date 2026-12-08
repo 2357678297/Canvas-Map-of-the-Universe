@@ -5,9 +5,13 @@ import { buildCustomMediaRequest, limitedResponse, parseCustomMediaResult } from
 import { normalizeEditMask } from '../../server/utils/ai-edit-mask.js';
 import { buildEditSelectionMaskForSource, normalizeEditSelection, EDIT_SELECTION_CONTRACT } from '../../server/utils/edit-selection.js';
 import { joinCustomApiUrl } from '../../shared/user-custom-api.js';
+import { OPENAI_FIXED_IMAGE_SIZES, supportsDesktopGptImageControls } from '../../shared/image-size-presets.js';
 import { LOOPBACK } from './models.js';
 import { dataMedia, mediaId } from './assets.js';
-import { assetMime, desktopError, MAX_ASSET_BYTES, MAX_IMAGE_BYTES } from './store.js';
+import { downloadRemoteMedia, resolveRemoteMediaUrl } from './media-proxy.js';
+import { invokeModelScript, scriptMediaResult, scriptOptions, scriptPrompt } from './call-script-broker.js';
+import { generateExtraImage, isExtraImageAdapter } from './extra-image-adapters.js';
+import { desktopError } from './store.js';
 
 const remoteError = () => desktopError('上游请求失败，请检查服务地址及网络', 'DESKTOP_UPSTREAM_CONNECTION', 502);
 const isData = value => /^data:/i.test(String(value || ''));
@@ -24,16 +28,15 @@ export async function desktopRequest(urlValue, options = {}, expectedOrigin = ''
 }
 
 export function createUpstream({ assets, credentials, store }) {
-  async function download(value, selection, signal, authorize = false) {
+  async function download(value, selection, signal, authorize = false, kind) {
     const { baseUrl, protocol } = selection?.connection || {};
-    const url = new URL(value, baseUrl ? `${baseUrl}/` : undefined);
-    const sameService = baseUrl && url.origin === new URL(baseUrl).origin;
-    const key = authorize && sameService ? await getKey(selection) : '';
-    const headers = key ? (protocol === 'gemini' ? { 'x-goog-api-key': key } : { Authorization: `Bearer ${key}` }) : {};
-    const response = await desktopRequest(url, { headers, signal }, sameService ? url.origin : '');
-    if (!response.ok) await limitedResponse(response);
-    const mime = assetMime(response.headers.get('content-type') || (url.pathname.endsWith('.mp4') ? 'video/mp4' : 'image/png'));
-    return { mime, bytes: await limitedResponse(response, mime.startsWith('video/') ? MAX_ASSET_BYTES : MAX_IMAGE_BYTES) };
+    const url = resolveRemoteMediaUrl(value, baseUrl);
+    const useKey = authorize && baseUrl && url.origin === new URL(baseUrl).origin;
+    const key = useKey ? await getKey(selection) : '';
+    const headers = key && (protocol === 'gemini' ? { 'x-goog-api-key': key }
+      : protocol === 'anthropic' ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
+        : { Authorization: `Bearer ${key}` });
+    return downloadRemoteMedia(url.href, { baseUrl, headers, signal, kind });
   }
 
   async function readMedia(input, signal) {
@@ -44,7 +47,7 @@ export function createUpstream({ assets, credentials, store }) {
       const temporary = id.startsWith('temp-') ? store.read('tempImage', id) : null;
       if (temporary) return { ...dataMedia(temporary.base64, temporary.mime), name: temporary.name };
       if (!record) throw desktopError('参考素材已删除或不存在', 'DESKTOP_ASSET_MISSING', 404);
-      return { bytes: await readFile(record.path), mime: record.mime, name: record.name };
+      return { bytes: await readFile(assets.locate(record).path), mime: record.mime, name: record.name };
     }
     const value = row.originalUrl || row.url || row.ossUrl || row.dataUrl || row.base64 || row.data;
     if (isData(value) || row.base64 || row.data) return { ...dataMedia(value, row.mime || 'image/png'), name: row.name };
@@ -78,20 +81,24 @@ export function createUpstream({ assets, credentials, store }) {
     if (!key && !LOOPBACK.has(new URL(baseUrl).hostname)) throw desktopError('请填写连接的 API Key', 'DESKTOP_KEY_REQUIRED', 409);
     const headers = key ? (protocol === 'gemini' ? { 'x-goog-api-key': key } : protocol === 'anthropic' ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : { Authorization: `Bearer ${key}` }) : {};
     const catalogUrl = joinCustomApiUrl(baseUrl, protocol === 'gemini' ? '/v1beta/models' : '/v1/models');
+    const deadline = signalWithTimeout(signal, 25_000);
     let nextPage = '';
     const models = new Map();
     for (let page = 0; page < 10; page++) {
       const url = new URL(catalogUrl);
       if (nextPage) url.searchParams.set(protocol === 'gemini' ? 'pageToken' : 'after_id', nextPage);
-      const response = await desktopRequest(url, { headers, signal, timeout: 20_000 }, origin);
+      const response = await desktopRequest(url, { headers, signal: deadline, timeout: 20_000 }, origin);
       if ([404, 405, 501].includes(response.status)) { await response.body?.cancel().catch(() => {}); break; }
       const data = JSON.parse(await limitedResponse(response, 4 * 1024 * 1024));
-      const source = protocol === 'gemini' ? data.models : data.data;
+      const source = protocol === 'gemini' ? data?.models : data?.data;
       for (const value of Array.isArray(source) ? source : []) {
-        const id = String(value.id || value.name || '').replace(/^models\//, '');
-        if (id && id.length <= 200) models.set(id, { id, label: String(value.displayName || value.display_name || id).slice(0, 120) });
+        const id = (value?.id || value?.name || '');
+        if (typeof id !== 'string') continue;
+        const model = id.trim().replace(/^models\//, '');
+        if (model && model.length <= 200) models.set(model, { id: model, label: String(value.displayName || value.display_name || model).slice(0, 120) });
+        if (models.size === 2000) return [...models.values()];
       }
-      const following = protocol === 'gemini' ? data.nextPageToken : protocol === 'anthropic' && data.has_more ? data.last_id : '';
+      const following = protocol === 'gemini' ? data?.nextPageToken : protocol === 'anthropic' && data?.has_more ? data.last_id : '';
       if (!following || following === nextPage) break;
       nextPage = following;
     }
@@ -111,7 +118,7 @@ export function createUpstream({ assets, credentials, store }) {
       video: { ...binding, createPath: '/v1/videos', statusPath: '/v1/videos/{task_id}', contentPath: '/v1/videos/{task_id}/content' } };
   }
 
-  async function agent(selection, messages, { signal, onEvent, tools = [] } = {}) {
+  async function agentBuiltin(selection, messages, { signal, onEvent, tools = [] } = {}) {
     const config = modelConfig(selection);
     const request = buildCustomAgentRequest(config, await getKey(selection), messages, { tools });
     if (!tools.length) delete request.body.tools;
@@ -125,17 +132,72 @@ export function createUpstream({ assets, credentials, store }) {
     return result;
   }
 
+  async function agent(selection, messages, { signal, onEvent, tools = [] } = {}) {
+    if (!selection.callScript) return agentBuiltin(selection, messages, { signal, onEvent, tools });
+    const latest = messages.findLast(message => message.role === 'user');
+    const content = latest?.content;
+    const parts = Array.isArray(content) ? content : [];
+    const prompt = typeof content === 'string' ? content : parts.filter(part => part.type === 'text').map(part => part.text).join('\n');
+    const images = parts.map(part => part.image_url?.url).filter(Boolean);
+    let nativeResult;
+    const result = await invokeModelScript(selection, { capability: 'text', feature: images.length ? 'vision' : 'agent', messages, prompt, images }, {
+      request: requestFor, getKey, signal,
+      native: async (overrides, requestSignal) => {
+        const next = scriptPrompt(overrides?.prompt, prompt);
+        const turns = next === prompt ? messages : messages.map(message => message === latest
+          ? { ...message, content: parts.length ? [{ type: 'text', text: next }, ...parts.filter(part => part.type !== 'text')] : next }
+          : message);
+        nativeResult = await agentBuiltin(selection, turns, { signal: requestSignal, tools });
+        return { content: nativeResult.content };
+      },
+    });
+    const reply = typeof result === 'string' ? result : result?.content;
+    const toolCalls = nativeResult?.toolCalls || [];
+    if (typeof reply !== 'string' || reply.length > 128_000 || (!reply && !toolCalls.length)) throw desktopError('调用脚本没有返回有效的对话内容。', 'DESKTOP_CALL_SCRIPT_RESULT', 502);
+    if (reply) onEvent?.({ content: reply });
+    return { content: reply, toolCalls };
+  }
+
   async function platformInput(input, signal) {
     const data = await readMedia(input, signal);
     return { base64: data.bytes.toString('base64'), mime: data.mime, name: data.name || 'reference', type: 'reference' };
   }
 
   async function generate(task, signal) {
+    const { selection, parameters, kind, prompt, feature } = task;
+    const imageUrls = await inputImages(task.references, signal);
+    if (!selection.callScript) return generateBuiltin(task, signal, imageUrls);
+    let nativeResult;
+    const received = new Set();
+    const result = await invokeModelScript(selection, { capability: kind, feature, prompt, images: imageUrls, options: parameters }, {
+      request: requestFor, getKey, signal, received,
+      native: async (overrides, requestSignal) => {
+        nativeResult = await generateBuiltin({ ...task,
+          prompt: scriptPrompt(overrides?.prompt, prompt),
+          parameters: scriptOptions(overrides?.options, parameters, kind),
+        }, requestSignal, imageUrls);
+        const { authorize, ...result } = nativeResult;
+        return result;
+      },
+    });
+    const media = scriptMediaResult(result, kind, nativeResult, selection, received);
+    if (media.status === 'processing' && !media.upstreamTaskId) throw desktopError('调用脚本未返回视频任务编号。', 'DESKTOP_VIDEO_ID', 502);
+    return media;
+  }
+
+  async function generateBuiltin(task, signal, imageUrls) {
     const { selection, parameters, kind, prompt } = task;
     const config = modelConfig(selection);
     const key = await getKey(selection);
-    const imageUrls = await inputImages(task.references, signal);
     const model = selection.model;
+    if (kind === 'image' && isExtraImageAdapter(model.adapter)) {
+      return generateExtraImage(model.adapter, {
+        model: model.model, prompt, parameters, imageUrls,
+        request: (path, options) => requestFor(selection, joinCustomApiUrl(config.baseUrl, path), {
+          ...options, headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) }, signal,
+        }),
+      });
+    }
     if (kind === 'video' && model.adapter === 'gemini-video') {
       const videoImage = value => {
         const { bytes, mime } = dataMedia(value);
@@ -152,13 +214,16 @@ export function createUpstream({ assets, credentials, store }) {
       return { status: 'processing', upstreamTaskId: payload.name, urls: [] };
     }
     if (model.adapter === 'openai-images') {
-      const ratios = { '1:1': '1024x1024', '3:2': '1536x1024', '2:3': '1024x1536' };
-      const size = parameters.ratio === 'auto' ? 'auto' : ratios[parameters.ratio];
+      const size = parameters.ratio === 'auto' ? 'auto' : OPENAI_FIXED_IMAGE_SIZES[parameters.ratio];
       if (!size || parameters.resolution !== '1K') throw desktopError('OpenAI Images 模板支持 1K 及 1:1、3:2、2:3 或自动比例');
       const multipart = imageUrls.length > 0;
       const url = joinCustomApiUrl(config.baseUrl, multipart ? config.image.editPath : config.image.generationPath);
       const headers = key ? { Authorization: `Bearer ${key}` } : {};
       const fields = { model: model.model, prompt, size, n: parameters.count, ...(parameters.quality ? { quality: parameters.quality } : {}) };
+      if (supportsDesktopGptImageControls(model) && ['opaque', 'transparent'].includes(parameters.background)) {
+        fields.background = parameters.background;
+        if (parameters.background === 'transparent') fields.output_format = 'png';
+      }
       let body;
       if (multipart) {
         body = new FormData();
@@ -194,6 +259,22 @@ export function createUpstream({ assets, credentials, store }) {
   }
 
   async function poll(task, signal) {
+    const { selection, upstreamTaskId, parameters, feature } = task;
+    if (!selection.callScript) return pollBuiltin(task, signal);
+    let nativeResult;
+    const received = new Set();
+    const result = await invokeModelScript(selection, { capability: 'video', feature, taskId: upstreamTaskId, options: parameters }, {
+      request: requestFor, getKey, signal, received,
+      native: async (_overrides, requestSignal) => {
+        nativeResult = await pollBuiltin(task, requestSignal);
+        const { authorize, ...result } = nativeResult;
+        return result;
+      },
+    });
+    return scriptMediaResult(result, 'video', nativeResult, selection, received);
+  }
+
+  async function pollBuiltin(task, signal) {
     const { selection, upstreamTaskId } = task;
     const config = modelConfig(selection);
     const key = await getKey(selection);

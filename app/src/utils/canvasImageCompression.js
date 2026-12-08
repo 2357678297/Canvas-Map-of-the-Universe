@@ -1,4 +1,5 @@
 import { authenticatedFetch } from './authSession.js'
+import { isDesktopStudio } from './desktopStudio.js'
 
 export const CANVAS_IMAGE_TARGET_BYTES = 8 * 1024 * 1024
 export const CANVAS_IMAGE_MAX_BYTES = 48 * 1024 * 1024
@@ -52,6 +53,26 @@ export async function createCanvasImagePreview(file, options = {}) {
 
 export async function uploadCanvasFileToSignedUrl(file, signedUrl, options = {}) {
   if (!file || !signedUrl) throw new Error('上传参数不完整')
+  if (isDesktopStudio) {
+    // Only the desktop service may receive these files. The custom protocol adds
+    // its own local session header; a web bearer token must not be used here.
+    if (options.provider !== 'desktop' || typeof signedUrl !== 'string'
+      || !/^\/api\/canvas\/images\/direct-upload\/blob\/[a-f0-9-]{36}\/(original|preview)$/.test(signedUrl)) {
+      throw new Error('本地素材保存地址无效')
+    }
+    const response = await fetch(signedUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': options.mime || file.type || 'application/octet-stream' },
+      body: file,
+      credentials: 'omit',
+      redirect: 'error',
+    })
+    if (!response.ok) {
+      const result = await response.json().catch(() => null)
+      throw new Error(result?.error || `本地素材保存失败（${response.status}）`)
+    }
+    return
+  }
   if (options.provider === 'aliyun-oss' || options.mode === 'server-proxy') {
     const response = await authenticatedFetch(signedUrl, {
       method: 'PUT',

@@ -1,0 +1,101 @@
+/* Prompt card title, editor and resize grip. Action bars live in canvas-node-bars.css. */
+.app-shell .infinite-cv .canvas-card.is-prompt {
+  --prompt-grip-space: 34px;
+}
+
+.app-shell .infinite-cv .canvas-card.is-prompt .prompt-card-head {
+  --prompt-head-gap: 5px;
+  inset-inline: 8px !important;
+  top: auto !important;
+  bottom: calc(100% + var(--prompt-head-gap)) !important;
+  width: auto !important;
+}
+.canvas-card.is-prompt .prompt-card-head {
+  opacity: 0;
+  pointer-events: none;
+}
+/* Keep the pointer over the card when moving from its body to the title. */
+.canvas-card.is-prompt .prompt-card-head::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: var(--prompt-head-gap);
+}
+.infinite-cv.show-prompt-info .canvas-card.is-prompt .prompt-card-head,
+.canvas-card.is-prompt:is(:hover, .dragging, .node-resizing) .prompt-card-head,
+.canvas-card.is-prompt .prompt-card-head:is(:focus-within, .is-renaming) {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .canvas-card.is-prompt.selected .prompt-card-head {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.prompt-card-head .prompt-card-title { gap: 7px; }
+.prompt-card-title .prompt-card-drag {
+  display: block;
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  color: var(--canvas-ui-text-soft);
+}
+.prompt-card-type {
+  flex: none;
+  padding-inline-end: 8px;
+  border-inline-end: 1px solid var(--canvas-ui-border-strong);
+  color: var(--canvas-ui-text-soft);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.app-shell .infinite-cv .canvas-card.is-prompt :is(.prompt-card-label-display, .prompt-card-label-input) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 24ch;
+  padding-inline: 3px;
+  border-radius: 4px;
+}
+
+.app-shell .infinite-cv .canvas-card.is-prompt .prompt-card-editor {
+  inset: 0 0 var(--prompt-grip-space) !important;
+  padding: 0 !important;
+}
+.app-shell .infinite-cv .canvas-card.is-prompt .prompt-card-editor :is(.prompt-card-ta, .prompt-card-rich-preview) {
+  position: absolute !important;
+  inset: 0;
+  display: block;
+  margin: 0;
+  padding: 16px 18px 8px !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  font: inherit;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.app-shell .infinite-cv .canvas-card.is-prompt .prompt-card-editor .prompt-card-ta:not(.is-rich) {
+  color: var(--canvas-ui-text);
+}
+.app-shell .infinite-cv .canvas-card.is-prompt .prompt-card-editor .prompt-card-ta::placeholder {
+  color: var(--canvas-ui-muted);
+  opacity: 1;
+}
+.app-shell .infinite-cv .canvas-card.is-prompt:has(.prompt-card-ta:focus-visible) {
+  outline: 2px solid var(--ui-focus, var(--canvas-ui-accent));
+  outline-offset: 1px;
+}
+.app-shell .infinite-cv .canvas-card.is-prompt > .canvas-node-resize-handle {
+  right: 6px;
+  bottom: 5px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+/* At narrow widths, keep the parameter label and both icons. The full
+   summary remains in the accessible name and tooltip. */

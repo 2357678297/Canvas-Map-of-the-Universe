@@ -43,9 +43,9 @@ const publicDir = await mkdtemp(join(runtimePath, 'public-'))
 try {
   const source = join(appRoot, 'public')
   const assets = [
-    'agent', 'model-icons', 'apple-touch-icon.svg', 'app-loading.css', 'bg.css',
-    'bg-dark.png', 'bg-light.png', 'favicon_32.png', 'favicon.png', 'favicon.svg',
-    'hero-bg.png', 'logo.png', 'manifest.json',
+    'agent', 'model-icons', 'apple-touch-icon.svg', 'apple-touch-icon.png', 'app-loading.css', 'bg.css',
+    'bg-dark.png', 'bg-light.png', 'favicon.ico', 'favicon_32.png', 'favicon_48.png', 'favicon.png', 'favicon.svg',
+    'hero-bg.png', 'icon-192.png', 'icon-512.png', 'lockup.png', 'lockup-white.png', 'logo.png', 'manifest.json',
   ]
   for (const name of assets) await copyAsset(join(source, name), join(publicDir, name))
   for (const [name, fallback] of [['背景.png', 'bg-dark.png'], ['横标logo.png', 'logo.png']]) {
@@ -91,6 +91,10 @@ await bundleService({
   banner: { js: "import { createRequire as requireFrom } from 'node:module'; const require = requireFrom(import.meta.url);" },
 })
 await writeFile(join(runtimeDir, 'release-config.json'), JSON.stringify(config, null, 2), 'utf8')
+// 托盘图标：与 exe 图标同源，打包后从 asar 读取
+await copyFile(join(root, 'build', 'icon.png'), join(runtimeDir, 'icon.png'))
+// 提示词库：与站上同源的本机副本，随包分发，离线可用
+await copyFile(join(appRoot, 'server', 'data', 'prompt-library.json'), join(runtimeDir, 'prompt-library.json'))
 
 async function copyAsset(source, target) {
   const info = await lstat(source)

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { dataMedia, mediaId } from './assets.js';
-import { desktopError, MAX_ASSET_BYTES, MAX_IMAGE_BYTES } from './store.js';
-import { limitedResponse } from '../../server/services/custom-api-media.js';
+import { readRemoteMediaResponse } from './media-proxy.js';
+import { desktopError } from './store.js';
 
 const active = new Set(['submitting', 'processing']);
 const keyPattern = /^[A-Za-z0-9_-]{1,160}$/;
@@ -43,10 +43,11 @@ function parametersFor(task, values = {}) {
   const count = Number(values.count ?? values.n ?? task.parameters?.count ?? 1);
   const duration = Number(values.duration ?? task.parameters?.duration ?? 8);
   const quality = String(values.quality || task.parameters?.quality || '');
+  const background = !video ? (values.background ?? task.parameters?.background) : undefined;
   if (!/^(?:\d{1,2}:\d{1,2}|auto|adaptive)$/.test(ratio) || !/^(?:1K|2K|4K|480p|720p|1080p)$/.test(resolution)) throw desktopError('比例或分辨率无效');
   if (!Number.isInteger(count) || count < 1 || count > 4 || (video && count !== 1)) throw desktopError('生成数量无效');
   if (video && (!Number.isInteger(duration) || duration < 1 || duration > 30)) throw desktopError('视频时长无效');
-  return { ratio, resolution, count, duration, ...(['auto', 'low', 'medium', 'high'].includes(quality) ? { quality } : {}) };
+  return { ratio, resolution, count, duration, ...(['auto', 'low', 'medium', 'high'].includes(quality) ? { quality } : {}), ...(['auto', 'opaque', 'transparent'].includes(background) ? { background } : {}) };
 }
 
 async function cloudJson(response) {
@@ -57,6 +58,7 @@ async function cloudJson(response) {
 
 export function createTaskService({ store, assets, models, upstream, platform, recordUsage = () => {} }) {
   const submissions = new Map();
+  const imageAdmission = new Map();
   const polls = new Map();
   const controllers = new Map();
   let stopping = false;
@@ -68,7 +70,10 @@ export function createTaskService({ store, assets, models, upstream, platform, r
   };
   const update = (task, fields) => store.write('task', task.id, { ...task, ...fields, updatedAt: Date.now() });
   const view = task => ({ id: task.id, taskId: task.id, ownerUserId: 'desktop', kind: task.kind, feature: task.feature, status: task.status, prompt: task.prompt, parameters: task.parameters, source: task.selection.source, model: task.selection.model?.label || task.selection.modelId, modelId: task.selection.modelId, progress: task.progress || 0, outputs: task.outputs || [], error: task.error, pollError: task.pollError });
-  async function account() { return (await platform?.status?.())?.account?.id || ''; }
+  async function account() {
+    const status = await platform?.status?.();
+    return status?.connected ? status.account?.id || '' : '';
+  }
   for (const row of store.list('task')) {
     if (row.status === 'submitting' && !row.upstreamTaskId) {
       if (row.selection.source === 'platform' && row.kind === 'image' && row.entry === 'image' && !['masked-edit', 'image-compose'].includes(row.feature)) update(row, { status: 'processing', upstreamTaskId: row.id });
@@ -162,16 +167,22 @@ export function createTaskService({ store, assets, models, upstream, platform, r
     return { status: 'processing', progress: Number(result.progress) || 0 };
   }
   async function persistPlatformOutput(task, value, signal) {
-    const url = typeof value === 'string' ? value : value.originalUrl || value.url || value.publicUrl;
-    const assetId = mediaId(value?.assetId || value?.id || url);
-    if (!assetId && typeof url === 'string' && url.startsWith('data:')) return dataMedia(url);
-    if (assetId && (value?.assetId || !/^https?:/i.test(url || ''))) {
+    const url = typeof value === 'string' ? value : value?.originalUrl || value?.url || value?.publicUrl;
+    if (typeof url === 'string' && url.startsWith('data:')) return dataMedia(url);
+    const assetId = mediaId(url) || mediaId(value?.assetId) || (!/^https?:/i.test(url || '') && mediaId(value?.id));
+    if (assetId) {
       if (task.platformAccount !== await account()) throw desktopError('请连接提交此任务的平台账号', 'PLATFORM_ACCOUNT_CHANGED', 401);
-      const response = await platform.request(`/api/canvas/images/${encodeURIComponent(assetId)}`, { signal, expectedAccountId: task.platformAccount });
-      if (!response.ok) throw desktopError('平台素材下载失败', 'DESKTOP_PLATFORM_ASSET', response.status);
-      return { bytes: await limitedResponse(response, task.kind === 'video' ? MAX_ASSET_BYTES : MAX_IMAGE_BYTES), mime: response.headers.get('content-type') || (task.kind === 'video' ? 'video/mp4' : 'image/png') };
+      const response = await platform.request(`/api/canvas/images/${encodeURIComponent(assetId)}`, { signal, expectedAccountId: task.platformAccount, redirect: 'manual' });
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        const location = response.headers.get('location');
+        await response.body?.cancel().catch(() => {});
+        if (!location) throw desktopError('平台素材地址不可用', 'DESKTOP_PLATFORM_ASSET', 502);
+        // Download the public/signed CDN target without the platform bearer token.
+        return upstream.download(new URL(location, response.url || undefined).href, undefined, signal, false, task.kind);
+      }
+      return readRemoteMediaResponse(response, { kind: task.kind });
     }
-    return upstream.download(url, undefined, signal);
+    return upstream.download(url, undefined, signal, false, task.kind);
   }
   async function applyResult(task, result, signal) {
     const current = requireTask(task.id);
@@ -183,7 +194,11 @@ export function createTaskService({ store, assets, models, upstream, platform, r
     const outputs = [];
     for (const [index, value] of inputs.entries()) {
       if (signal.aborted) throw signal.reason;
-      const data = task.selection.source === 'platform' ? await persistPlatformOutput(task, value, signal) : String(value).startsWith('data:') ? dataMedia(value) : await upstream.download(value, task.selection, signal, result.authorize);
+      const data = task.selection.source === 'platform'
+        ? await persistPlatformOutput(task, value, signal)
+        : /^data:/i.test(value)
+          ? dataMedia(value)
+          : await upstream.download(value, task.selection, signal, result.authorize, task.kind);
       if (!data.mime.startsWith(`${task.kind}/`)) throw desktopError('上游结果类型与任务不匹配');
       outputs.push(await assets.save({ ...data, id: `${task.id.slice(0, 100)}-output-${index + 1}`, source: 'generated' }));
     }
@@ -206,10 +221,29 @@ export function createTaskService({ store, assets, models, upstream, platform, r
     submissions.set(task.id, running);
     return running;
   }
-  async function confirm(id, wait = false) {
+  const submissionLimit = 4;
+  const backlogLimit = 16;
+  const busy = () => desktopError('执行任务过多，请稍后重试', 'DESKTOP_TASK_LIMIT', 429);
+  async function confirm(id, wait = false, { waitForImageSlot = false } = {}) {
     const task = requireTask(id);
     if (task.status !== 'confirmation_required') return wait && submissions.has(id) ? submissions.get(id) : task;
-    if (stopping || submissions.size >= 4) throw desktopError('执行任务过多，请稍后重试', 'DESKTOP_TASK_LIMIT', 429);
+    if (stopping) throw busy();
+    if (submissions.size >= submissionLimit) {
+      if (!waitForImageSlot) throw busy();
+      const existing = imageAdmission.get(id);
+      if (existing) return existing;
+      if (imageAdmission.size >= backlogLimit) throw busy();
+      const admission = (async () => {
+        try {
+          while (!stopping && submissions.size >= submissionLimit && requireTask(id).status === 'confirmation_required') {
+            await Promise.race(submissions.values());
+          }
+          return await confirm(id, wait);
+        } finally { imageAdmission.delete(id); }
+      })();
+      imageAdmission.set(id, admission);
+      return admission;
+    }
     const row = update(task, { status: 'submitting', counted: true });
     queueUsage(row.id);
     const promise = launch(row);
@@ -247,7 +281,7 @@ export function createTaskService({ store, assets, models, upstream, platform, r
   async function close() {
     stopping = true;
     for (const controller of controllers.values()) controller.abort();
-    await Promise.allSettled([...submissions.values(), ...polls.values()]);
+    await Promise.allSettled([...submissions.values(), ...imageAdmission.values(), ...polls.values()]);
   }
   return { create, edit, confirm, status, get, cancel, view, close, queueUsage };
 }

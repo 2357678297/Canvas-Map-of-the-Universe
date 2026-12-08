@@ -1,19 +1,125 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { startDesktopService } from './index.mjs';
+import { downloadRemoteMedia, readRemoteMediaResponse } from './media-proxy.js';
 import { createCanvasProjectService } from '../../server/services/canvas-project-service.js';
+import { promptToReadableText } from '../../server/utils/prompt-text.js';
+import { openStore } from './store.js';
 
 const token = 'desktop-integration-token-is-private';
 const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'red' } }).png().toBuffer();
 const mask = await sharp(Buffer.concat([Buffer.alloc(128), Buffer.alloc(128, 255)]), { raw: { width: 16, height: 16, channels: 1 } }).png().toBuffer();
-const mp4 = Buffer.from('test video payload');
+const mp4 = Buffer.from('000000186674797069736f6d0000020069736f6d6d703431', 'hex');
 const offline = { status: async () => ({ connected: false }) };
+
+test('channels preserve legacy model IDs, use each group key, and restore native backups', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'walangx-channels-'));
+  const restoreDir = await mkdtemp(join(tmpdir(), 'walangx-channels-restore-'));
+  const apiCalls = [];
+  const provider = createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    apiCalls.push([url.pathname, url.search, req.headers.authorization, req.headers['x-goog-api-key']]);
+    if (req.method === 'POST') for await (const _ of req) { /* Consume request body. */ }
+    let response = {};
+    if (url.pathname === '/v1/models') response = { data: [{ id: 'legacy-image' }] };
+    if (url.pathname === '/v1beta/models') response = url.searchParams.has('pageToken')
+      ? { models: [{ name: 'models/gemini-second' }] }
+      : { models: [{ name: 'models/gemini-first', displayName: 'First model' }], nextPageToken: 'next' };
+    if (url.pathname === '/v1/images/generations') response = { data: [{ b64_json: png.toString('base64') }] };
+    if (url.pathname === '/v1beta/models/gemini-first:generateContent') {
+      response = { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: png.toString('base64') } }] } }] };
+    }
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(response));
+  });
+  provider.listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  const baseUrl = `http://127.0.0.1:${provider.address().port}`;
+  const legacy = { id: 'local-image-id', model: 'legacy-image', label: '旧生图', adapter: 'openai-images', capabilities: ['text-to-image'] };
+  const gemini = { id: 'mixed-image-id', model: 'gemini-first', adapter: 'gemini-image', capabilities: ['text-to-image'] };
+  let service;
+  let restored;
+  try {
+    // Use pre-change on-disk records so this exercises the published upgrade path.
+    const before = openStore(dataDir);
+    for (const [id, name, key, models] of [['legacy-image-group', '生图', 'images-fixture', [legacy]], ['legacy-second-group', '原生', 'native-fixture', []]]) {
+      before.write('encryptedSecret', id, { sealed: Buffer.from(key).toString('base64') });
+      before.write('connection', id, { id, name, protocol: 'openai', baseUrl, credential: id, models, advanced: { fixtureNote: 'secret-metadata' } });
+    }
+    before.write('route', 'text-to-image', { feature: 'text-to-image', candidates: [{ source: 'custom', modelId: legacy.id }], default: { source: 'custom', modelId: legacy.id } });
+    before.close();
+    service = await openService(dataDir, new Set());
+    const req = service.request;
+    const settingsPath = '/api/desktop/settings';
+    const settings = await req(settingsPath);
+    assert.equal(settings.channels.length, 1);
+    assert.equal(settings.connections.length, 2);
+    assert.ok(settings.connections.every(row => row.channelId === settings.channels[0].id && row.hasKey && !Object.hasOwn(row, 'credential')));
+    assert.equal(JSON.stringify(settings).includes('native-fixture'), false);
+    assert.equal((await req('/api/models')).defaultModelId, `desktop:${legacy.id}`);
+    const channelId = settings.channels[0].id;
+    const channelPath = `/api/desktop/channels/${channelId}`;
+    await req(channelPath, { name: '本机渠道', baseUrl }, 'PUT');
+    const groupPath = '/api/desktop/connections/legacy-second-group';
+    await req(groupPath, { channelId, protocol: 'gemini', name: '原生分组' }, 'PUT');
+    assert.deepEqual((await req(groupPath + '/discover', {})).models.map(row => row.id), ['gemini-first', 'gemini-second']);
+    assert.deepEqual((await req('/api/desktop/connections/legacy-image-group/discover', {})).models.map(row => row.id), ['legacy-image']);
+    await req(groupPath, { channelId, protocol: 'openai', models: [gemini] }, 'PUT');
+    await req('/api/generate/image2', { prompt: 'old route', _taskId: 'channel-legacy' });
+    await waitFor(req, '/api/generate/result/channel-legacy', r => r.status === 'completed');
+    const candidate = { source: 'custom', modelId: gemini.id };
+    await req('/api/desktop/routes/text-to-image', { candidates: [candidate], default: candidate }, 'PUT');
+    await req('/api/generate/image2', { prompt: 'mixed adapter', _taskId: 'channel-new' });
+    await waitFor(req, '/api/generate/result/channel-new', r => r.status === 'completed');
+    assert.deepEqual(apiCalls, [
+      ['/v1beta/models', '', undefined, 'native-fixture'],
+      ['/v1beta/models', '?pageToken=next', undefined, 'native-fixture'],
+      ['/v1/models', '', 'Bearer images-fixture', undefined],
+      ['/v1/images/generations', '', 'Bearer images-fixture', undefined],
+      ['/v1beta/models/gemini-first:generateContent', '', undefined, 'native-fixture'],
+    ]);
+    const plain = await service.channelSettings.export();
+    const full = await service.channelSettings.export(true);
+    assert.equal(JSON.stringify(plain).includes('secret-metadata'), false);
+    assert.ok(full.channels[0].groups.every(row => row.key && row.advanced.fixtureNote === 'secret-metadata'));
+    assert.ok(plain.channels[0].groups.every(row => !Object.hasOwn(row, 'key')));
+    restored = await openService(restoreDir, new Set());
+    assert.equal(await restored.channelSettings.import(full), 1);
+    const imported = await restored.request(settingsPath);
+    assert.equal(imported.connections.length, 2);
+    assert.ok(imported.connections.every(row => row.hasKey));
+    const importedGemini = imported.connections.flatMap(row => row.models).find(row => row.model === 'gemini-first');
+    assert.notEqual(importedGemini.id, gemini.id);
+    assert.equal(imported.routes['text-to-image'].default.modelId, importedGemini.id);
+    const invalid = structuredClone(full);
+    invalid.channels.push({ ...invalid.channels[0], baseUrl: 'invalid' });
+    await assert.rejects(restored.channelSettings.import(invalid), { code: 'DESKTOP_MODEL_CONFIG_INVALID' });
+    assert.equal((await restored.request(settingsPath)).channels.length, 1);
+    await req(channelPath, { baseUrl: baseUrl + '/replacement' }, 'PUT');
+    const moved = await req(settingsPath);
+    assert.ok(moved.connections.every(row => !row.hasKey && row.baseUrl.endsWith('/replacement')));
+    assert.equal(moved.routes['text-to-image'].default.modelId, gemini.id);
+    await req(channelPath, undefined, 'DELETE');
+    const removed = await req(settingsPath);
+    assert.equal(removed.channels.length, 0);
+    assert.equal(removed.connections.length, 0);
+    assert.deepEqual(removed.routes['text-to-image'].candidates, []);
+  } finally {
+    await service?.close();
+    await restored?.close();
+    provider.closeAllConnections();
+    provider.close();
+    await rm(dataDir, { recursive: true, force: true });
+    await rm(restoreDir, { recursive: true, force: true });
+  }
+});
 
 async function openService(dataDir, usage, platform = offline) {
   const service = await startDesktopService({
@@ -35,6 +141,65 @@ async function openService(dataDir, usage, platform = offline) {
   return { ...service, request };
 }
 
+test('guest recommendations are three distinct prompt-library cards and a refresh excludes the visible batch', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'walangx-cases-'));
+  const promptLibraryFile = new URL('../../server/data/prompt-library.json', import.meta.url);
+  const library = JSON.parse(await readFile(promptLibraryFile, 'utf8'));
+  const byId = new Map(library.items.map(item => [item.id, item]));
+  const service = await startDesktopService({
+    dataDir, promptLibraryFile, sessionToken: token, sealSecret: String, openSecret: String, platform: {
+      ...offline,
+      request() { assert.fail('Recommendations must not request the platform'); },
+    },
+  });
+  const headers = { 'x-walangx-desktop-session': token };
+  const get = async path => {
+    const response = await fetch(service.origin + path, { headers });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    return response.json();
+  };
+  try {
+    const { total } = await get('/api/desktop/prompts?pageSize=1');
+    assert.equal(total, byId.size);
+    const endpoint = '/api/desktop/prompts/recommendations';
+    const { cards } = await get(endpoint);
+    const exclude = new URLSearchParams(cards.map(card => ['exclude', card.id]));
+    const { cards: refreshed } = await get(`${endpoint}?${exclude}`);
+    assert.equal(cards.length, 3);
+    assert.equal(refreshed.length, 3);
+    const all = [...cards, ...refreshed];
+    assert.equal(new Set(all.map(card => card.id)).size, 6);
+    for (const card of all) {
+      const item = byId.get(card.id);
+      assert.ok(item?.coverUrl);
+      assert.equal(card.label, item.title);
+      assert.equal(card.sourceId, item.sourceId);
+      assert.equal(card.image, `/api/desktop/prompts/cover/${encodeURIComponent(item.id)}`);
+      assert.equal(card.prompt, promptToReadableText(item.prompt));
+    }
+    const cache = join(dataDir, 'prompt-covers');
+    await mkdir(cache);
+    for (const { id } of all) {
+      const coverUrl = new URL(byId.get(id).coverUrl).href;
+      const hash = createHash('sha256').update(`${id}\n${coverUrl}`).digest('hex');
+      await writeFile(join(cache, `${hash}.png`), png);
+    }
+    const cached = (await get(endpoint)).cards;
+    const skipCached = new URLSearchParams(cached.map(card => ['exclude', card.id]));
+    const nextCached = (await get(`${endpoint}?${skipCached}`)).cards;
+    assert.equal(cached.length, 3);
+    assert.equal(nextCached.length, 3);
+    assert.deepEqual(new Set([...cached, ...nextCached].map(card => card.id)), new Set(all.map(card => card.id)));
+    const cover = await fetch(service.origin + cached[0].image, { headers });
+    assert.equal(cover.status, 200);
+    assert.deepEqual(Buffer.from(await cover.arrayBuffer()), png);
+  } finally {
+    await service.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 async function waitFor(request, path, check) {
   for (let attempt = 0; attempt < 30; attempt++) {
     const result = await request(path);
@@ -44,6 +209,214 @@ async function waitFor(request, path, check) {
   }
   assert.fail('Task did not reach expected status');
 }
+
+test('media downloads follow signed redirects without forwarding provider credentials and enforce type/size', async () => {
+  const origin = 'https://provider.example.test';
+  const target = 'https://cdn.example.test/result?signature=example';
+  const seen = [];
+  async function request(url, init) {
+    seen.push([url.href, init.redirect, new Headers(init.headers).get('authorization')]);
+    if (url.origin === origin) return new Response(null, { status: 302, headers: { Location: target } });
+    return new Response(png, { headers: { 'Content-Type': 'application/octet-stream' } });
+  }
+  const result = await downloadRemoteMedia('/result', { baseUrl: origin, headers: { Authorization: 'Bearer fixture-key' }, kind: 'image', request });
+  assert.equal(result.mime, 'image/png');
+  assert.deepEqual(result.bytes, png);
+  assert.deepEqual(seen, [[`${origin}/result`, 'manual', 'Bearer fixture-key'], [target, 'manual', null]]);
+  seen.length = 0;
+  await assert.rejects(downloadRemoteMedia(`${origin}/cover`, { allowedHosts: new Set(['provider.example.test']), request }), { code: 'COVER_HOST_BLOCKED' });
+  assert.equal(seen.length, 1);
+  await assert.rejects(readRemoteMediaResponse(new Response('not an image', { headers: { 'Content-Type': 'image/png' } })), { code: 'DESKTOP_MEDIA_TYPE' });
+  await assert.rejects(readRemoteMediaResponse(new Response(png, { headers: { 'Content-Type': 'image/png' } }), { maxBytes: 8 }), { status: 413 });
+});
+
+test('image information describes the original file and excludes personal metadata', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'walangx-image-info-'));
+  const service = await openService(dataDir, new Set());
+  try {
+    const original = await sharp({ create: { width: 64, height: 96, channels: 3, background: 'blue' } })
+      .jpeg().withMetadata({ orientation: 6 }).withExifMerge({ IFD0: { Artist: 'Private Person' } }).toBuffer();
+    const preview = await sharp(png).resize(16, 24).webp().toBuffer();
+    const { upload } = await service.request('/api/canvas/images/direct-upload/init', {
+      name: 'private-project-name.jpg', mime: 'image/jpeg', size: original.length,
+    });
+    for (const [slot, mime, bytes] of [[upload.original, 'image/jpeg', original], [upload.preview, 'image/webp', preview]]) {
+      const response = await fetch(service.origin + slot.signedUrl, {
+        method: 'PUT', headers: { 'x-walangx-desktop-session': token, 'Content-Type': mime }, body: bytes,
+      });
+      assert.equal(response.status, 200);
+    }
+    const { item } = await service.request('/api/canvas/images/direct-upload/complete', {
+      id: upload.id, previewUploaded: true, layout: { cx: 120, cy: 60, note: 'private canvas note' },
+    });
+    const url = `/api/canvas/images/${item.id}/info`;
+    assert.deepEqual(await service.request(url), { ok: true, image: {
+      width: 96, height: 64, mime: 'image/jpeg', sizeBytes: original.length, source: 'upload',
+    } });
+    assert.equal((await fetch(service.origin + url)).status, 403);
+    assert.equal((await fetch(service.origin + `/api/canvas/images/${item.id}`, { headers: { 'x-walangx-desktop-session': token } })).status, 200);
+  } finally {
+    await service.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('image settings preserve native pixel size and send transparency only for supported OpenAI Images models', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'walangx-image-params-'));
+  const received = [];
+  const provider = createServer(async (req, res) => {
+    const buffers = [];
+    for await (const chunk of req) buffers.push(chunk);
+    received.push(JSON.parse(Buffer.concat(buffers)));
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ data: [{ b64_json: png.toString('base64') }] }));
+  });
+  provider.listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  let service;
+  try {
+    service = await openService(dataDir, new Set());
+    const req = service.request;
+    await req('/api/desktop/connections/image-settings', {
+      protocol: 'openai', baseUrl: `http://127.0.0.1:${provider.address().port}/v1`,
+      models: [
+        { id: 'gpt-image', model: 'gpt-image-1', adapter: 'openai-images', capabilities: ['text-to-image'] },
+        { id: 'basic-image', model: 'basic-image', adapter: 'openai-images', capabilities: ['text-to-image'] },
+      ],
+    }, 'PUT');
+    const catalog = (await req('/api/models')).models;
+    assert.deepEqual(catalog.find(model => model.id === 'desktop:gpt-image').supportedQualities, ['auto', 'low', 'medium', 'high']);
+    assert.ok(catalog.find(model => model.id === 'desktop:gpt-image').capabilities.controls.background.values.includes('transparent'));
+    assert.ok(!catalog.find(model => model.id === 'desktop:basic-image').capabilities.controls.background.values.includes('transparent'));
+    await req('/api/generate/image2', { _taskId: 'native-image-options', prompt: 'test', modelId: 'desktop:gpt-image', ratio: '3:2', resolution: '1K', quality: 'high', background: 'transparent' });
+    await waitFor(req, '/api/generate/result/native-image-options', r => r.status === 'completed');
+    await req('/api/generate/image2', { _taskId: 'basic-image-options', prompt: 'test', modelId: 'desktop:basic-image', ratio: 'auto', background: 'transparent' });
+    await waitFor(req, '/api/generate/result/basic-image-options', r => r.status === 'completed');
+    assert.deepEqual(received, [
+      { model: 'gpt-image-1', prompt: 'test', size: '1536x1024', n: 1, quality: 'high', background: 'transparent', output_format: 'png' },
+      { model: 'basic-image', prompt: 'test', size: 'auto', n: 1 },
+    ]);
+  } finally {
+    await service?.close();
+    provider.closeAllConnections();
+    provider.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('an explicit batch of six canvas images waits for native capacity without repeating a request', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'walangx-image-batch-'));
+  const received = [];
+  let release, started;
+  const gate = new Promise(resolve => { release = resolve; });
+  const firstFour = new Promise(resolve => { started = resolve; });
+  const provider = createServer(async (req, res) => {
+    const buffers = [];
+    for await (const chunk of req) buffers.push(chunk);
+    received.push(JSON.parse(Buffer.concat(buffers)));
+    if (received.length === 4) started();
+    await gate;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ data: [{ b64_json: png.toString('base64') }] }));
+  });
+  provider.listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  let service, batch;
+  try {
+    service = await openService(dataDir, new Set());
+    const req = service.request;
+    await req('/api/desktop/connections/batch', {
+      protocol: 'openai', baseUrl: `http://127.0.0.1:${provider.address().port}/v1`,
+      models: [{ id: 'batch-model', model: 'test-images', adapter: 'openai-images', capabilities: ['text-to-image'] }],
+    }, 'PUT');
+    const ids = Array.from({ length: 6 }, (_, i) => `batch-${i + 1}`);
+    batch = Promise.all(ids.map(id => req('/api/generate/image2', { _taskId: id, prompt: id, n: 1 })));
+    const deadline = AbortSignal.timeout(3000);
+    await Promise.race([firstFour, once(deadline, 'abort').then(() => { throw Error('Initial requests not started'); }), batch.then(() => { throw Error('Queue must wait until there is a slot'); })]);
+    assert.equal(received.length, 4);
+    release();
+    await batch;
+    for (const id of ids) await waitFor(req, `/api/generate/result/${id}`, r => r.status === 'completed');
+    assert.deepEqual(received.map(item => item.prompt).sort(), ids);
+    assert.ok(received.every(item => item.n === 1));
+  } finally {
+    release();
+    await batch?.catch(() => {});
+    await service?.close();
+    provider.closeAllConnections();
+    provider.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('guest media storage stays local, can separate new images and videos, and clears only disposable cache', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'walangx-local-storage-'));
+  const dataDir = join(root, 'data');
+  const pictures = join(root, 'picture-disk');
+  const videos = join(root, 'video-disk');
+  await Promise.all([mkdir(pictures), mkdir(videos)]);
+  let service;
+  let remoteCalls = 0;
+  const guest = { status: offline.status, request() { remoteCalls++; throw new Error('Guest must not upload to the platform'); } };
+  try {
+    service = await openService(dataDir, new Set(), guest);
+    const save = async (bytes, mime) => (await service.request('/api/canvas/images', { images: [{ base64: bytes.toString('base64'), mime }] })).items[0];
+    const legacy = await save(png, 'image/png');
+    assert.equal((await service.request('/api/canvas/projects')).storage, 'local');
+    const { project } = await service.request('/api/canvas/projects', { name: '游客本地项目' });
+    const written = await service.request(`/api/canvas/projects/${project.id}/document`, {
+      revision: project.revision,
+      document: { nodes: [{ id: 'local-image', type: 'image', assetId: legacy.id, url: legacy.url }], edges: [] },
+    }, 'PUT');
+    assert.equal(written.project.revision, project.revision + 1);
+    assert.throws(() => service.storage.choose('invalid', pictures), { code: 'DESKTOP_STORAGE_KIND' });
+    assert.throws(() => service.storage.choose('image', dataDir), { code: 'DESKTOP_STORAGE_OVERLAP' });
+    service.storage.choose('image', pictures);
+    service.storage.choose('video', videos);
+    const image = await save(png, 'image/png');
+    const duplicate = await save(png, 'image/png');
+    const video = await save(mp4, 'video/mp4');
+    const state = await service.storage.summary();
+    assert.equal(state.local.count, 4);
+    assert.equal(state.image.count, 3);
+    assert.equal(state.image.bytes, png.length * 2, 'identical files in one directory count once');
+    assert.equal(state.video.bytes, mp4.length);
+    assert.equal(state.image.path, join(await realpath(pictures), 'WalangxStudio-Images'));
+    assert.equal(state.video.path, join(await realpath(videos), 'WalangxStudio-Videos'));
+    assert.deepEqual(await readFile(join(dataDir, 'assets', legacy.sha256)), png);
+    assert.deepEqual(await readFile(join(state.image.path, image.sha256)), png);
+    assert.deepEqual(await readFile(join(state.video.path, video.sha256)), mp4);
+    await service.request(duplicate.url, undefined, 'DELETE');
+    assert.deepEqual(await readdir(state.image.path), [image.sha256]);
+    const cache = join(dataDir, 'prompt-covers');
+    const cover = join(cache, `${'1'.repeat(64)}.png`);
+    await mkdir(cache);
+    await writeFile(cover, png);
+    await writeFile(join(cache, 'other.dat'), 'preserve me');
+    await writeFile(join(dataDir, 'uploads', 'staged-file'), 'pending');
+    assert.deepEqual((await service.storage.summary()).coverCache, { bytes: png.length, count: 1 });
+    assert.deepEqual(await service.storage.clearCovers(), { bytes: png.length, count: 1 });
+    assert.deepEqual(await readdir(cache), ['other.dat']);
+    assert.equal(await readFile(join(dataDir, 'uploads', 'staged-file'), 'utf8'), 'pending');
+    service.storage.choose('image');
+    assert.equal((await service.storage.summary()).image.custom, false);
+    await service.close();
+    service = await openService(dataDir, new Set(), guest);
+    const after = await service.storage.summary();
+    assert.equal(after.image.path, join(await realpath(dataDir), 'assets'));
+    assert.equal(after.video.path, state.video.path);
+    assert.equal((await service.request(`/api/canvas/projects/${project.id}`)).project.document.nodes[0].assetId, legacy.id);
+    for (const [item, bytes] of [[legacy, png], [image, png], [video, mp4]]) {
+      const response = await fetch(service.origin + item.url, { headers: { 'x-walangx-desktop-session': token } });
+      assert.ok(response.ok);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+    }
+    assert.equal(remoteCalls, 0);
+  } finally {
+    await service?.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('desktop workspace persists local media, project chat and video work across restarts, including dot-prefixed folders', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), '.walangx-service-'));
@@ -69,10 +442,11 @@ test('desktop workspace persists local media, project chat and video work across
     }
     if (req.url === '/v1/videos') return res.end(JSON.stringify({ id: 'video-id', status: 'queued' }));
     if (req.url === '/v1/videos/video-id') return res.end(JSON.stringify({ id: 'video-id', status: 'completed' }));
-    if (req.url === '/v1/videos/video-id/content') {
-      res.setHeader('Content-Type', 'video/mp4');
-      return res.end(mp4);
-    }
+    if (req.url === '/v1/videos/video-id/content') return res.writeHead(302, { Location: '/media/clip' }).end();
+    if (req.url === '/media/clip') return res.writeHead(200, { 'Content-Type': 'video/mp4' }).end(mp4);
+    if (req.url === '/media/picture') return res.writeHead(302, { Location: '/media/picture-bin' }).end();
+    if (req.url === '/media/picture-bin') return res.writeHead(200, { 'Content-Type': 'application/octet-stream' }).end(png);
+    if (req.url === '/v1/images/generations') return res.end(JSON.stringify({ data: [{ url: '/media/picture' }] }));
     if (req.url.startsWith('/v1/images/')) return res.end(JSON.stringify({ data: [{ b64_json: png.toString('base64') }] }));
     res.statusCode = 404;
     res.end('{}');
@@ -111,7 +485,19 @@ test('desktop workspace persists local media, project chat and video work across
     await Promise.all([req('/api/desktop/tasks/image-unique/confirm', {}), req('/api/desktop/tasks/image-unique/confirm', {})]);
     const complete = await waitFor(req, '/api/desktop/tasks/image-unique', r => r.task.status === 'completed');
     assert.equal(complete.task.outputs.length, 1);
+    const generated = complete.task.outputs[0];
+    assert.equal(generated.url, '/api/canvas/images/image-unique-output-1');
+    assert.equal(generated.mime, 'image/png');
     assert.equal(paths.filter(path => path === '/v1/images/generations').length, 1);
+    assert.ok(paths.includes('/media/picture-bin'));
+
+    const sourceUrl = 'data:image/png;base64,' + png.toString('base64');
+    const imported = await req('/api/canvas/images/import-urls', { items: [{ url: sourceUrl, name: 'imported.png' }, { url: 'invalid' }] });
+    const fromLink = imported.items[0];
+    assert.equal(fromLink.sourceUrl, sourceUrl);
+    assert.equal(fromLink.source, 'import');
+    assert.equal(imported.errors[0].index, 1);
+    assert.ok(fromLink.url.startsWith('/api/canvas/images/'));
 
     const edit = await req('/api/ai-edit', { prompt: '将一半改成蓝色', modelId: 'desktop:p', editMode: 'brush', referenceImages: [item.url], mask: { base64: mask.toString('base64') } });
     assert.equal(edit.data.length, 1);
@@ -127,6 +513,8 @@ test('desktop workspace persists local media, project chat and video work across
     assert.equal(video.taskId, 'video-unique');
     for (let attempt = 0; !paths.includes('/v1/videos') && attempt < 50; attempt++) await new Promise(resolve => setTimeout(resolve, 10));
     await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(service.liveUpdateBlockReason(), 'generation');
+    assert.equal(service.holdForLiveRestart(), 'generation');
     await service.close();
     service = await openService(dataDir, usage);
     const finished = await waitFor(service.request, '/api/generate/video/video-unique', r => r.status === 'finished');
@@ -136,8 +524,16 @@ test('desktop workspace persists local media, project chat and video work across
     assert.deepEqual(Buffer.from(await ranged.arrayBuffer()), mp4.subarray(0, 4));
     assert.equal(paths.filter(path => path === '/v1/videos').length, 1);
     assert.equal((await service.request('/api/desktop/projects/' + project.id + '/chat')).messages[0].c, '保存对话');
-    assert.equal((await service.request('/api/canvas/images/mine')).total, 4);
+    for (const asset of [generated, fromLink]) {
+      const reopened = await fetch(service.origin + asset.url, { headers: { 'x-walangx-desktop-session': token } });
+      assert.deepEqual(Buffer.from(await reopened.arrayBuffer()), png);
+    }
+    assert.equal((await service.request('/api/canvas/images/mine')).total, 5);
     assert.equal(usage.size, 5);
+    assert.equal(service.holdForLiveRestart(), '');
+    const duringUpdate = await fetch(service.origin + '/health', { headers: { 'x-walangx-desktop-session': token } });
+    assert.equal(duringUpdate.status, 503);
+    assert.equal((await duringUpdate.json()).code, 'DESKTOP_UPDATING');
   } finally {
     await service?.close();
     provider.closeAllConnections();
@@ -150,11 +546,13 @@ test('desktop routes keep local Gemini and platform requests on their selected s
   const dataDir = await mkdtemp(join(tmpdir(), 'walangx-service-mixed-'));
   const usage = new Set();
   const platformCalls = [];
-  let account = { id: 'platform-user' };
+  const account = { id: 'platform-user' };
+  let connected = true;
   const platform = {
-    status: async () => ({ connected: Boolean(account), account }),
+    status: async () => ({ connected, account }),
     async request(path, init = {}) {
       platformCalls.push(path);
+      assert.equal(connected, true, 'signed-out requests must not reach the platform');
       if (init.expectedAccountId) assert.equal(init.expectedAccountId, account.id);
       if (path === '/api/models') return Response.json({ models: [
         { id: 'official-image', role: 'generate', capabilities: { family: 'image', operations: ['text-to-image'] } },
@@ -218,9 +616,31 @@ test('desktop routes keep local Gemini and platform requests on their selected s
     const settings = await req('/api/desktop/settings');
     assert.equal(settings.connections[0].hasKey, true);
     assert.equal(JSON.stringify(settings).includes('gemini-test-key'), false);
-    account = null;
-    assert.equal((await req('/api/models')).models.some(row => row.source === 'platform'), false);
-    assert.equal((await req('/api/models')).defaultModelId, 'desktop:gemini-image');
+    await req('/api/desktop/routes/text-to-image', { candidates, default: platformOption }, 'PUT');
+    const { task: cloudDraft } = await req('/api/desktop/tasks', { kind: 'image', prompt: 'Before logout', modelId: 'official-image' });
+    const beforeLogout = platformCalls.slice();
+    connected = false;
+    const guest = await req('/api/models');
+    assert.equal(guest.models.some(row => row.source === 'platform'), false);
+    assert.equal(guest.defaultModelId, 'desktop:gemini-image');
+    assert.equal((await req('/api/desktop/settings')).routes['text-to-image'].default.source, 'platform');
+    const headers = { 'x-walangx-desktop-session': token, 'Content-Type': 'application/json' };
+    const explicitCloud = await fetch(service.origin + '/api/generate/image2', {
+      method: 'POST', headers, body: JSON.stringify({ modelId: 'official-image', prompt: 'Do not send this' }),
+    });
+    assert.equal(explicitCloud.status, 409);
+    assert.match((await explicitCloud.json()).error, /仅使用自有模型/);
+    const cloudProjects = await fetch(service.origin + '/api/desktop/sync/projects', { headers });
+    assert.equal(cloudProjects.status, 401);
+    assert.equal((await cloudProjects.json()).code, 'PLATFORM_LOGIN_REQUIRED');
+    await req(`/api/desktop/tasks/${cloudDraft.id}/confirm`, {});
+    const draftResult = await req(`/api/desktop/tasks/${cloudDraft.id}`);
+    assert.equal(draftResult.task.status, 'failed');
+    assert.equal(draftResult.task.error.code, 'PLATFORM_ACCOUNT_CHANGED');
+    await req('/api/generate/image2', { prompt: 'Guest direct request', _taskId: 'guest-generation' });
+    await waitFor(req, '/api/generate/result/guest-generation', r => r.status === 'completed');
+    assert.equal(localCalls.length, 2);
+    assert.deepEqual(platformCalls, beforeLogout);
   } finally {
     await service.close();
     provider.closeAllConnections();

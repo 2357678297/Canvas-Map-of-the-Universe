@@ -1,13 +1,16 @@
-import { app, BrowserWindow, ipcMain, Menu, protocol, safeStorage, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, safeStorage, screen, session, shell, Tray } from 'electron'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
+import { open, rename, rm } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createStudioHandler, isStudioUrl, ONBOARDING_URL, STUDIO_SCHEME, WORKBENCH_URL } from './host.mjs'
 import { createDesktopUsage } from './usage.mjs'
+import { LIVE_EDITOR_REASONS, LIVE_UPDATE_DELAY, liveReleaseFor } from './live-release.mjs'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const runtimeDir = join(root, 'runtime')
+const portableLauncher = app.isPackaged ? process.env.PORTABLE_EXECUTABLE_FILE : undefined
 const sessionToken = randomBytes(32).toString('hex')
 const platformHosts = new Set(['walangx.cn', 'www.walangx.cn', 'desktop.walangx.cn', 'pay.walangx.cn'])
 const usageIntervalMs = 60 * 1000
@@ -16,9 +19,17 @@ let workbenchService
 let startup
 let usage
 let usageTimer
+let quitInProgress = false
 let shuttingDown = false
+let restartRequested = false
+let liveWatcher
+let liveTimer
+let livePending
+let liveRendererReady = false
+let storageOperationActive = false
 
 const configuration = JSON.parse(readFileSync(join(runtimeDir, 'release-config.json'), 'utf8'))
+const liveRelease = liveReleaseFor(process.execPath, { release: configuration.release === true, packaged: app.isPackaged })
 
 protocol.registerSchemesAsPrivileged([{
   scheme: STUDIO_SCHEME,
@@ -35,7 +46,134 @@ if (!primaryInstance) app.quit()
 function displayWindow() {
   if (!window || window.isDestroyed()) return
   if (window.isMinimized()) window.restore()
+  if (!window.isVisible()) window.show()
   window.focus()
+}
+
+// ── 用户偏好：关闭按钮行为（首次默认询问） ────────────────────────────────
+const preferencesFile = join(dataDir, 'preferences.json')
+const CLOSE_BEHAVIORS = new Set(['ask', 'minimize', 'quit'])
+const preferences = readPreferences()
+let tray
+let allowClose = false
+let closePromptOpen = false
+
+function readPreferences() {
+  const state = { closeBehavior: 'ask' }
+  try {
+    const saved = JSON.parse(readFileSync(preferencesFile, 'utf8'))
+    if (saved && CLOSE_BEHAVIORS.has(saved.closeBehavior)) state.closeBehavior = saved.closeBehavior
+  } catch {}
+  return state
+}
+
+function savePreferences(patch) {
+  Object.assign(preferences, patch)
+  try { writeFileSync(preferencesFile, JSON.stringify(preferences, null, 2), 'utf8') } catch {}
+  return { ...preferences }
+}
+
+function trayImage() {
+  for (const file of [join(runtimeDir, 'icon.png'), join(root, 'build', 'icon.png')]) {
+    try {
+      const image = nativeImage.createFromPath(file)
+      if (!image.isEmpty()) return image.resize({ width: 16, height: 16 })
+    } catch {}
+  }
+  try { return app.getFileIcon(process.execPath, { size: 'small' }) } catch { return nativeImage.createEmpty() }
+}
+
+function ensureTray() {
+  if (tray && !tray.isDestroyed()) return tray
+  tray = new Tray(trayImage())
+  tray.setToolTip('浪浪创意工作台 · 后台运行中')
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '打开工作台', click: () => displayWindow() },
+    { type: 'separator' },
+    { label: '退出程序', click: () => { allowClose = true; app.quit() } },
+  ]))
+  tray.on('click', () => displayWindow())
+  tray.on('double-click', () => displayWindow())
+  return tray
+}
+
+function hideToTray() {
+  if (!window || window.isDestroyed()) return
+  ensureTray()
+  window.hide()
+  try {
+    tray?.displayBalloon?.({
+      title: '浪浪创意工作台',
+      content: '已最小化到托盘，生成任务会继续在后台跑完。双击托盘图标恢复窗口。',
+    })
+  } catch {}
+}
+
+async function promptCloseBehavior() {
+  if (!window || window.isDestroyed() || closePromptOpen) return
+  closePromptOpen = true
+  try {
+    const { response, checkboxChecked } = await dialog.showMessageBox(window, {
+      type: 'question',
+      title: '关闭窗口',
+      message: '退出程序，还是最小化到托盘？',
+      detail: '最小化到托盘后，正在排队和生成中的图片/视频会继续在后台完成；双击托盘图标即可恢复窗口。'
+        + '选择会记在这里，随时可以在「桌面设置 → 偏好设置」里修改。',
+      buttons: ['最小化到托盘', '退出程序'],
+      defaultId: 0,
+      cancelId: 0,
+      checkboxLabel: '记住我的选择，下次不再询问',
+      checkboxChecked: false,
+      noLink: true,
+    })
+    const mode = response === 1 ? 'quit' : 'minimize'
+    if (checkboxChecked) savePreferences({ closeBehavior: mode })
+    if (mode === 'quit') {
+      allowClose = true
+      window.close()
+    } else {
+      hideToTray()
+    }
+  } finally {
+    closePromptOpen = false
+  }
+}
+
+// ── 窗口尺寸记忆：首次启动直接最大化，之后恢复上次的大小/位置 ──────────────
+const windowStateFile = join(dataDir, 'window-state.json')
+const MIN_WINDOW_WIDTH = 1120   // 工作台 <1080px 会出锁定遮罩，窗口下限留出 DPI/滚动条余量
+const MIN_WINDOW_HEIGHT = 700
+let windowStateTimer
+
+function readWindowState() {
+  try {
+    const saved = JSON.parse(readFileSync(windowStateFile, 'utf8'))
+    const b = saved?.bounds
+    const valid = b && [b.x, b.y, b.width, b.height].every(Number.isFinite)
+    if (!valid) return { maximized: saved?.maximized !== false }
+    const area = screen.getDisplayMatching({ x: b.x, y: b.y, width: Math.max(1, b.width), height: Math.max(1, b.height) }).workArea
+    const onScreen = b.x + b.width > area.x + 120 && b.x < area.x + area.width - 120
+      && b.y + b.height > area.y + 80 && b.y < area.y + area.height - 80
+    if (!onScreen) return { maximized: saved.maximized !== false }
+    return { maximized: saved.maximized !== false, bounds: b }
+  } catch {
+    return { maximized: true }   // 没有记录 → 首次启动全屏
+  }
+}
+
+function persistWindowState() {
+  if (!window || window.isDestroyed()) return
+  try {
+    const maximized = window.isMaximized()
+    const bounds = maximized ? window.getNormalBounds() : window.getBounds()
+    writeFileSync(windowStateFile, JSON.stringify({ maximized, bounds }), 'utf8')
+  } catch {}
+}
+
+function scheduleWindowStateSave() {
+  if (windowStateTimer) clearTimeout(windowStateTimer)
+  windowStateTimer = setTimeout(persistWindowState, 400)
+  windowStateTimer.unref?.()
 }
 
 async function openExternal(rawUrl) {
@@ -100,14 +238,178 @@ async function showTerms() {
   return { ok: true }
 }
 
+function checkLiveRelease() {
+  if (!liveRelease || quitInProgress || restartRequested || !window || window.isDestroyed()) return
+  const target = liveRelease.nextBuild()
+  if (!target) {
+    if (livePending) {
+      livePending = undefined
+      liveRelease.report(liveRendererReady ? 'ready' : 'starting')
+    }
+    return
+  }
+  if (livePending?.target !== target) livePending = { target, reason: 'not-ready' }
+  const busy = (storageOperationActive && 'busy') || workbenchService?.liveUpdateBlockReason()
+  liveRelease.report('waiting', target, busy || livePending.reason)
+  if (!busy && livePending.reason !== 'invalid' && !window.webContents.isDestroyed() &&
+      window.webContents.mainFrame?.url.split(/[?#]/, 1)[0] === WORKBENCH_URL) {
+    // The mounted workbench answers only after it has checked and saved its data.
+    // A subframe or delayed page navigation must never suppress this pulse.
+    window.webContents.send('studio:live-update', target)
+  }
+}
+
+function observeLiveRelease() {
+  if (!liveRelease) return
+  try {
+    liveWatcher = watch(liveRelease.root, { persistent: false }, (_event, filename) => {
+      if (filename === 'current' || !filename) checkLiveRelease()
+    })
+    liveWatcher.on('error', () => liveWatcher.close())
+  } catch { /* Polling also handles replacement and transient file access. */ }
+  liveTimer = setInterval(checkLiveRelease, LIVE_UPDATE_DELAY)
+  liveTimer.unref()
+  checkLiveRelease()
+}
+
+function relaunchStudio() {
+  if (liveRelease) {
+    app.relaunch({ execPath: liveRelease.launcher, args: [] })
+    return
+  }
+  if (!portableLauncher) {
+    app.relaunch()
+    return
+  }
+  // 外层启动器会清理本次解包目录，重启从便携程序所在目录重新解包。
+  process.chdir(dirname(portableLauncher))
+  app.relaunch({ execPath: portableLauncher, args: process.argv.slice(1) })
+}
+
+function requestRestart() {
+  restartRequested = true
+  setImmediate(() => app.quit())
+  return { ok: true }
+}
+
+function storageCommand(callback) {
+  return async (...args) => {
+    if (!workbenchService || !usage.hasAccepted() || restartRequested || quitInProgress) return { ok: false, error: '工作台暂不可用。' }
+    if (storageOperationActive) return { ok: false, error: '正在处理另一项储存操作。' }
+    storageOperationActive = true
+    try {
+      return { ok: true, ...await callback(workbenchService.storage, window.webContents.session, ...args) }
+    } catch (cause) {
+      return { ok: false, error: cause?.status ? cause.message : '本机储存操作失败，请检查磁盘后重试。' }
+    } finally { storageOperationActive = false }
+  }
+}
+
+async function storageSnapshot(storage, studioSession) {
+  const [state, browserBytes] = await Promise.all([storage.summary(), studioSession.getCacheSize().catch(() => 0)])
+  return { ...state, cacheBytes: state.coverCache.bytes + browserBytes }
+}
+
+const CHANNEL_BACKUP_LIMIT = 8 * 1024 * 1024
+
+async function readChannelBackup(path) {
+  const file = await open(path, 'r')
+  try {
+    const info = await file.stat()
+    if (!info.isFile() || info.size > CHANNEL_BACKUP_LIMIT) throw new Error('Invalid backup size')
+    const buffer = Buffer.alloc(info.size + 1)
+    let offset = 0
+    while (offset < buffer.length) {
+      const { bytesRead } = await file.read(buffer, offset, buffer.length - offset)
+      if (!bytesRead) break
+      offset += bytesRead
+    }
+    if (offset > info.size) throw new Error('Backup changed during read')
+    return JSON.parse(buffer.subarray(0, offset).toString('utf8'))
+  } finally { await file.close() }
+}
+
+async function exportChannelSettings() {
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'question', title: '导出渠道配置', message: '选择备份内容',
+    detail: '普通备份包含渠道、分组、模型和本地功能路由。完整备份还会包含明文 API Key 与高级配置，请妥善保管。',
+    buttons: ['仅导出配置', '包含密钥', '取消'], defaultId: 0, cancelId: 2, noLink: true,
+  })
+  if (response === 2 || quitInProgress) return { canceled: true }
+  const { canceled, filePath } = await dialog.showSaveDialog(window, {
+    title: '保存渠道备份', defaultPath: join(app.getPath('documents'), 'walangx-channels.json'),
+    filters: [{ name: '工作台配置', extensions: ['json'] }],
+  })
+  if (canceled || !filePath || quitInProgress) return { canceled: true }
+  const document = await workbenchService.channelSettings.export(response === 1)
+  if (!await writeBackup(filePath, document)) return { ok: false, error: '配置备份超过 8 MB。' }
+  return { count: document.channels.length }
+}
+
+async function writeBackup(filePath, document) {
+  const bytes = Buffer.from(JSON.stringify(document, null, 2), 'utf8')
+  if (bytes.length > CHANNEL_BACKUP_LIMIT) return false
+  const temporary = join(dirname(filePath), `.${basename(filePath)}.${randomBytes(8).toString('hex')}.tmp`)
+  const file = await open(temporary, 'wx', 0o600)
+  try {
+    try { await file.writeFile(bytes); await file.sync() } finally { await file.close() }
+    await rename(temporary, filePath)
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => {})
+    throw error
+  }
+  return true
+}
+
+async function importChannelSettings() {
+  const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+    title: '导入渠道配置', properties: ['openFile'],
+    filters: [{ name: '工作台配置', extensions: ['json'] }],
+  })
+  if (canceled || !filePaths[0] || quitInProgress) return { canceled: true }
+  let document
+  try { document = await readChannelBackup(filePaths[0]) }
+  catch { return { ok: false, error: '无法读取配置，请选择不超过 8 MB 的有效 JSON 文件。' } }
+  if (quitInProgress || restartRequested) return { canceled: true }
+  const count = await workbenchService.channelSettings.import(document)
+  return { count }
+}
+
+async function exportCallScripts(_storage, _session, id) {
+  if (id !== undefined && (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id))) return { ok: false, error: '脚本标识无效。' }
+  const document = workbenchService.callScripts.export(id)
+  const { canceled, filePath } = await dialog.showSaveDialog(window, {
+    title: id ? '导出调用脚本' : '导出全部调用脚本',
+    defaultPath: join(app.getPath('documents'), id ? `${id}.call-scripts.json` : 'walangx.call-scripts.json'),
+    filters: [{ name: '调用脚本包', extensions: ['json'] }],
+  })
+  if (canceled || !filePath || quitInProgress) return { canceled: true }
+  if (!await writeBackup(filePath, document)) return { ok: false, error: '脚本包超过 8 MB。' }
+  return { count: document.scripts.length }
+}
+
+async function importCallScripts() {
+  const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+    title: '导入调用脚本包', properties: ['openFile'],
+    filters: [{ name: '调用脚本包', extensions: ['json'] }],
+  })
+  if (canceled || !filePaths[0] || quitInProgress || restartRequested) return { canceled: true }
+  let document
+  try { document = await readChannelBackup(filePaths[0]) }
+  catch { return { ok: false, error: '请选择不超过 8 MB 的有效脚本包 JSON 文件。' } }
+  if (quitInProgress || restartRequested) return { canceled: true }
+  return workbenchService.callScripts.import(document)
+}
+
 function registerIpc() {
-  function register(name, callback, onlyWelcome = false) {
+  function register(name, callback, pageUrl) {
+    const pagePath = pageUrl && new URL(pageUrl).pathname
     ipcMain.handle('studio:' + name, (event, ...args) => {
       const frame = event.senderFrame
-      if (event.sender !== window?.webContents || frame?.parent || !isStudioUrl(frame?.url)) {
+      if (event.sender !== window?.webContents || frame?.parent || !isStudioUrl(frame?.url)
+        || (pagePath && new URL(frame.url).pathname !== pagePath)) {
         throw new Error('Window is not authorized')
       }
-      if (onlyWelcome && new URL(frame.url).pathname !== '/welcome/') throw new Error('Open the terms page first')
       return callback(...args)
     })
   }
@@ -117,15 +419,93 @@ function registerIpc() {
     activated: usage.hasAccepted(),
     pending: usage.isPending(),
     workbenchReady: Boolean(workbenchService),
-  }), true)
-  register('accept-terms', () => usage.accept(), true)
-  register('open-workbench', openWorkbench, true)
+  }), ONBOARDING_URL)
+  register('accept-terms', () => usage.accept(), ONBOARDING_URL)
+  register('open-workbench', openWorkbench, ONBOARDING_URL)
   register('show-terms', showTerms)
   register('open-external', rawUrl => {
     if (!usage.hasAccepted()) return { ok: false, error: '请先启用工作台。' }
     return openExternal(rawUrl)
   })
-  register('exit', () => { app.quit() }, true)
+  register('open-project-repository', async () => {
+    await shell.openExternal('https://github.com/2357678297/Canvas-Map-of-the-Universe')
+  }, WORKBENCH_URL)
+  register('exit', () => { app.quit() }, ONBOARDING_URL)
+  register('live-workbench-ready', () => {
+    const version = app.getVersion()
+    if (!liveRelease) return { buildId: '', version }
+    liveRendererReady = true
+    liveRelease.report('ready')
+    setImmediate(checkLiveRelease)
+    return { buildId: liveRelease.id, version }
+  }, WORKBENCH_URL)
+  register('defer-live-update', (target, reason) => {
+    if (!liveRelease || livePending?.target !== target) return
+    livePending.reason = LIVE_EDITOR_REASONS.has(reason) ? reason : 'busy'
+    liveRelease.report('waiting', target, livePending.reason)
+  }, WORKBENCH_URL)
+  register('apply-live-update', target => {
+    if (!liveRelease || !target || liveRelease.nextBuild() !== target || restartRequested || quitInProgress || storageOperationActive || !workbenchService) {
+      return { ok: false }
+    }
+    if (!liveRelease.verifyBuild(target)) {
+      if (livePending?.target === target) livePending.reason = 'invalid'
+      liveRelease.report('waiting', target, 'invalid')
+      return { ok: false, invalid: true }
+    }
+    const reason = workbenchService.holdForLiveRestart()
+    if (reason) {
+      liveRelease.report('waiting', target, reason)
+      return { ok: false }
+    }
+    liveRelease.report('waiting', target, 'restarting')
+    return requestRestart()
+  }, WORKBENCH_URL)
+  register('restart', () => {
+    if (restartRequested) return { ok: true }
+    if (quitInProgress) return { ok: false, error: '程序正在退出。' }
+    if ((liveRelease && !existsSync(liveRelease.launcher)) || (portableLauncher && !existsSync(portableLauncher))) {
+      return { ok: false, error: '找不到工作台启动文件，请先恢复该文件。' }
+    }
+    return requestRestart()
+  }, WORKBENCH_URL)
+  register('get-preferences', () => ({
+    closeBehavior: preferences.closeBehavior,
+  }))
+  register('set-close-behavior', mode => {
+    if (!CLOSE_BEHAVIORS.has(mode)) throw new Error('无效的关闭行为')
+    return savePreferences({ closeBehavior: mode })
+  })
+  register('import-channel-settings', storageCommand(importChannelSettings), WORKBENCH_URL)
+  register('export-channel-settings', storageCommand(exportChannelSettings), WORKBENCH_URL)
+  register('import-call-scripts', storageCommand(importCallScripts), WORKBENCH_URL)
+  register('export-call-scripts', storageCommand(exportCallScripts), WORKBENCH_URL)
+  register('get-storage', storageCommand(storageSnapshot), WORKBENCH_URL)
+  register('choose-storage-folder', storageCommand(async (storage, studioSession, kind) => {
+    if (kind !== 'image' && kind !== 'video') return { ok: false, error: '未知的媒体储存类别。' }
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: kind === 'image' ? '选择新图片的储存位置' : '选择新视频的储存位置',
+      properties: ['openDirectory'],
+      defaultPath: app.getPath('documents'),
+      buttonLabel: '使用此文件夹',
+    })
+    if (canceled || !filePaths[0] || quitInProgress) return { canceled: true }
+    storage.choose(kind, filePaths[0])
+    return storageSnapshot(storage, studioSession)
+  }), WORKBENCH_URL)
+  register('reset-storage-folder', storageCommand(async (storage, studioSession, kind) => {
+    storage.choose(kind)
+    return storageSnapshot(storage, studioSession)
+  }), WORKBENCH_URL)
+  register('open-storage-folder', storageCommand(async (storage, _studioSession, kind) => {
+    const failure = await shell.openPath(storage.reveal(kind))
+    return failure ? { ok: false, error: '无法打开目录，请检查磁盘是否可用。' } : {}
+  }), WORKBENCH_URL)
+  register('clear-local-cache', storageCommand(async (storage, studioSession) => {
+    await storage.clearCovers()
+    await studioSession.clearCache()
+    return storageSnapshot(storage, studioSession)
+  }), WORKBENCH_URL)
 }
 
 function protectRenderer(studioSession) {
@@ -154,13 +534,17 @@ async function boot() {
 
   Menu.setApplicationMenu(null)
   registerIpc()
+  const savedWindow = readWindowState()
   window = new BrowserWindow({
-    width: 1360,
-    height: 900,
-    minWidth: 800,
-    minHeight: 540,
+    width: Math.max(MIN_WINDOW_WIDTH, savedWindow.bounds?.width ?? 1360),
+    height: Math.max(MIN_WINDOW_HEIGHT, savedWindow.bounds?.height ?? 900),
+    ...(savedWindow.bounds ? { x: savedWindow.bounds.x, y: savedWindow.bounds.y } : {}),
+    minWidth: MIN_WINDOW_WIDTH,
+    minHeight: MIN_WINDOW_HEIGHT,
+    show: false,
     autoHideMenuBar: true,
     title: '浪浪创意工作台',
+    ...(app.isPackaged ? {} : { icon: join(root, 'build', 'icon.png') }),
     webPreferences: {
       partition,
       preload: join(root, 'preload.cjs'),
@@ -170,6 +554,27 @@ async function boot() {
       webviewTag: false,
     },
   })
+  window.once('ready-to-show', () => {
+    if (!window || window.isDestroyed()) return
+    if (savedWindow.maximized) window.maximize()   // 默认全屏
+    window.show()
+  })
+  for (const eventName of ['resize', 'move', 'maximize', 'unmaximize', 'close']) {
+    window.on(eventName, scheduleWindowStateSave)
+  }
+  window.on('close', event => {
+    if (allowClose || shuttingDown) return
+    const mode = preferences.closeBehavior
+    if (mode === 'quit') return
+    event.preventDefault()
+    if (mode === 'minimize') { hideToTray(); return }
+    void promptCloseBehavior()   // 首次关闭：询问并可选记住
+  })
+  if (primaryInstance) liveRelease?.report('starting')
+  window.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) liveRendererReady = false
+  })
+  window.webContents.on('render-process-gone', () => { liveRendererReady = false })
   window.webContents.on('will-navigate', (event, url) => {
     if (!isStudioUrl(url)) event.preventDefault()
   })
@@ -179,17 +584,26 @@ async function boot() {
   })
   const initial = usage.hasAccepted() && (await openWorkbench()).ok
   if (!initial) await window.loadURL(ONBOARDING_URL)
+  observeLiveRelease()
   usageTimer = setInterval(() => { void usage.flush().catch(() => {}) }, usageIntervalMs)
   usageTimer.unref()
 }
 
 if (primaryInstance) {
-  app.on('second-instance', displayWindow)
+  app.on('second-instance', () => {
+    displayWindow()
+    checkLiveRelease()
+  })
   app.on('window-all-closed', () => app.quit())
   app.on('before-quit', event => {
     if (shuttingDown || !usage) return
     event.preventDefault()
+    if (quitInProgress) return
+    quitInProgress = true
+    persistWindowState()
     clearInterval(usageTimer)
+    clearInterval(liveTimer)
+    liveWatcher?.close()
     void (async () => {
       try {
         if (startup) await startup.catch(() => {})
@@ -197,7 +611,7 @@ if (primaryInstance) {
       } finally {
         try { await usage.close() } finally {
           shuttingDown = true
-          app.quit()
+          try { if (restartRequested) relaunchStudio() } finally { app.quit() }
         }
       }
     })().catch(() => {})

@@ -30,7 +30,11 @@ export function createDesktopPlatform({
     }
     const url = new URL(path, origin)
     if (url.origin !== origin) throw platformError('平台接口地址无效', 'PLATFORM_PATH', 400)
-    return fetchImpl(url, { ...init, redirect: 'error', signal: init.signal ?? AbortSignal.timeout(30_000) })
+    const redirect = init.redirect === 'manual' && (!init.method || init.method === 'GET')
+      && /^\/api\/canvas\/images\/[A-Za-z0-9_-]{1,128}$/.test(path) ? 'manual' : 'error'
+    const deadline = AbortSignal.timeout(30_000)
+    const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline
+    return fetchImpl(url, { ...init, redirect, signal })
   }
 
   async function json(path, body, headers, method = 'POST') {

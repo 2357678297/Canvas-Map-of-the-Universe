@@ -3,11 +3,24 @@ import App from './App.vue'
 import router from './router'
 import './style.css'
 import './styles/ui-action-foregrounds.css'
+import './styles/brand-polish.css'
+import './styles/theme-vars.css'
+import './styles/themes/soft-glass/soft-glass.css'
+import { installSoftGlassMotion } from './styles/themes/soft-glass/soft-glass-motion.js'
+import { installSoftGlassPreset, upgradeSoftGlassPresets } from './styles/themes/soft-glass/soft-glass-preset.js'
 import { currentTheme, initTheme } from './utils/themeManager.js'
+import { initCustomThemes } from './utils/themeStore.js'
 import { loadPublishedUiTheme, startPublishedUiThemeSync } from './utils/uiThemeClient.js'
 import { isDesktopStudio } from './utils/desktopStudio.js'
 
 initTheme()
+initCustomThemes()
+upgradeSoftGlassPresets()
+installSoftGlassMotion()
+// 一键预览：?themePreset=soft-glass（幂等安装并启用「柔和玻璃」）
+if (new URLSearchParams(window.location.search).get('themePreset') === 'soft-glass') {
+  try { installSoftGlassPreset() } catch (error) { console.error('soft glass preset failed:', error) }
+}
 const previewTheme = new URLSearchParams(window.location.search).get('theme')
 if (previewTheme === 'light' || previewTheme === 'dark') {
   currentTheme.value = previewTheme

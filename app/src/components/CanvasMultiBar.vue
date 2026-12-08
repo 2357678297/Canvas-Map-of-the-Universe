@@ -1,76 +1,41 @@
 <template>
-  <div
+  <CanvasNodeBar
+    ref="bar"
+    :kind="groupTitle ? 'group' : 'selection'"
+    :label="groupTitle ? '分组节点操作' : '多选节点操作'"
     class="canvas-multi-bar"
     :class="{ show: visible }"
     :style="barStyle"
     @pointerdown.stop
     @pointerup.stop
-    @wheel.stop.prevent
+    @wheel.stop
     @dblclick.stop
   >
-    <span class="canvas-multi-bar-lab">已选 {{ pickedCount }}</span>
-    <span v-if="groupTitle" class="canvas-multi-bar-sub">{{ groupTitle }}</span>
-    <span v-if="promptCount" class="canvas-multi-bar-sub">提示词 {{ promptCount }}</span>
-    <span v-if="infoCount" class="canvas-multi-bar-sub">信息 {{ infoCount }}</span>
-    <button
-      type="button"
-      class="canvas-multi-bar-btn accent"
-      title="将所选节点整理为整齐网格"
-      aria-label="整理排版"
-      @click.stop="emit('arrange')"
-    ><svg aria-hidden="true"><use href="#wc-icon-layout" /></svg>整理排版</button>
-    <button
-      v-if="promptCount > 0"
-      type="button"
-      class="canvas-multi-bar-btn accent"
-      @click.stop="emit('generate')"
-    >✦ 批量生成</button>
-    <button
-      v-if="imageCount >= 1"
-      type="button"
-      class="canvas-multi-bar-btn accent"
-      :disabled="describeBusy || !describeReady"
-      title="使用 AI 为每张图片生成一个已连接的提示词节点"
-      @click.stop="emit('describe')"
-    >⌁ {{ describeBusy ? '描述中' : ('AI 描述 ' + imageCount + ' 张') }} <em class="canvas-multi-billing">{{ describeBilling }}</em></button>
-    <button
-      v-if="imageCount >= 1"
-      type="button"
-      class="canvas-multi-bar-btn"
-      title="批量本地工具"
-      @click.stop="emit('batch-tools')"
-    >🛠 批量工具</button>
-    <button
-      v-if="imageCount >= 2"
-      type="button"
-      class="canvas-multi-bar-btn"
-      title="在首张媒体卡内融合所选图片"
-      aria-label="融合编辑所选图片"
-      @click.stop="emit('fuse')"
-    >融合编辑</button>
-    <button
-      v-if="imageCount >= 2"
-      type="button"
-      class="canvas-multi-bar-btn accent"
-      title="拼接已选图片"
-      @click.stop="emit('merge')"
-    >拼接</button>
-    <button v-if="!groupTitle" type="button" class="canvas-multi-bar-btn" title="将所选节点打组并保存为可复用工作流" @click.stop="emit('group')">打组</button>
+    <span class="node-bar-caption" :title="summary">{{ summary }}</span>
+    <CanvasNodeAction icon="layout" label="整理排版" detail="将所选节点整理为整齐网格" @click.stop="emit('arrange')" />
+    <CanvasNodeAction v-if="promptCount > 0" icon="sparkles" label="批量生成" tone="primary" :detail="`${promptCount} 张提示词卡`" @click.stop="emit('generate')" />
+    <CanvasNodeAction v-if="imageCount >= 1" icon="wand" :label="describeBusy ? '描述中…' : `AI 描述 ${imageCount} 张`" :detail="describeBilling" :disabled="describeBusy || !describeReady" @click.stop="emit('describe')" />
+    <CanvasNodeAction v-if="imageCount >= 1" icon="sliders" label="批量工具" @click.stop="emit('batch-tools')" />
+    <CanvasNodeAction v-if="imageCount >= 2" icon="edit" label="融合编辑" detail="在首张图片中编辑所选参考" @click.stop="emit('fuse')" />
+    <CanvasNodeAction v-if="imageCount >= 2" icon="merge" label="拼接已选图片" @click.stop="emit('merge')" />
+    <CanvasNodeAction v-if="!groupTitle" icon="group" label="打组" detail="将所选节点保存为可复用工作流" @click.stop="emit('group')" />
     <template v-else>
-      <button type="button" class="canvas-multi-bar-btn accent" title="按内部连线顺序运行工作流" @click.stop="emit('run')">▶ 运行</button>
-      <button type="button" class="canvas-multi-bar-btn accent" title="刷新并导出当前分组的一键工作流 JSON" @click.stop="emit('export-workflow')">导出工作流 JSON</button>
-      <button type="button" class="canvas-multi-bar-btn" title="解除分组，节点保持原位" @click.stop="emit('ungroup')">解组</button>
+      <CanvasNodeAction icon="play" label="运行工作流" tone="primary" detail="按内部连线顺序运行" @click.stop="emit('run')" />
+      <CanvasNodeAction icon="file" label="导出工作流 JSON" @click.stop="emit('export-workflow')" />
+      <CanvasNodeAction icon="ungroup" label="解组" detail="解除分组，节点保持原位" @click.stop="emit('ungroup')" />
     </template>
-    <button type="button" class="canvas-multi-bar-btn" title="用所选内容创建画板" @click.stop="emit('frame')">画板</button>
-    <button v-if="imageCount" type="button" class="canvas-multi-bar-btn" title="批量下载所选图片" @click.stop="emit('download')">下载</button>
-    <button type="button" class="canvas-multi-bar-btn danger" title="删除已选卡片" @click.stop="emit('remove')">删除</button>
-  </div>
+    <CanvasNodeAction icon="frame" label="创建画板" detail="用所选内容创建画板" @click.stop="emit('frame')" />
+    <CanvasNodeAction v-if="imageCount" icon="download" label="批量下载图片" @click.stop="emit('download')" />
+    <CanvasNodeAction icon="trash" label="删除已选卡片" tone="danger" @click.stop="emit('remove')" />
+  </CanvasNodeBar>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import CanvasNodeBar from './CanvasNodeBar.vue'
+import CanvasNodeAction from './CanvasNodeAction.vue'
 
-defineProps({
+const props = defineProps({
   visible: { type: Boolean, default: false },
   barStyle: { type: Object, default: null },
   pickedCount: { type: Number, default: 0 },
@@ -83,7 +48,11 @@ defineProps({
   describeBilling: { type: String, default: '' },
 })
 const emit = defineEmits(['arrange', 'generate', 'describe', 'batch-tools', 'fuse', 'merge', 'group', 'run', 'export-workflow', 'ungroup', 'frame', 'download', 'remove'])
-const barEl = ref(null)
-// 暴露根元素：父组件在拖拽/相机同步的 RAF 帧里直接写样式避免渲染滞后。
-defineExpose({ el: barEl })
+const summary = computed(() => [
+  `已选 ${props.pickedCount}`, props.groupTitle,
+  props.promptCount ? `提示词 ${props.promptCount}` : '', props.infoCount ? `信息 ${props.infoCount}` : '',
+].filter(Boolean).join(' · '))
+const bar = ref(null)
+// Parent updates the measured overlay element directly during canvas motion.
+defineExpose({ el: computed(() => bar.value?.el) })
 </script>

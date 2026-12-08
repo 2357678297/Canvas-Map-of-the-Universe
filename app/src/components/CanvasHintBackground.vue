@@ -1,7 +1,5 @@
 <template>
-  <div ref="layerRef" class="canvas-hint-background" aria-hidden="true">
-    <canvas ref="canvasRef" class="canvas-hint-dots"></canvas>
-
+  <div class="canvas-hint-background" aria-hidden="true">
     <div class="canvas-hint-drag-frame" :class="{ visible: dragActive }"></div>
 
     <Transition name="canvas-empty-hint">
@@ -37,131 +35,9 @@
 </template>
 
 <script setup>
-import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-
-const props = defineProps({
-  theme: { type: String, default: 'dark' },
+defineProps({
   showHint: { type: Boolean, default: false },
   dragActive: { type: Boolean, default: false }
-})
-
-const layerRef = ref(null)
-const canvasRef = ref(null)
-
-const GRID_SPACING = 24
-const BASE_RADIUS = 1.1
-const HOVER_RADIUS = 280
-
-let context = null
-let host = null
-let resizeObserver = null
-let mediaQuery = null
-let width = 0
-let height = 0
-let dpr = 1
-let frameId = 0
-let reducedMotion = false
-const pointer = { x: -1000, y: -1000 }
-
-function scheduleDraw() {
-  if (frameId) return
-  frameId = requestAnimationFrame(() => {
-    frameId = 0
-    drawDots()
-  })
-}
-
-function resizeCanvas() {
-  const canvas = canvasRef.value
-  if (!canvas || !host) return
-  const rect = host.getBoundingClientRect()
-  width = Math.max(0, Math.round(rect.width))
-  height = Math.max(0, Math.round(rect.height))
-  dpr = Math.min(window.devicePixelRatio || 1, 2)
-  canvas.width = Math.max(1, Math.round(width * dpr))
-  canvas.height = Math.max(1, Math.round(height * dpr))
-  canvas.style.width = `${width}px`
-  canvas.style.height = `${height}px`
-  context = canvas.getContext('2d')
-  scheduleDraw()
-}
-
-function drawDots() {
-  if (!context || !width || !height) return
-  context.setTransform(dpr, 0, 0, dpr, 0, 0)
-  context.clearRect(0, 0, width, height)
-
-  const isLight = props.theme === 'light'
-  const baseAlpha = isLight ? 0.15 : 0.12
-  const maxAlpha = isLight ? 0.65 : 0.75
-  const dotColor = isLight ? '15, 23, 42' : '255, 255, 255'
-  const cols = Math.ceil(width / GRID_SPACING) + 1
-  const rows = Math.ceil(height / GRID_SPACING) + 1
-
-  for (let column = 0; column < cols; column += 1) {
-    for (let row = 0; row < rows; row += 1) {
-      const x = column * GRID_SPACING
-      const y = row * GRID_SPACING
-      const distance = Math.hypot(pointer.x - x, pointer.y - y)
-      let alpha = baseAlpha
-      let radius = BASE_RADIUS
-
-      if (!reducedMotion && distance < HOVER_RADIUS) {
-        const intensity = Math.pow(1 - distance / HOVER_RADIUS, 2)
-        alpha += (maxAlpha - baseAlpha) * intensity
-        radius += 0.8 * intensity
-      }
-
-      context.beginPath()
-      context.arc(x, y, radius, 0, Math.PI * 2)
-      context.fillStyle = `rgba(${dotColor}, ${alpha})`
-      context.fill()
-    }
-  }
-}
-
-function onPointerMove(event) {
-  if (!host || reducedMotion) return
-  const rect = host.getBoundingClientRect()
-  pointer.x = event.clientX - rect.left
-  pointer.y = event.clientY - rect.top
-  scheduleDraw()
-}
-
-function onPointerLeave() {
-  pointer.x = -1000
-  pointer.y = -1000
-  scheduleDraw()
-}
-
-function onReducedMotionChange(event) {
-  reducedMotion = event.matches
-  onPointerLeave()
-}
-
-watch(() => props.theme, scheduleDraw)
-
-onMounted(async () => {
-  await nextTick()
-  host = layerRef.value?.parentElement || null
-  if (!host) return
-
-  mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
-  reducedMotion = mediaQuery.matches
-  mediaQuery.addEventListener?.('change', onReducedMotionChange)
-  host.addEventListener('pointermove', onPointerMove, { passive: true })
-  host.addEventListener('pointerleave', onPointerLeave, { passive: true })
-  resizeObserver = new ResizeObserver(resizeCanvas)
-  resizeObserver.observe(host)
-  resizeCanvas()
-})
-
-onUnmounted(() => {
-  if (frameId) cancelAnimationFrame(frameId)
-  resizeObserver?.disconnect()
-  mediaQuery?.removeEventListener?.('change', onReducedMotionChange)
-  host?.removeEventListener('pointermove', onPointerMove)
-  host?.removeEventListener('pointerleave', onPointerLeave)
 })
 </script>
 
@@ -172,12 +48,6 @@ onUnmounted(() => {
   z-index: 1;
   overflow: hidden;
   pointer-events: none;
-}
-
-.canvas-hint-dots {
-  position: absolute;
-  inset: 0;
-  display: block;
 }
 
 .canvas-hint-drag-frame {

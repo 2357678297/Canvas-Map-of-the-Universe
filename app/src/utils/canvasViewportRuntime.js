@@ -6,6 +6,36 @@ export function normalizeCanvasCamera(camera = {}) {
   }
 }
 
+// A pan is measured in screen pixels. Moving its origin must not scale the delta.
+export function rebaseCanvasCamera(camera, from = {}, to = {}) {
+  const current = normalizeCanvasCamera(camera)
+  return {
+    ...current,
+    x: current.x + (Number(from.x) || 0) - (Number(to.x) || 0),
+    y: current.y + (Number(from.y) || 0) - (Number(to.y) || 0),
+  }
+}
+
+export function canvasFrameToolbarStyle(frame, camera, viewportHeight, keepVisible = false, { viewportWidth = 0, drawing = false } = {}) {
+  const current = normalizeCanvasCamera(camera)
+  const left = current.x + (Number(frame?.x) || 0) * current.scale
+  const right = left + Math.max(320, Number(frame?.w) || 960) * current.scale
+  const top = current.y + (Number(frame?.y) || 0) * current.scale
+  const bottom = top + Math.max(240, Number(frame?.h) || 640) * current.scale
+  const touchesViewport = keepVisible && bottom > 0 && top < viewportHeight && (!viewportWidth || (right > 0 && left < viewportWidth))
+  const transform = `scale(${1 / current.scale})`
+  // Reserve room for the capsule row without changing the artboard's position.
+  const reservedWidth = drawing ? 640 : 460
+  const maxLeft = Math.max(12, viewportWidth - reservedWidth - 12)
+  const horizontal = touchesViewport && viewportWidth ? `${(Math.max(12, Math.min(maxLeft, left)) - left) / current.scale}px` : '-1px'
+  if (top < 108) {
+    // When the board itself is completely above the window, its controls leave with it.
+    const offset = touchesViewport ? Math.max(10, 8 - top) : 10
+    return { left: horizontal, transform, transformOrigin: 'left top', top: `${offset / current.scale}px`, bottom: '' }
+  }
+  return { left: horizontal, transform, transformOrigin: 'left bottom', top: '', bottom: `calc(100% + ${10 / current.scale}px)` }
+}
+
 export function canvasCameraTransform(camera = {}) {
   const current = normalizeCanvasCamera(camera)
   return `matrix(${current.scale}, 0, 0, ${current.scale}, ${current.x}, ${current.y})`

@@ -1,8 +1,9 @@
-import { mkdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
-import { mkdirSync } from 'node:fs';
+import { lstat, rename, unlink, writeFile } from 'node:fs/promises';
+import { lstatSync, mkdirSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { openMediaFolders, unavailableFolder } from './storage-paths.js';
 
 export const MAX_ASSET_BYTES = 256 * 1024 * 1024;
 export const MAX_IMAGE_BYTES = 48 * 1024 * 1024;
@@ -37,6 +38,7 @@ export function openStore(dataDir) {
   `);
   const get = db.prepare('SELECT data FROM records WHERE category = ? AND id = ?');
   const all = db.prepare('SELECT data FROM records WHERE category = ? ORDER BY updated_at DESC');
+  const activeGeneration = db.prepare("SELECT 1 FROM records WHERE category = 'task' AND json_extract(data, '$.status') IN ('submitting', 'processing') LIMIT 1");
   const save = db.prepare(`INSERT INTO records (category, id, data, updated_at) VALUES (?, ?, ?, ?)
     ON CONFLICT (category, id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`);
   const remove = db.prepare('DELETE FROM records WHERE category = ? AND id = ?');
@@ -66,8 +68,20 @@ export function openStore(dataDir) {
       throw error;
     }
   }
+  function transaction(operation) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const value = operation();
+      db.exec('COMMIT');
+      return value;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
   return {
-    read, list, write, once,
+    read, list, write, once, transaction,
+    hasActiveGeneration: () => Boolean(activeGeneration.get()),
     remove: (category, id) => remove.run(category, id),
     chat: id => read('chat', id) || { messages: [], summary: '' },
     saveChat: (id, data) => write('chat', id, data),
@@ -78,10 +92,9 @@ export function openStore(dataDir) {
 function assetLink(id) { return `/api/canvas/images/${encodeURIComponent(id)}`; }
 
 export function openAssets(dataDir, store) {
-  const root = join(dataDir, 'assets');
-  mkdirSync(root, { recursive: true });
+  const folders = openMediaFolders(dataDir, store);
   const digestText = /^[a-f0-9]{64}$/;
-  const file = digest => {
+  const file = (root, digest) => {
     if (!digestText.test(digest)) throw desktopError('媒体标识无效');
     return join(root, digest);
   };
@@ -91,15 +104,23 @@ export function openAssets(dataDir, store) {
     operations = result.catch(() => {});
     return result;
   }
-  function get(id) {
-    const record = store.read('asset', String(id || ''));
-    return record ? { ...record, path: file(record.sha256), ...(record.previewSha256 ? { previewPath: file(record.previewSha256) } : {}) } : null;
+  const get = id => store.read('asset', String(id || ''));
+  function locate(record, preview = false) {
+    const root = folders.checkedRoot(record.storageKey);
+    const hasPreview = preview && Boolean(record.previewSha256);
+    const path = file(root, hasPreview ? record.previewSha256 : record.sha256);
+    try {
+      const info = lstatSync(path);
+      if (info.isFile() && !info.isSymbolicLink()) return { root, path, mime: hasPreview ? 'image/webp' : record.mime };
+    } catch { /* The drive or original may have been moved outside Studio. */ }
+    throw desktopError('本机文件不存在，请检查储存目录和磁盘。', 'DESKTOP_ASSET_MISSING', 404);
   }
   function list() { return store.list('asset'); }
-  async function storeBytes(bytes) {
+  async function storeBytes(root, bytes) {
     const sha256 = createHash('sha256').update(bytes).digest('hex');
-    const target = file(sha256);
-    const current = await stat(target).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    const target = file(root, sha256);
+    const current = await lstat(target).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    if (current && (!current.isFile() || current.isSymbolicLink() || current.size !== bytes.length)) throw unavailableFolder();
     if (!current) {
       const temporary = `${target}.${randomUUID()}.tmp`;
       try {
@@ -122,13 +143,15 @@ export function openAssets(dataDir, store) {
     return serialize(async () => {
       const previous = store.read('asset', id);
       if (previous) return previous;
-      const sha256 = await storeBytes(bytes);
-      const previewSha256 = previewBytes?.length ? await storeBytes(previewBytes) : undefined;
+      const storageKey = folders.activeKey(kind);
+      const root = folders.checkedRoot(storageKey);
+      const sha256 = await storeBytes(root, bytes);
+      const previewSha256 = previewBytes?.length ? await storeBytes(root, previewBytes) : undefined;
       const url = assetLink(id);
       return store.write('asset', id, {
         id, assetId: id, url, originalUrl: url, publicUrl: url, previewUrl: previewSha256 ? `${url}/preview` : url,
         name: String(name || (kind === 'video' ? 'video.mp4' : 'image.png')).slice(0, 255),
-        mime, size: bytes.length, sha256, previewSha256, kind, type: kind, mediaType: kind, source, layout,
+        mime, size: bytes.length, sha256, previewSha256, ...(storageKey ? { storageKey } : {}), kind, type: kind, mediaType: kind, source, layout,
         expiresAt: null, persistent: true, createdAt: Date.now(),
       });
     });
@@ -137,10 +160,12 @@ export function openAssets(dataDir, store) {
     return serialize(async () => {
       const record = get(id);
       if (!record) return false;
+      const key = record.storageKey || '';
+      const root = folders.checkedRoot(key);
       store.remove('asset', String(id));
-      const used = new Set(list().flatMap(item => [item.sha256, item.previewSha256]));
+      const used = new Set(list().filter(item => (item.storageKey || '') === key).flatMap(item => [item.sha256, item.previewSha256]));
       for (const digest of new Set([record.sha256, record.previewSha256])) {
-        if (digest && !used.has(digest)) await unlink(file(digest)).catch(error => {
+        if (digest && !used.has(digest)) await unlink(file(root, digest)).catch(error => {
           if (!['ENOENT', 'EPERM', 'EBUSY'].includes(error.code)) throw error;
         });
       }
@@ -152,5 +177,5 @@ export function openAssets(dataDir, store) {
     if (!item) throw desktopError('素材不存在', 'DESKTOP_ASSET_MISSING', 404);
     return store.write('asset', id, { ...item, layout: { ...item.layout, ...update } });
   }
-  return { get, list, save, remove, updateLayout, wait: () => operations };
+  return { get, list, locate, folders, save, remove, updateLayout, wait: () => operations };
 }

@@ -247,16 +247,10 @@ body::before {
   .result-actions { flex-wrap: wrap }
 }
 
-.glass-alert-overlay, .glass-prompt-overlay, .key-popup-overlay, .popup-overlay { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.4); backdrop-filter: blur(16px); opacity: 0; pointer-events: none; transition: opacity .3s var(--ease-out-expo) }
+.glass-alert-overlay, .glass-prompt-overlay, .key-popup-overlay, .popup-overlay { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; background: var(--wb-scrim-override, rgba(0,0,0,.4)); backdrop-filter: blur(16px); opacity: 0; pointer-events: none; transition: opacity .3s var(--ease-out-expo) }
 .glass-alert-overlay.show, .glass-prompt-overlay.show, .key-popup-overlay.show, .popup-overlay.show { opacity: 1; pointer-events: auto }
 .glass-alert-box, .glass-prompt-box, .key-popup-box, .popup-box { position: relative; width: 400px; max-width: 90%; padding: 32px; border-radius: 20px; background: rgba(28,28,34,.92); backdrop-filter: blur(40px) saturate(.5); border: 1px solid rgba(255,255,255,.12); transform: scale(.92) translateY(16px); transition: transform .5s var(--ease-spring); box-shadow: 0 8px 40px rgba(0,0,0,.4) }
 .glass-alert-overlay.show .glass-alert-box, .glass-prompt-overlay.show .glass-prompt-box, .key-popup-overlay.show .key-popup-box, .popup-overlay.show .popup-box { transform: scale(1) translateY(0) }
-
-.toast-notify { position: fixed; top: 24px; right: 24px; padding: 12px 20px; border-radius: 12px; font-size: 14px; z-index: 999; backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,.1); animation: toastIn .5s var(--ease-spring) forwards }
-.toast-notify.success, .toast-notify.error, .toast-notify.info { box-shadow: 0 8px 32px rgba(0,0,0,.3) }
-.toast-notify.success { background: var(--ui-success,#067647); color: var(--ui-on-success,#fff) }
-.toast-notify.error { background: var(--ui-danger,#B42318); color: var(--ui-on-danger,#fff) }
-.toast-notify.info { background: var(--ui-action,#1D4ED8); color: var(--ui-on-action,#fff) }
 
 .auth-page { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: linear-gradient(rgba(0,0,0,.4), rgba(0,0,0,.4)), url(/背景.png) no-repeat center top fixed; background-size: cover }
 .auth-box { width: 100%; max-width: 420px; animation: fadeUp .6s var(--ease-out-expo) forwards }
@@ -301,10 +295,6 @@ body::before {
 @keyframes slideInRight {
   from { opacity: 0; transform: translateX(20px) }
   to { opacity: 1; transform: translateX(0) }
-}
-@keyframes toastIn {
-  from { opacity: 0; transform: translateX(40px) scale(.9) }
-  to { opacity: 1; transform: translateX(0) scale(1) }
 }
 @keyframes pulseGlow {
   0%, 100% { box-shadow: 0 0 20px var(--accent-glow) }
@@ -661,10 +651,6 @@ body { transition: background-color 0.4s ease, color 0.4s ease; }
   --canvas-float-sep: rgba(255,255,255,.1);
   background: var(--workspace-canvas-bg) !important;
 }
-.app-shell:not(.light) .main-area > .page[data-page="workspace"] > .pb.row,
-.app-shell:not(.light) .main-area > .page[data-page="workspace"] > .pb.row > .infinite-cv {
-  background-color: var(--workspace-canvas-bg) !important;
-}
 .app-shell:not(.light) .dock {
   background: rgba(39,41,45,.96);
   border-color: rgba(255,255,255,.1);
@@ -694,18 +680,8 @@ body { transition: background-color 0.4s ease, color 0.4s ease; }
   border-color: rgba(255,255,255,.14) !important;
 }
 /* Light-mode canvas and Dock continue using their existing theme rules. */
-.app-shell:not(.light) .wc-toolbar-float,
-.app-shell:not(.light) .canvas-hud,
-.app-shell:not(.light) .canvas-multi-bar,
-.app-shell:not(.light) .canvas-frame-head,
-.app-shell:not(.light) .canvas-frame-draw-tools {
+.app-shell:not(.light) .canvas-hud {
   background: var(--canvas-float-bg) !important;
   border-color: var(--canvas-float-border) !important;
-}
-.app-shell:not(.light) .canvas-card.is-prompt .prompt-card-controlbar {
-  background: var(--canvas-float-bg) !important;
-  border-color: var(--canvas-float-border) !important;
-  color: var(--canvas-float-text) !important;
-  box-shadow: var(--canvas-float-shadow,0 12px 32px rgba(0,0,0,.3)) !important;
 }
 

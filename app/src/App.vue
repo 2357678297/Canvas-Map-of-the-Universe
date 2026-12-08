@@ -11,7 +11,7 @@
         <p v-if="maintenance.expectedResumeAt" class="global-maintenance-resume">预计恢复：{{ maintenance.expectedResumeAt }}</p>
       </div>
     </section>
-    <ToastNotify ref="toastRef" />
+    <ToastNotify ref="toastRef" :in-workbench="route.name === 'arch-preview'" />
     <AppDialog ref="dialogRef" />
   </div>
 </template>

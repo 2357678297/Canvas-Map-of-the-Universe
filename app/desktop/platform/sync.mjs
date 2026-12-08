@@ -22,8 +22,8 @@ export function createSyncRouter({ store, assets, platform, projects }) {
   }
 
   async function owner() {
-    const { account } = await platform.status()
-    if (!account?.id) throw desktopError('请先登录哇浪平台', 'PLATFORM_LOGIN_REQUIRED', 401)
+    const { connected, account } = await platform.status()
+    if (!connected || !account?.id) throw desktopError('请先登录哇浪平台', 'PLATFORM_LOGIN_REQUIRED', 401)
     return account.id
   }
 
@@ -52,7 +52,7 @@ export function createSyncRouter({ store, assets, platform, projects }) {
       if (!destination && direction === 'push') {
         const asset = assets.get(id)
         if (!asset) throw desktopError('项目引用的本机素材已丢失', 'DESKTOP_SYNC_ASSET_MISSING', 409)
-        const base64 = (await readFile(asset.path)).toString('base64')
+        const base64 = (await readFile(assets.locate(asset).path)).toString('base64')
         const response = await cloud(assetsPath, { method: 'POST', data: { base64, mime: asset.mime, name: asset.name }, accountId })
         const uploaded = (await response.json()).item
         destination = uploaded?.assetId || uploaded?.id

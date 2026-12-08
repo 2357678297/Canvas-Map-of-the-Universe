@@ -1,0 +1,332 @@
+/* ══════════════════════════════════════════════════════════════════════════
+   品牌 Polish 层（最后加载，纯叠加覆盖）
+   基线色取自应用图标母版 blue-badge@4x：#002FA7
+   只做三件事：统一品牌蓝、补齐交互反馈、修掉视觉毛刺。不改任何组件结构。
+   ══════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  --brand-ink: #002fa7;
+  --brand-ink-soft: #1a45c0;
+  --brand-ink-strong: #00227b;
+  --brand-veil: rgba(0, 47, 167, .08);
+  --brand-veil-strong: rgba(0, 47, 167, .18);
+  --brand-ring: rgba(0, 47, 167, .45);
+  --brand-mark-shadow: 0 4px 14px rgba(0, 47, 167, .32);
+  --polish-ease: cubic-bezier(.22, 1, .36, 1);
+  --polish-dur: 160ms;
+}
+
+html[data-theme="dark"] {
+  --brand-ink-soft: #1a45c0;
+  --brand-veil: rgba(96, 140, 255, .14);
+  --brand-veil-strong: rgba(96, 140, 255, .26);
+  --brand-ring: rgba(122, 160, 255, .6);
+  --brand-mark-shadow: 0 6px 18px rgba(0, 0, 0, .55);
+}
+
+/* ── 选中文本 ─────────────────────────────────────────────────────────── */
+::selection {
+  background: var(--brand-veil-strong);
+  color: inherit;
+}
+
+/* ── 键盘焦点环：只在键盘导航时出现，鼠标点击不打扰 ───────────────────── */
+:where(a, button, summary, [role="button"], [tabindex]:not([tabindex="-1"]), input, select, textarea):focus-visible {
+  outline: 2px solid var(--brand-ring);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* ── 细滚动条：macOS 观感，深浅两套自适应 ─────────────────────────────── */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(140, 148, 162, .42) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: rgba(140, 148, 162, .42);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(140, 148, 162, .7);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* ── 产品导航：品牌 lockup（深底反白 / 浅底品牌蓝） ─────────────────────── */
+.product-nav .product-brand > img {
+  width: auto;
+  height: 26px;
+  border-radius: 0;
+  box-shadow: none;
+  object-fit: contain;
+}
+
+.product-nav .product-brand .brand-mark--ink { display: none; }
+.product-nav .product-brand .brand-mark--paper { display: block; }
+
+html[data-theme="light"] .product-nav .product-brand .brand-mark--ink { display: block; }
+html[data-theme="light"] .product-nav .product-brand .brand-mark--paper { display: none; }
+
+@media (prefers-color-scheme: light) {
+  html:not([data-theme="dark"]) .product-nav .product-brand .brand-mark--ink { display: block; }
+  html:not([data-theme="dark"]) .product-nav .product-brand .brand-mark--paper { display: none; }
+}
+
+.product-nav .product-brand .brand-mark {
+  opacity: .94;
+  transition: opacity var(--polish-dur) var(--polish-ease);
+}
+
+.product-nav .product-brand:hover .brand-mark {
+  opacity: 1;
+}
+
+.product-nav .product-sections .product-section.router-link-exact-active {
+  background: linear-gradient(180deg, var(--brand-ink-soft), var(--brand-ink));
+  color: #fff;
+  box-shadow: 0 2px 10px rgba(0, 47, 167, .38);
+}
+
+.product-nav .product-actions .product-icon-button {
+  transition: background var(--polish-dur) var(--polish-ease), border-color var(--polish-dur) var(--polish-ease),
+    color var(--polish-dur) var(--polish-ease), transform 120ms var(--polish-ease);
+}
+
+.product-nav .product-actions .product-icon-button:hover {
+  border-color: var(--brand-ring);
+  background: var(--brand-veil);
+}
+
+.product-nav .product-actions .product-icon-button:active {
+  transform: scale(.94);
+}
+
+.product-nav .product-actions .product-login,
+.landing .nav-right .landing-auth-primary {
+  background: linear-gradient(180deg, var(--brand-ink-soft), var(--brand-ink));
+  box-shadow: 0 4px 14px rgba(0, 47, 167, .34);
+  transition: filter var(--polish-dur) var(--polish-ease), transform 120ms var(--polish-ease),
+    box-shadow var(--polish-dur) var(--polish-ease);
+}
+
+.product-nav .product-actions .product-login:hover,
+.landing .nav-right .landing-auth-primary:hover {
+  filter: brightness(1.1);
+  box-shadow: 0 6px 20px rgba(0, 47, 167, .46);
+}
+
+.product-nav .product-actions .product-login:active,
+.landing .nav-right .landing-auth-primary:active {
+  transform: translateY(1px);
+}
+
+.product-nav .product-actions .product-avatar {
+  border-radius: 9px;
+  background: linear-gradient(160deg, var(--brand-ink-soft), var(--brand-ink-strong));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12);
+}
+
+.product-nav .product-credit-button {
+  font-variant-numeric: tabular-nums;
+}
+
+.product-nav .product-sections .product-section {
+  transition: background var(--polish-dur) var(--polish-ease), color var(--polish-dur) var(--polish-ease);
+}
+
+/* ── 公告 / 积分弹窗主按钮 ─────────────────────────────────────────────── */
+.product-overlay .product-dialog .product-dialog-primary {
+  background: linear-gradient(180deg, var(--brand-ink-soft), var(--brand-ink));
+  box-shadow: 0 4px 16px rgba(0, 47, 167, .32);
+  transition: filter var(--polish-dur) var(--polish-ease), transform 120ms var(--polish-ease);
+}
+
+.product-overlay .product-dialog .product-dialog-primary:hover {
+  filter: brightness(1.1);
+}
+
+.product-overlay .product-dialog .product-dialog-primary:active {
+  transform: translateY(1px);
+}
+
+/* ── 落地页：品牌 lockup 与主 CTA 质感 ─────────────────────────────────── */
+.landing nav .nav-lockup {
+  transition: opacity var(--polish-dur) var(--polish-ease);
+}
+
+.landing .hero-title img {
+  filter: drop-shadow(0 18px 46px rgba(0, 0, 0, .45));
+}
+
+/* ── 工作台顶栏 logo（画布页） ─────────────────────────────────────────── */
+.topbar-logo .logo-img {
+  border-radius: 8px;
+  box-shadow: 0 2px 10px rgba(0, 47, 167, .28);
+}
+
+/* ── 工作台尺寸自适应 ─────────────────────────────────────────────────────
+   窗口放大时只放宽「壳体」（顶栏高度、左侧面板宽度），画布里的节点/画板按
+   自身 zoom 绘制不受影响；不做整体等比拉伸，任何尺寸都不会变形。
+   --wb-panel-w 是左侧浪浪面板的实际宽度，下面几处共用同一个值，保证对齐。 */
+html {
+  --wb-panel-w: min(420px, 36vw);
+  --wb-dock-gap: 16px;   /* 侧边坞与「画布左边界」的固定间距，开面板与否都一样 */
+  --wb-topbar-h: 52px;   /* 顶栏高度（宽屏会放大），弹层统一按它下挂 */
+}
+
+@media (min-width: 761px) and (max-width: 1280px) {
+  html { --wb-panel-w: min(390px, 38vw); }
+}
+
+@media (min-width: 1281px) {
+  html {
+    --wb-panel-w: clamp(420px, 26vw, 560px);
+    --wb-topbar-h: clamp(52px, calc(28px + 1.4vw), 64px);
+  }
+
+  .app-shell .topbar {
+    height: var(--wb-topbar-h);
+    padding: 0 clamp(24px, 1.4vw, 34px);
+  }
+}
+
+html .ga-panel:not(.ga-fullscreen) {
+  width: var(--wb-panel-w);
+}
+
+/* 左侧图标坞（.dock）与浪浪光球（.ws-dock）：面板收起时贴画布左边界，
+   面板展开时贴着面板右缘，两种状态都用同一个固定间距 --wb-dock-gap */
+html .ws-dock,
+html .dock {
+  left: var(--wb-dock-gap);
+}
+
+html .ws-dock.dock-assistant-open,
+html .dock.dock-assistant-open:not(.sb-open) {
+  left: calc(var(--wb-panel-w) + var(--wb-dock-gap));
+}
+
+/* 手机端保持原有行为：面板展开时坞栏整条移出屏幕 */
+@media (max-width: 760px) {
+  html .dock.dock-assistant-open:not(.sb-open) {
+    left: calc(100vw + 8px);
+  }
+
+  html .ws-dock.dock-assistant-open {
+    left: calc(100vw + 8px);
+  }
+}
+
+/* 画布空态提示按「可见画布区」居中：面板打开时整块右移半个面板宽，
+   避免窄窗口下被左侧坞栏压住 */
+body:has(.ga-panel:not(.ga-fullscreen)) .canvas-empty-hint {
+  left: calc(50% + (var(--wb-panel-w) + 16px) / 2);
+}
+
+/* ── 浪浪面板头部：去掉左侧头像/名称块后，收成一条紧凑工具条 ─────────────
+   注意必须带 html 前缀：ArchPreview 懒加载 CSS 后注入，同权重会被它盖回来 */
+html .ga-head {
+  min-height: 44px;
+  padding: 0 10px 0 14px;
+}
+
+html .ga-head > .ga-actions {
+  margin-left: auto;
+}
+
+/* ── 层级修复 ─────────────────────────────────────────────────────────────
+   左侧坞 .dock 被抬到了 z-index:10001（为了盖住浪浪面板 10000），而项目弹层
+   只有 240 且被 Teleport 到 body，于是被坞压住。这里把顶栏与其中被 teleport
+   出去的弹层统一提到 10010：高于坞/面板，低于支付层(10020)与大图查看(10100)。 */
+html .app-shell .topbar {
+  z-index: 10010;
+}
+
+html .dock-project-popover {
+  z-index: 10010;
+}
+
+html .project-actions {
+  z-index: 10011;
+}
+
+/* ── 浮层底色统一：项目库 / 资产库共用一套浮层 token ─────────────────────
+   --canvas-float-bg 在不同作用域里有不同解析值（项目库被 Teleport 到 body 取
+   到 #181a1f，资产库取到 --ui-surface-raised #1C2738），所以这里显式定义一个
+   挂在 html 上的 token，两边都按它走。 */
+html {
+  --wb-float-bg: rgba(24, 28, 30, .94);
+  --wb-float-border: rgba(255, 255, 255, .14);
+  --wb-float-shadow: 0 24px 60px rgba(0, 0, 0, .42);
+}
+
+html[data-theme="light"] {
+  --wb-float-bg: rgba(255, 255, 255, .96);
+  --wb-float-border: rgba(15, 23, 42, .12);
+  --wb-float-shadow: 0 24px 60px rgba(15, 23, 42, .2);
+}
+
+html .project-popover,
+html .assistant-asset-float .shared-asset-library {
+  background: var(--wb-float-bg);
+  border: 1px solid var(--wb-float-border);
+  box-shadow: var(--wb-float-shadow);
+  -webkit-backdrop-filter: blur(24px) saturate(125%);
+  backdrop-filter: blur(24px) saturate(125%);
+}
+
+/* ── 资产库浮动面板：与项目弹层同一个锚点（画布左边界 + 顶栏下沿）────────── */
+html .assistant-asset-float {
+  left: calc(var(--wb-panel-w) + var(--wb-dock-gap));
+  right: auto;
+  top: calc(var(--wb-topbar-h) + 10px);
+}
+
+/* ── 管理/权益页：与订阅页同款居中列 ─────────────────────────────────────
+   订阅页是 .rp-shell{max-width:1180px;margin:0 auto}，权益页原来直接铺满整个
+   画布（padding 30/34），宽屏下拉成一整条、窄屏下左侧内容还会被坞栏压住。
+   这里让它的每个区块都收进 1180px 居中列，并在窄视口给坞栏让位。 */
+html .benefit-center > * {
+  width: 100%;
+  max-width: 1180px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+@media (max-width: 1700px) {
+  html .benefit-center {
+    padding-left: 96px;
+  }
+}
+
+/* ── 动效降级 ─────────────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .product-nav .product-brand > img,
+  .product-nav .product-brand .brand-mark,
+  .product-nav .product-actions .product-icon-button,
+  .product-nav .product-actions .product-login,
+  .landing .nav-right .landing-auth-primary,
+  .landing nav .nav-logo img,
+  .landing nav .nav-logo:hover img,
+  .product-overlay .product-dialog .product-dialog-primary {
+    transition: none !important;
+    transform: none !important;
+    filter: none !important;
+  }
+}

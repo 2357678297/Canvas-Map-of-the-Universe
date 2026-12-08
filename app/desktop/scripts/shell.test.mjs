@@ -1,5 +1,5 @@
 import test from 'node:test'
-import { deepStrictEqual, equal, ok } from 'node:assert/strict'
+import { deepStrictEqual, equal, ok, rejects } from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -89,4 +89,28 @@ test('the app origin serves only local terms before activation and protects the 
   equal(api.headers.get('Content-Type'), 'text/event-stream')
   equal(await api.text(), 'data: internal session\n\n')
   equal((await handle(new Request(STUDIO_ORIGIN + '/welcome/%2e%2e%2findex.html'))).status, 404)
+})
+
+test('desktop media sends raw bytes only to the local asset writer, without web credentials', async t => {
+  const previousWindow = globalThis.window
+  globalThis.window = { walangxDesktop: {} }
+  const renderer = await import('../../src/utils/canvasImageCompression.js').finally(() => {
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+  })
+  const options = { provider: 'desktop', mode: 'server-proxy', mime: 'image/jpeg' }
+  const path = '/api/canvas/images/direct-upload/blob/00000000-0000-4000-8000-000000000000/original'
+  const file = new File(['original bytes'], 'photo.jpg')
+  const seen = []
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    seen.push([url, init.method, init.redirect, init.credentials, new Headers(init.headers).get('authorization'), new Headers(init.headers).get('content-type'), await init.body.text()])
+    return Response.json({ ok: true })
+  })
+  await renderer.uploadCanvasFileToSignedUrl(file, path, options)
+  deepStrictEqual(seen, [[path, 'PUT', 'error', 'omit', null, 'image/jpeg', 'original bytes']])
+  await rejects(renderer.uploadCanvasFileToSignedUrl(file, `https://unused.invalid${path}`, options), /本地素材保存地址无效/)
+  await rejects(renderer.uploadCanvasFileToSignedUrl(file, path, { ...options, provider: 'aliyun-oss' }), /本地素材保存地址无效/)
+  equal(fetch.mock.callCount(), 1)
+  fetch.mock.mockImplementation(async () => Response.json({ error: '磁盘空间不足' }, { status: 507 }))
+  await rejects(renderer.uploadCanvasFileToSignedUrl(file, path, options), /磁盘空间不足/)
 })

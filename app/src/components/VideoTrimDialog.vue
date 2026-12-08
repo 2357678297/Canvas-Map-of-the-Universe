@@ -208,8 +208,8 @@ defineExpose({ show })
 </script>
 
 <style scoped>
-.video-trim-backdrop { --trim-bg: var(--canvas-ui-panel, #15181d); --trim-text: var(--canvas-ui-text, #f4f6fa); --trim-muted: var(--canvas-ui-muted, #9199a6); --trim-line: var(--canvas-ui-border, rgba(255,255,255,.12)); --trim-well: var(--canvas-ui-surface, #0d0f13); position: fixed; inset: 0; z-index: 14000; display: grid; place-items: center; padding: 20px; background: rgba(4, 6, 9, .68); backdrop-filter: blur(8px); color: var(--trim-text); }
-.video-trim-backdrop.light { --trim-bg: var(--canvas-ui-panel, #fff); --trim-text: var(--canvas-ui-text, #20242b); --trim-muted: var(--canvas-ui-muted, #697180); --trim-line: var(--canvas-ui-border, #dfe3e8); --trim-well: var(--canvas-ui-surface, #f3f5f7); background: rgba(25, 30, 38, .28); }
+.video-trim-backdrop { --trim-bg: var(--canvas-ui-panel, #15181d); --trim-text: var(--canvas-ui-text, #f4f6fa); --trim-muted: var(--canvas-ui-muted, #9199a6); --trim-line: var(--canvas-ui-border, rgba(255,255,255,.12)); --trim-well: var(--canvas-ui-surface, #0d0f13); --trim-scrim-default: rgba(4, 6, 9, .68); position: fixed; inset: 0; z-index: 14000; display: grid; place-items: center; padding: 20px; background: var(--wb-scrim-override, var(--trim-scrim-default)); backdrop-filter: blur(8px); color: var(--trim-text); }
+.video-trim-backdrop.light { --trim-bg: var(--canvas-ui-panel, #fff); --trim-text: var(--canvas-ui-text, #20242b); --trim-muted: var(--canvas-ui-muted, #697180); --trim-line: var(--canvas-ui-border, #dfe3e8); --trim-well: var(--canvas-ui-surface, #f3f5f7); --trim-scrim-default: rgba(25, 30, 38, .28); }
 .video-trim-dialog { width: min(680px, calc(100vw - 32px)); max-height: min(840px, calc(100vh - 32px)); overflow: auto; border: 1px solid var(--trim-line); border-radius: 8px; background: var(--trim-bg); box-shadow: 0 24px 72px rgba(0,0,0,.32); }
 header, footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 18px; }
 header { border-bottom: 1px solid var(--trim-line); }

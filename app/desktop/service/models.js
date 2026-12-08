@@ -1,25 +1,50 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { effectiveCapabilities, normalizeCapabilitySpec } from '../../shared/model-capability-schema.js';
+import { OPENAI_FIXED_IMAGE_SIZES, supportsDesktopGptImageControls } from '../../shared/image-size-presets.js';
 import { desktopError } from './store.js';
+import { desktopAdapters as ADAPTERS, desktopFeatureLabels, desktopListFormats } from '../../shared/desktop-model-config.js';
+import { createCallScriptLibrary } from './call-scripts.js';
 
-export const FEATURES = ['agent', 'vision', 'text-to-image', 'image-to-image', 'masked-edit', 'image-compose', 'text-to-video', 'image-to-video', 'reference-to-video'];
-export const ADAPTERS = {
-  'chat_completions': { protocol: 'openai', capabilities: ['agent', 'vision'] },
-  responses: { protocol: 'openai', capabilities: ['agent', 'vision'] },
-  messages: { protocol: 'anthropic', capabilities: ['agent', 'vision'] },
-  generate_content: { protocol: 'gemini', capabilities: ['agent', 'vision'] },
-  'openai-images': { protocol: 'openai', capabilities: ['text-to-image', 'image-to-image', 'masked-edit', 'image-compose'] },
-  'openai-chat': { protocol: 'openai', capabilities: ['text-to-image', 'image-to-image', 'image-compose'] },
-  'gemini-image': { protocol: 'gemini', capabilities: ['text-to-image', 'image-to-image', 'image-compose'] },
-  'openai-videos': { protocol: 'openai', capabilities: ['text-to-video', 'image-to-video'] },
-  'gemini-video': { protocol: 'gemini', capabilities: ['text-to-video', 'image-to-video', 'reference-to-video'] },
-};
+export const FEATURES = Object.keys(desktopFeatureLabels);
+export { ADAPTERS };
 export const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
-const safeId = value => /^[A-Za-z0-9_-]{1,128}$/.test(value);
+export const PROVIDER_CATEGORIES = ['text', 'multimodal', 'image', 'video'];
+export const THINKING_LEVELS = ['off', 'low', 'medium', 'high'];
+const MAX_ADVANCED_BYTES = 20000;
+const protocols = new Set(desktopListFormats.map(option => option.value));
+const safeId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 const text = (value, max) => String(value || '').trim().slice(0, max);
 const invalid = message => desktopError(message, 'DESKTOP_MODEL_CONFIG_INVALID');
 
+function normalizeAdvanced(value) {
+  if (value === undefined || value === null || value === '') return {};
+  if (typeof value !== 'object' || Array.isArray(value)) throw invalid('高级配置必须是 JSON 对象');
+  let json;
+  try { json = JSON.stringify(value); } catch { throw invalid('高级配置无法序列化'); }
+  if (json.length > MAX_ADVANCED_BYTES) throw invalid('高级配置过大（上限 20KB）');
+  return JSON.parse(json);
+}
+
+function providerMeta(value, previous) {
+  const category = text(value.category ?? previous?.category ?? 'text', 20) || 'text';
+  if (!PROVIDER_CATEGORIES.includes(category)) throw invalid('模型类别无效');
+  const thinkingLevel = text(value.thinkingLevel ?? previous?.thinkingLevel ?? 'off', 20) || 'off';
+  if (!THINKING_LEVELS.includes(thinkingLevel)) throw invalid('思考等级无效');
+  const flag = (key, fallback) => {
+    const raw = value[key] ?? previous?.[key] ?? fallback;
+    return raw === true || raw === 'true';
+  };
+  return {
+    category,
+    thinkingLevel,
+    supportsText: flag('supportsText', true),
+    supportsImage: flag('supportsImage', true),
+    advanced: value.advanced === undefined ? (previous?.advanced || {}) : normalizeAdvanced(value.advanced),
+  };
+}
+
 export function normalizeBase(value) {
+  if (typeof value !== 'string' || value.length > 2048) throw invalid('服务地址无效');
   let url;
   try { url = new URL(value); } catch { throw invalid('服务地址无效'); }
   if (url.username || url.password || url.hash || url.search || (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK.has(url.hostname)))) {
@@ -28,10 +53,10 @@ export function normalizeBase(value) {
   return url.toString().replace(/\/+$/, '');
 }
 
-function normalizedConnection(value, previous, id) {
+function normalizedConnection(value, previous, id, channel = null, callScriptFor = () => null) {
   const protocol = text(value.protocol || previous?.protocol, 20);
-  if (!['openai', 'anthropic', 'gemini'].includes(protocol)) throw invalid('请选择 API 协议');
-  const baseUrl = normalizeBase(value.baseUrl ?? previous?.baseUrl);
+  if (!protocols.has(protocol)) throw invalid('请选择模型列表格式');
+  const baseUrl = channel?.baseUrl || normalizeBase(value.baseUrl ?? previous?.baseUrl);
   const sourceModels = value.models ?? previous?.models ?? [];
   if (!Array.isArray(sourceModels) || sourceModels.length > 32) throw invalid('每个连接最多配置 32 个模型');
   const ids = new Set();
@@ -40,15 +65,28 @@ function normalizedConnection(value, previous, id) {
     const requestedAdapter = text(row?.adapter, 32);
     const adapter = { 'openai-chat-completions': 'chat_completions', 'openai-responses': 'responses', 'anthropic-messages': 'messages', 'gemini-content': 'generate_content' }[requestedAdapter] || requestedAdapter;
     const declaration = Object.hasOwn(ADAPTERS, adapter) ? ADAPTERS[adapter] : null;
-    if (!model || (protocol === 'gemini' && !/^[A-Za-z0-9._-]+$/.test(model)) || declaration?.protocol !== protocol) throw invalid('模型名或协议模板无效');
-    const capabilities = [...new Set(Array.isArray(row.capabilities) ? row.capabilities : declaration.capabilities.slice(0, 1))];
+    if (!model || !declaration || (!channel && declaration.protocol !== protocol)
+        || (declaration.protocol === 'gemini' && !/^[A-Za-z0-9._-]+$/.test(model))) throw invalid('模型名或协议模板无效');
+    const callScriptId = row.callScriptId;
+    if (callScriptId !== undefined && (!safeId(callScriptId) || callScriptFor(callScriptId)?.baseAdapter !== adapter)) throw invalid('调用脚本不存在或与模型协议不匹配。');
+    const capabilities = [...new Set(Array.isArray(row.capabilities) ? row.capabilities : declaration.capabilities)];
     if (!capabilities.length || capabilities.some(feature => !declaration.capabilities.includes(feature))) throw invalid('模型能力与协议模板不匹配');
     const modelId = text(row.id || randomUUID(), 128);
     if (!safeId(modelId) || ids.has(modelId)) throw invalid('模型标识重复或无效');
     ids.add(modelId);
-    return { id: modelId, model, label: text(row.label || model, 120), adapter, capabilities, tools: capabilities.includes('agent') && row.tools === true };
+    return { id: modelId, model, label: text(row.label || model, 120), adapter, capabilities, tools: capabilities.includes('agent') && row.tools === true, ...(callScriptId === undefined ? {} : { callScriptId }) };
   });
-  return { id, name: text(value.name || previous?.name || new URL(baseUrl).hostname, 100), protocol, baseUrl, models };
+  return { id, name: text(value.name || previous?.name || new URL(baseUrl).hostname, 100), protocol, baseUrl, ...(channel ? { channelId: channel.id } : {}), models, ...providerMeta(value, previous) };
+}
+
+const legacyChannelId = url => `legacy_${createHash('sha256').update(url).digest('hex')}`;
+const keyFormat = key => {
+  if (typeof key !== 'string' || key.length > 4096 || /[\r\n\0]/.test(key)) throw invalid('API Key 格式无效');
+  return key.trim();
+};
+
+export function connectionForModel(connection, model) {
+  return { ...connection, protocol: ADAPTERS[model.adapter]?.protocol || connection.protocol };
 }
 
 function optionId(option) {
@@ -63,10 +101,13 @@ function customCatalog(connection, model) {
   const operations = enabled.flatMap(feature => feature === 'agent' ? ['chat'] : feature === 'vision' ? ['image-understanding'] : feature === 'image-compose' ? ['image-compose', 'image-to-image'] : [feature]);
   const allowsReference = enabled.includes('image-to-image') || enabled.includes('image-compose') || enabled.includes('masked-edit') || enabled.includes('image-to-video') || enabled.includes('reference-to-video') || enabled.includes('vision');
   const desktop = optionId({ source: 'custom', modelId: model.id });
-  const maxReferences = video ? (enabled.includes('reference-to-video') ? 3 : 1) : 8;
+  const maxReferences = video ? (enabled.includes('reference-to-video') ? 3 : 1) : model.adapter === 'grok-image' ? 5 : 8;
+  const gptImageControls = supportsDesktopGptImageControls(model);
+  const imageQuality = gptImageControls || ['grok-image', 'openai-responses-image'].includes(model.adapter);
+  const supportedQualities = model.adapter === 'grok-image' ? ['auto', 'low', 'medium'] : ['auto', 'low', 'medium', 'high'];
   const imageOutputs = model.adapter === 'openai-images'
-    ? { ratio: { enabled: true, type: 'enum', values: ['auto', '1:1', '3:2', '2:3'], default: '1:1' }, resolution: { enabled: true, type: 'enum', values: ['1K'], default: '1K' } }
-    : model.adapter === 'gemini-image' ? { count: { enabled: true, type: 'number', min: 1, max: 1, default: 1 } } : {};
+    ? { ratio: { enabled: true, type: 'enum', values: ['auto', ...Object.keys(OPENAI_FIXED_IMAGE_SIZES)], default: '1:1' }, resolution: { enabled: true, type: 'enum', values: ['1K'], default: '1K' } }
+    : ['gemini-image', 'openai-responses-image'].includes(model.adapter) ? { count: { enabled: true, type: 'number', min: 1, max: 1, default: 1 } } : {};
   const capabilitySpec = normalizeCapabilitySpec({ family, templateId: `generic.${family}`, operations: [...new Set(operations)], inputs: {
     referenceImages: { enabled: allowsReference, type: 'media-list', min: 0, max: allowsReference ? maxReferences : 0, roles: ['reference_image', 'edit-image'] },
     referenceVideos: { enabled: false, type: 'media-list', min: 0, max: 0 },
@@ -75,8 +116,11 @@ function customCatalog(connection, model) {
     ratio: { enabled: true, type: 'enum', values: ['16:9', '9:16'], default: '16:9' },
     resolution: { enabled: true, type: 'enum', values: model.adapter === 'openai-videos' ? ['720p'] : ['720p', '1080p'], default: '720p' },
     duration: { enabled: true, type: 'number', min: 4, max: model.adapter === 'openai-videos' ? 12 : 8, options: model.adapter === 'openai-videos' ? [4, 8, 12] : [4, 6, 8], default: 8 },
-  }, controls: { generateAudio: { enabled: false, type: 'boolean', default: false } } } : { outputs: imageOutputs }) });
-  return { id: desktop, modelId: desktop, role: video ? 'video-generate' : image ? 'generate' : family, label: model.label, name: model.label, source: 'custom', active: true, available: true, visible: true, allowed: true, tierAllowed: true, adapterId: model.adapter, protocol: connection.protocol, desktopFeatures: enabled, supportsRefs: allowsReference, supportsMask: enabled.includes('masked-edit'), maxReferenceImages: capabilitySpec.inputs.referenceImages.max, capabilities: capabilitySpec, capabilitySpec };
+  }, controls: { generateAudio: { enabled: false, type: 'boolean', default: false } } } : { outputs: imageOutputs, ...(imageQuality ? { controls: {
+    quality: { enabled: true, type: 'enum', values: supportedQualities, default: 'auto' },
+    ...(gptImageControls ? { background: { enabled: true, type: 'enum', values: ['auto', 'transparent', 'opaque'], default: 'auto' } } : {}),
+  } } : {}) }) });
+  return { id: desktop, modelId: desktop, role: video ? 'video-generate' : image ? 'generate' : family, label: model.label, name: model.label, source: 'custom', active: true, available: true, visible: true, allowed: true, tierAllowed: true, adapterId: model.adapter, protocol: connection.protocol, desktopFeatures: enabled, supportsRefs: allowsReference, supportsMask: enabled.includes('masked-edit'), maxReferenceImages: capabilitySpec.inputs.referenceImages.max, capabilities: capabilitySpec, capabilitySpec, ...(imageQuality ? { supportedQualities, defaultQuality: 'auto' } : {}) };
 }
 
 const functionFeatures = { 'image-edit': 'image-to-image', 'image-local-edit': 'masked-edit', 'image-compose': 'image-compose', 'media-description': 'vision', 'video-generate': 'text-to-video' };
@@ -92,11 +136,27 @@ function platformSupports(model, feature, routes) {
 }
 
 export function createModelService({ store, credentials, getPlatformCatalog }) {
+  const scriptLibrary = createCallScriptLibrary(store);
   const all = () => store.list('connection');
-  const publicConnection = ({ credential, ...row }) => ({ ...row, hasKey: Boolean(credential) });
-  const modelRows = () => all().flatMap(connection => connection.models.map(model => ({ connection, model })));
+  const channelOf = connection => connection.channelId || legacyChannelId(connection.baseUrl);
+  function channels() {
+    const entries = new Map(store.list('channel').map(row => [row.id, row]));
+    // Project legacy connections into stable channels without rewriting saved identities or keys.
+    for (const connection of all().slice().reverse()) {
+      const id = channelOf(connection);
+      if (!entries.has(id)) entries.set(id, { id, name: connection.name, baseUrl: connection.baseUrl });
+    }
+    return [...entries.values()];
+  }
+  const publicConnection = ({ credential, ...row }) => ({ ...row, channelId: channelOf(row), hasKey: Boolean(credential) });
+  const modelRows = () => all().flatMap(connection => connection.models.map(model => ({ connection: connectionForModel(connection, model), model })));
   const route = feature => store.read('route', feature);
-  const settings = () => ({ connections: all().map(publicConnection), routes: Object.fromEntries(store.list('route').map(({ feature, ...item }) => [feature, item])) });
+  const settings = () => ({
+    channels: channels(),
+    connections: all().map(publicConnection),
+    routes: Object.fromEntries(store.list('route').map(({ feature, ...item }) => [feature, item])),
+    callScriptNames: Object.fromEntries(scriptLibrary.list().scripts.map(({ id, name }) => [id, name])),
+  });
   let changes = Promise.resolve();
   function change(operation) {
     const result = changes.then(operation);
@@ -104,26 +164,68 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
     return result;
   }
   const get = id => store.read('connection', id);
+  const getChannel = id => store.read('channel', id) || channels().find(row => row.id === id);
+  const members = id => all().filter(row => channelOf(row) === id);
+
+  async function saveChannel(id, body) {
+    return change(async () => {
+      if (typeof id !== 'string' || !safeId(id)) throw invalid('渠道标识无效');
+      const previous = getChannel(id);
+      const baseUrl = normalizeBase(body.baseUrl ?? previous?.baseUrl);
+      const name = text(body.name ?? previous?.name, 100);
+      if (!name) throw invalid('请填写渠道名称');
+      const channel = { id, name, baseUrl };
+      store.transaction(() => {
+        for (const member of members(id)) {
+          const next = { ...member, channelId: id, baseUrl };
+          if (member.baseUrl !== baseUrl) delete next.credential;
+          if (!member.channelId || member.baseUrl !== baseUrl) store.write('connection', member.id, next);
+        }
+        store.write('channel', id, channel);
+      });
+      await clearUnusedCredentials();
+      return channel;
+    });
+  }
+
+  async function removeChannel(id) {
+    return change(async () => {
+      if (!getChannel(id)) throw invalid('渠道不存在');
+      store.transaction(() => {
+        for (const member of members(id)) store.remove('connection', member.id);
+        store.remove('channel', id);
+        pruneRoutes();
+      });
+      await clearUnusedCredentials();
+    });
+  }
+
   async function save(id, body) {
     return change(async () => {
       if (!safeId(id)) throw invalid('连接标识无效');
       const previous = get(id);
-      const next = normalizedConnection(body, previous, id);
+      const requested = body.channelId ?? previous?.channelId;
+      if (requested !== undefined && !safeId(requested)) throw invalid('渠道标识无效');
+      const channel = requested === undefined ? null : getChannel(requested);
+      if (requested !== undefined && !channel) throw invalid('请先创建或选择渠道');
+      if (channel && body.baseUrl !== undefined && normalizeBase(body.baseUrl) !== channel.baseUrl) throw invalid('请在渠道中修改服务地址');
+      const next = normalizedConnection(body, previous, id, channel, scriptLibrary.get);
       const occupied = new Set(all().filter(row => row.id !== id).flatMap(row => row.models.map(model => model.id)));
-      if (next.models.some(model => occupied.has(model.id))) throw invalid('模型标识已用于其他连接');
-      if (body.key !== undefined) {
-        if (typeof body.key !== 'string' || body.key.length > 4096 || /[\r\n\0]/.test(body.key)) throw invalid('API Key 格式无效');
-        if (body.key.trim()) {
-          next.credential = `connection:${id}:${randomUUID()}`;
-          await credentials.set(next.credential, body.key.trim());
-        }
-      } else if (previous?.baseUrl === next.baseUrl && previous?.protocol === next.protocol) {
+      if (next.models.some(model => occupied.has(model.id))) throw invalid('模型标识已用于其他分组');
+      const key = body.key === undefined ? '' : keyFormat(body.key);
+      if (key) next.credential = `connection:${id}:${randomUUID()}`;
+      else if (body.key === undefined && previous?.baseUrl === next.baseUrl && (requested !== undefined || previous.protocol === next.protocol)) {
         next.credential = previous.credential;
       }
-      try { store.write('connection', id, next); } catch (error) {
-        if (next.credential && next.credential !== previous?.credential) await credentials.delete(next.credential);
-        throw error;
-      }
+      store.transaction(() => {
+        if (key) {
+          credentials.set(next.credential, key);
+          store.write('credential', next.credential, { id: next.credential });
+        }
+        if (channel && !store.read('channel', channel.id)) store.write('channel', channel.id, channel);
+        store.write('connection', id, next);
+        if (previous) pruneRoutes();
+      });
       await clearUnusedCredentials();
       return publicConnection(next);
     });
@@ -142,15 +244,110 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
       store.remove('credential', id);
     }));
   }
+  function pruneRoutes() {
+    const models = new Map(modelRows().map(({ model }) => [model.id, model]));
+    for (const row of store.list('route')) {
+      const candidates = row.candidates.filter(item => item.source !== 'custom' || models.get(item.modelId)?.capabilities.includes(row.feature));
+      if (candidates.length === row.candidates.length) continue;
+      const selected = candidates.find(item => item.source === row.default?.source && item.modelId === row.default?.modelId) || candidates[0] || null;
+      store.write('route', row.feature, { ...row, candidates, default: selected });
+    }
+  }
   async function remove(id) {
     return change(async () => {
-      store.remove('connection', id);
-      for (const row of store.list('route')) {
-        const candidates = row.candidates.filter(item => item.source !== 'custom' || modelRows().some(({ model }) => model.id === item.modelId));
-        const selected = candidates.find(item => item.source === row.default?.source && item.modelId === row.default?.modelId) || candidates[0] || null;
-        store.write('route', row.feature, { ...row, candidates, default: selected });
-      }
+      store.transaction(() => {
+        store.remove('connection', id);
+        pruneRoutes();
+      });
       await clearUnusedCredentials();
+    });
+  }
+
+  async function exportChannels(includeKeys = false) {
+    return change(async () => {
+      const snapshot = [];
+      for (const channel of channels()) {
+        const groups = [];
+        for (const group of members(channel.id)) {
+          const { name, protocol, category, thinkingLevel, supportsText, supportsImage, models, credential, advanced } = group;
+          const key = includeKeys && credential ? await credentials.get(credential) : '';
+          groups.push({ name, protocol, category, thinkingLevel, supportsText, supportsImage, models, ...(includeKeys ? { advanced: advanced || {} } : {}), ...(key ? { key } : {}) });
+        }
+        snapshot.push({ name: channel.name, baseUrl: channel.baseUrl, groups });
+      }
+      const scriptIds = new Set(snapshot.flatMap(channel => channel.groups.flatMap(group => group.models.map(model => model.callScriptId))).filter(Boolean));
+      const callScripts = scriptLibrary.list().scripts.filter(script => scriptIds.has(script.id));
+      return { format: 'walangx-studio-channels', version: 1, channels: snapshot, ...(callScripts.length ? { callScripts } : {}), routes: Object.fromEntries(store.list('route').map(row => [row.feature, {
+        candidates: row.candidates.filter(item => item.source === 'custom'),
+        default: row.default?.source === 'custom' ? row.default : null,
+      }])) };
+    });
+  }
+
+  async function importChannels(document) {
+    return change(async () => {
+      if (document?.format !== 'walangx-studio-channels' || document.version !== 1 || !Array.isArray(document.channels) || document.channels.length > 128) {
+        throw invalid('请选择工作台导出的渠道配置 JSON 文件');
+      }
+      const mapping = new Map();
+      const imported = new Map();
+      const scriptImport = scriptLibrary.prepareImport(document.callScripts ?? []);
+      const scriptFor = new Map(scriptImport.rows.map(row => [row.id, row]));
+      const oldChannels = channels();
+      let groupCount = 0;
+      const snapshot = document.channels.map(source => {
+        if (!Array.isArray(source?.groups) || source.groups.length > 128 || typeof source.name !== 'string' || !text(source.name, 100)) throw invalid('备份中的渠道不完整');
+        groupCount += source.groups.length;
+        if (groupCount > 512) throw invalid('备份中的 Key 分组过多');
+        const name = text(source.name, 100);
+        const baseUrl = normalizeBase(source.baseUrl);
+        const channel = { id: randomUUID(), baseUrl, name: oldChannels.some(item => item.name === name && item.baseUrl === baseUrl) ? `${name.slice(0, 94)}（导入）` : name };
+        const groups = source.groups.map(group => {
+          if (typeof group?.name !== 'string' || !group.name.trim() || !protocols.has(group.protocol) || !Array.isArray(group.models) || group.models.length > 32) {
+            throw invalid('备份中的 Key 分组无效');
+          }
+          const models = group.models.map(model => {
+            if (!safeId(model?.id) || mapping.has(model.id) || typeof model.model !== 'string' || typeof model.adapter !== 'string') {
+              throw invalid('备份中的模型标识重复或无效');
+            }
+            const id = randomUUID();
+            mapping.set(model.id, id);
+            if (model.callScriptId === undefined) return { ...model, id };
+            const callScriptId = scriptImport.mapping.get(model.callScriptId);
+            if (!callScriptId) throw invalid('渠道备份缺少模型使用的调用脚本。');
+            return { ...model, id, callScriptId };
+          });
+          const row = normalizedConnection({ ...group, models }, null, randomUUID(), channel, id => scriptFor.get(id));
+          for (const model of row.models) imported.set(model.id, model);
+          return { row, key: group.key === undefined ? '' : keyFormat(group.key) };
+        });
+        return { channel, groups };
+      });
+      store.transaction(() => {
+        scriptLibrary.insert(scriptImport.rows);
+        for (const { channel, groups } of snapshot) {
+          store.write('channel', channel.id, channel);
+          for (const { row, key } of groups) {
+            if (key) {
+              row.credential = `connection:${row.id}:${randomUUID()}`;
+              credentials.set(row.credential, key);
+              store.write('credential', row.credential, { id: row.credential });
+            }
+            store.write('connection', row.id, row);
+          }
+        }
+        for (const feature of FEATURES) {
+          if (route(feature)) continue;
+          const saved = document.routes?.[feature];
+          if (!Array.isArray(saved?.candidates) || saved.candidates.length > 32) continue;
+          const modelIds = new Set(saved.candidates.filter(item => item?.source === 'custom').map(item => mapping.get(item.modelId)));
+          const candidates = [...modelIds].filter(id => imported.get(id)?.capabilities.includes(feature)).map(modelId => ({ source: 'custom', modelId }));
+          if (candidates.length) store.write('route', feature, {
+            feature, candidates, default: candidates.find(item => item.modelId === mapping.get(saved.default?.modelId)) || candidates[0],
+          });
+        }
+      });
+      return snapshot.length;
     });
   }
   function saveRoute(feature, body) {
@@ -187,11 +384,18 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
     const { candidates, selected, cloud } = await eligible(feature);
     const id = text(requested, 250);
     const option = id ? candidates.find(item => optionId(item) === id) : selected;
-    if (!option) throw desktopError('当前功能没有可用模型，请在桌面设置选择模型', 'DESKTOP_MODEL_UNAVAILABLE', 409);
+    if (!option) {
+      const message = cloud.accountId
+        ? '当前功能没有可用模型，请在桌面设置选择模型'
+        : '未登录哇浪平台时仅使用自有模型，请在「桌面设置 → 渠道」添加，在「Agent配置」选择路由';
+      throw desktopError(message, 'DESKTOP_MODEL_UNAVAILABLE', 409);
+    }
     if (option.source === 'platform') return { ...option, accountId: cloud.accountId };
     const match = modelRows().find(({ model }) => model.id === option.modelId);
     if (!match) throw invalid('自有模型已移除');
-    return { ...option, ...match, modelId: option.modelId, connection: { ...match.connection, models: undefined } };
+    const callScript = match.model.callScriptId ? scriptLibrary.get(match.model.callScriptId) : null;
+    if (match.model.callScriptId && !callScript) throw invalid('模型的调用脚本已丢失，请重新选择调用方式。');
+    return { ...option, ...match, modelId: option.modelId, connection: { ...match.connection, models: undefined }, ...(callScript ? { callScript } : {}) };
   }
   async function catalog() {
     const cloud = await getPlatformCatalog();
@@ -214,5 +418,11 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
       return [key, { modelId: selected ? optionId(selected) : '', source: selected?.source || 'none', ready: Boolean(selected), options: candidates.map(item => ({ id: optionId(item), label: labels.get(optionId(item)) || optionId(item) })) }];
     })));
   }
-  return { settings, get, save, remove, saveRoute, select, catalog, functionRoutes, normalizedConnection, clearUnusedCredentials: () => change(clearUnusedCredentials) };
+  const callScripts = {
+    list: scriptLibrary.list, export: scriptLibrary.exportDocument,
+    save: (id, input) => change(() => scriptLibrary.save(id, input)),
+    remove: id => change(() => scriptLibrary.remove(id)),
+    import: document => change(() => scriptLibrary.importDocument(document)),
+  };
+  return { settings, get, save, remove, saveChannel, removeChannel, exportChannels, importChannels, callScripts, saveRoute, select, catalog, functionRoutes, normalizedConnection, clearUnusedCredentials: () => change(clearUnusedCredentials) };
 }

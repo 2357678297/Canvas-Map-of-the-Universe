@@ -2,7 +2,8 @@ node_modules/
 dist/
 app/desktop/runtime/
 app/desktop/out/
-app/server/data/
+app/server/data/*
+!app/server/data/prompt-library.json
 app/logs/
 .codex-work/
 .tmp/

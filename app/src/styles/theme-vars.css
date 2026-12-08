@@ -1,0 +1,159 @@
+/* ══════════════════════════════════════════════════════════════════════════
+   主题变量桥接层
+   ──────────────────────────────────────────────────────────────────────────
+   1) 在 html 上给「可换色但原来写死」的表面定一套变量（默认值与现状一致）。
+   2) 只有启用自定义主题时（html[data-custom-theme] 且不是 vel-default），
+      才把面板/顶栏/坞栏等表面接到这些变量上 —— 用默认主题时外观零变化。
+   选择器刻意加重权重：ArchPreview 的 CSS 是懒加载后注入的，同权重会被它盖回来。
+   ══════════════════════════════════════════════════════════════════════════ */
+
+html {
+  --wb-shell-bg: #1A1B1E;
+  --wb-topbar-bg: rgba(24, 26, 31, .86);
+  --wb-dock-bg: rgba(39, 41, 45, .96);
+  --wb-panel-bg: rgba(24, 28, 30, .82);
+  --wb-icon: rgba(255, 255, 255, .66);
+  --wb-divider: rgba(255, 255, 255, .08);
+  --wb-hover: rgba(255, 255, 255, .08);
+  --wb-selected: rgba(29, 78, 216, .28);
+  --wb-border-strong: rgba(255, 255, 255, .2);
+  --wb-canvas-grid: rgba(203, 213, 225, .26);
+  --wb-card-selected: #1D4ED8;
+  --wb-action-hover: #2563EB;
+  --wb-scrim: rgba(4, 6, 10, .62);
+
+  /* 调用方式和脚本编辑器可以 Teleport 到 body，配色必须定义在根上。 */
+  --wb-call-dialog-bg: #1C1917;
+  --wb-call-card-bg: #1C1917;
+  --wb-call-active-bg: #2E2A27;
+  --wb-call-filter-bg: #080706;
+  --wb-call-field-bg: #151413;
+  --wb-call-code-bg: #242830;
+  --wb-call-scrim: #00000088;
+  --wb-image-viewer-scrim: rgba(0,0,0,.92);
+  --wb-gradient-accent: linear-gradient(135deg, #1D4ED8, #8AB4FF);
+  --wb-gradient-hero: linear-gradient(135deg, #0B1220, #111827 48%, #1C2738);
+
+  /* 深度预览画布（DepthStudio 的 canvas 直接读这几个变量） */
+  --wb-depth-canvas: #0A0A0A;
+  --wb-depth-clear: #000000;
+  --wb-depth-pose: #A8C085;
+  --wb-depth-pose-on: rgba(244, 255, 232, .95);
+  --wb-depth-joint: #F0E9DD;
+  --wb-depth-joint-on: #FFB547;
+  --wb-depth-face: #7CE0CD;
+
+  /* Lumina 组件库入口色 */
+  --wb-ln-canvas: #000000;
+  --wb-ln-fill: #1C1C1E;
+  --wb-ln-ink: #F5F5F7;
+  --wb-ln-muted: #98989D;
+  --wb-ln-blue: #0A84FF;
+  --wb-ln-glass: rgba(28, 28, 30, .72);
+}
+
+html[data-theme="light"] {
+  --wb-shell-bg: #F5F5F7;
+  --wb-topbar-bg: rgba(255, 255, 255, .9);
+  --wb-dock-bg: rgba(255, 255, 255, .86);
+  --wb-panel-bg: rgba(248, 250, 252, .98);
+  --wb-icon: rgba(15, 23, 42, .62);
+  --wb-divider: rgba(15, 23, 42, .08);
+  --wb-hover: rgba(15, 23, 42, .05);
+  --wb-selected: rgba(29, 78, 216, .14);
+  --wb-border-strong: #7C8999;
+  --wb-canvas-grid: rgba(51, 65, 85, .2);
+  --wb-card-selected: #1D4ED8;
+  --wb-action-hover: #1A45C0;
+  --wb-scrim: rgba(15, 23, 42, .32);
+  --wb-call-dialog-bg: #F6F4F1;
+  --wb-call-card-bg: #FBF9F7;
+  --wb-call-active-bg: #E9E4DE;
+  --wb-call-filter-bg: #E7E1DB;
+  --wb-call-field-bg: #FFFFFF;
+  --wb-call-code-bg: #F0F2F6;
+  --wb-gradient-accent: linear-gradient(135deg, #1D4ED8, #1D4ED8);
+  --wb-gradient-hero: linear-gradient(135deg, #F2F4F7, #FFFFFF 54%, #E8EDF3);
+
+  --wb-ln-canvas: #F5F5F7;
+  --wb-ln-fill: #E8E8ED;
+  --wb-ln-ink: #1D1D1F;
+  --wb-ln-muted: #6E6E73;
+  --wb-ln-blue: #0071E3;
+  --wb-ln-glass: rgba(255, 255, 255, .72);
+}
+
+/* ── 仅在「启用自定义主题」时接管表面颜色 ───────────────────────────────── */
+html[data-custom-theme]:not([data-custom-theme="vel-default"]) .app-shell {
+  background: var(--wb-shell-bg) !important;
+}
+
+html[data-custom-theme]:not([data-custom-theme="vel-default"], [data-sg-theme="soft-glass"]) .app-shell .topbar {
+  background: var(--wb-topbar-bg) !important;
+  border-bottom-color: var(--wb-divider) !important;
+}
+
+html[data-custom-theme]:not([data-custom-theme="vel-default"]) .app-shell .dock {
+  background: var(--wb-dock-bg) !important;
+  border-color: var(--wb-divider) !important;
+}
+
+html[data-custom-theme]:not([data-custom-theme="vel-default"])[data-custom-theme] .app-shell .global-assistant .ga-panel,
+html[data-custom-theme]:not([data-custom-theme="vel-default"])[data-custom-theme] .app-shell .ga-panel {
+  background: var(--wb-panel-bg) !important;
+}
+
+html[data-custom-theme]:not([data-custom-theme="vel-default"]) .app-shell .dock .d-btn {
+  color: var(--wb-icon) !important;
+}
+
+html[data-custom-theme]:not([data-custom-theme="vel-default"]) .app-shell .canvas-hint-dots {
+  --canvas-dot-color: var(--wb-canvas-grid);
+}
+
+html[data-custom-theme]:not([data-custom-theme="vel-default"]) .app-shell .canvas-card.selected {
+  box-shadow: 0 0 0 2px var(--wb-card-selected), 0 14px 34px rgba(0, 0, 0, .24) !important;
+}
+
+html[data-custom-theme]:not([data-custom-theme="vel-default"]) .app-shell .modal-overlay {
+  background: var(--wb-scrim) !important;
+}
+
+/* 主按钮/品牌块沿用变量的地方补齐（原来写死 #1D4ED8 的几个填充态） */
+
+/* ── Lumina 组件库（--ln-*）派生：入口色走注册表，其余按色阶推导 ───────────
+   lumina 有 45 个颜色变量，全部塞进面板会淹掉真正要调的项，所以只暴露 6 个
+   入口色，其余在启用自定义主题时由它们推导出来。 */
+html[data-custom-theme]:not([data-custom-theme="vel-default"]) {
+  --ln-white: var(--ui-surface, #222428);
+  --ln-canvas: var(--wb-ln-canvas);
+  --ln-canvas-base: var(--wb-ln-canvas);
+  --ln-canvas-grid: color-mix(in srgb, var(--wb-ln-ink) 8%, var(--wb-ln-canvas));
+  --ln-fill: var(--wb-ln-fill);
+  --ln-fill-2: color-mix(in srgb, var(--wb-ln-fill) 70%, var(--wb-ln-ink));
+  --ln-fill-3: color-mix(in srgb, var(--wb-ln-fill) 45%, var(--wb-ln-ink));
+  --ln-hairline: color-mix(in srgb, var(--wb-ln-ink) 7%, transparent);
+  --ln-hairline-strong: color-mix(in srgb, var(--wb-ln-ink) 12%, transparent);
+  --ln-ink: var(--wb-ln-ink);
+  --ln-ink-2: color-mix(in srgb, var(--wb-ln-ink) 80%, var(--wb-ln-canvas));
+  --ln-muted: var(--wb-ln-muted);
+  --ln-faint: color-mix(in srgb, var(--wb-ln-muted) 82%, var(--wb-ln-canvas));
+  --ln-disabled: color-mix(in srgb, var(--wb-ln-muted) 55%, var(--wb-ln-canvas));
+  --ln-blue: var(--wb-ln-blue);
+  --ln-blue-hover: var(--wb-action-hover, var(--wb-ln-blue));
+  --ln-blue-press: color-mix(in srgb, var(--wb-ln-blue) 82%, #000);
+  --ln-blue-soft: color-mix(in srgb, var(--wb-ln-blue) 14%, var(--wb-ln-canvas));
+  --ln-blue-mist: color-mix(in srgb, var(--wb-ln-blue) 9%, transparent);
+  --ln-glass-bg: var(--wb-ln-glass);
+  --ln-bar-bg: var(--wb-ln-glass);
+  --ln-tabbar-bg: var(--wb-ln-glass);
+  --ln-glass-border: color-mix(in srgb, var(--wb-ln-ink) 10%, transparent);
+  --ln-scrim: var(--wb-scrim);
+  --ln-scrim-soft: color-mix(in srgb, var(--wb-scrim) 62%, transparent);
+  --ln-focus-color: var(--ui-focus, var(--wb-ln-blue));
+  --ln-skeleton-a: color-mix(in srgb, var(--wb-ln-fill) 88%, var(--wb-ln-ink));
+  --ln-skeleton-b: color-mix(in srgb, var(--wb-ln-fill) 96%, var(--wb-ln-ink));
+  --ln-code-bg: color-mix(in srgb, var(--wb-ln-canvas) 72%, var(--wb-ln-fill));
+  --ln-think-bg: color-mix(in srgb, var(--wb-ln-fill) 70%, var(--wb-ln-canvas));
+  --ln-think-bg-2: color-mix(in srgb, var(--wb-ln-fill) 88%, var(--wb-ln-canvas));
+}

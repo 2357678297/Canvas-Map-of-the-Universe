@@ -1,8 +1,20 @@
-﻿<template>
+<template>
   <teleport to="body">
-    <transition-group name="toast" tag="div" class="toast-container">
+    <transition-group
+      name="toast"
+      tag="div"
+      class="toast-container"
+      :class="{ 'toast-container--workbench': inWorkbench }"
+      aria-live="polite"
+      aria-relevant="additions"
+    >
       <div v-for="t in toasts" :key="t.id" :class="['toast-notify', t.type]">
-        <span class="toast-icon">{{ t.type === 'warning' ? '⚠' : t.type === 'success' ? '✓' : t.type === 'error' ? '✕' : '●' }}</span>
+        <svg class="toast-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path v-if="t.type === 'success'" d="m5 12 4 4L19 6" />
+          <path v-else-if="t.type === 'error'" d="m7 7 10 10M17 7 7 17" />
+          <path v-else-if="t.type === 'warning'" d="M12 3 2.5 20h19L12 3ZM12 9v5m0 3v.01" />
+          <path v-else d="M12 11v5m0-8v.01m9 4a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+        </svg>
         <span class="toast-msg">{{ t.message }}</span>
       </div>
     </transition-group>
@@ -11,6 +23,8 @@
 
 <script setup>
 import { ref } from 'vue'
+
+defineProps({ inWorkbench: Boolean })
 
 const toasts = ref([])
 let toastId = 0
@@ -38,36 +52,60 @@ defineExpose({ addToast })
 </script>
 
 <style>
-.toast-container { position: fixed; top: 24px; right: 24px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; pointer-events: none; max-height: calc(100vh - 48px); overflow: hidden; align-items: flex-end }
+.toast-container {
+  --toast-edge: 24px;
+  --toast-top: var(--toast-edge);
+  position: fixed;
+  inset-block-start: max(var(--toast-top), env(safe-area-inset-top));
+  inset-inline: var(--toast-edge);
+  /* 位于工作台顶栏上方，保留维护屏的优先级。 */
+  z-index: 10110;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+.toast-container--workbench {
+  --toast-edge: var(--sg-gutter, 16px);
+  --toast-top: var(--sg-stage-top, 64px);
+  align-items: center;
+}
+@media (min-width: 1080px) {
+  html[data-sg-theme="soft-glass"] .toast-container--workbench {
+    --toast-top: calc(var(--sg-gutter) + var(--sg-s1));
+  }
+}
 .toast-notify {
-  pointer-events: auto;
-  display: flex; align-items: center; gap: 10px;
-  padding: 14px 20px;
-  border-radius: 32px;
-  font-size: 13px;
+  --toast-accent: var(--cyan);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  max-inline-size: min(360px, 100%);
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: var(--sg-radius-card, 20px);
+  background: var(--surface-elevated);
+  color: var(--text);
+  box-shadow: var(--wb-float-shadow, 0 6px 24px rgb(0 0 0 / .18));
+  font-size: var(--font-size-notice);
   font-weight: 500;
   line-height: 1.4;
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 8px 32px rgba(0,0,0,.35), 0 0 0 1px rgba(255,255,255,.08);
-  max-width: 360px;
-  word-break: break-word;
-  flex-shrink: 0;
-  position: relative;
 }
-.toast-icon { font-size: 16px; flex-shrink: 0; line-height: 1 }
-.toast-msg { flex: 1 }
-.toast-notify.info { background: rgba(124,58,237,.55); color: #e0d4ff; border: 1px solid rgba(124,58,237,.35) }
-.toast-notify.warning { background: rgba(255,69,0,.55); color: #fff; border: 1px solid rgba(255,69,0,.4); border-radius: 32px }
-.toast-notify.success { background: rgba(34,197,94,.4); color: #bbf7d0; border: 1px solid rgba(34,197,94,.3) }
-.toast-notify.error { background: rgba(239,68,68,.4); color: #fecaca; border: 1px solid rgba(239,68,68,.3) }
-[data-theme="light"] .toast-notify.info { background: rgba(124,58,237,.65) !important; border-color: rgba(124,58,237,.35) !important; }
-[data-theme="light"] .toast-notify.warning { background: rgba(255,69,0,.65) !important; }
-[data-theme="light"] .toast-notify.success { background: rgba(34,197,94,.5) !important; }
-[data-theme="light"] .toast-notify.error { background: rgba(239,68,68,.5) !important; }
-.toast-enter-active { animation: toastIn .35s cubic-bezier(.34,1.56,.64,1) }
-.toast-leave-active { animation: toastOut .2s ease-in; position: absolute; right: 24px }
-.toast-move { transition: all .3s ease }
-@keyframes toastIn { from { transform: translateX(120px) scale(.9); opacity: 0 } to { transform: translateX(0) scale(1); opacity: 1 } }
-@keyframes toastOut { from { opacity: 1 } to { opacity: 0 } }
+.toast-notify.success { --toast-accent: var(--green); }
+.toast-notify.warning { --toast-accent: var(--ui-warning, currentColor); }
+.toast-notify.error { --toast-accent: var(--red); }
+.toast-icon { flex: none; color: var(--toast-accent); }
+.toast-msg { min-inline-size: 0; overflow-wrap: anywhere; }
+.toast-enter-active {
+  transition: opacity .2s ease, transform .23s cubic-bezier(.2, .8, .24, 1);
+}
+.toast-leave-active { position: absolute; transition: opacity .15s ease; }
+.toast-enter-from { opacity: 0; transform: translateY(-6px) scale(.98); }
+.toast-leave-to { opacity: 0; }
+.toast-move { transition: transform .23s cubic-bezier(.2, .8, .24, 1); }
+@media (prefers-reduced-motion: reduce) {
+  .toast-enter-active, .toast-leave-active, .toast-move { transition: none; }
+}
 </style>

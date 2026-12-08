@@ -89,11 +89,16 @@ html[data-theme="light"] #app-loading {
 }
 
 .app-loading__logo {
-  width: 34px;
-  height: 34px;
-  flex: 0 0 34px;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
   object-fit: contain;
-  border-radius: 8px;
+  border-radius: 10px;
+  box-shadow: 0 4px 14px rgba(0, 47, 167, .28), inset 0 0 0 1px rgba(255, 255, 255, .08);
+}
+
+html[data-theme="light"] .app-loading__logo {
+  box-shadow: 0 4px 14px rgba(0, 47, 167, .2), inset 0 0 0 1px rgba(15, 23, 42, .06);
 }
 
 .app-loading__brand-copy {

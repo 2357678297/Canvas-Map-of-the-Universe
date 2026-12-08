@@ -24,7 +24,7 @@
       <span class="cselect-chevron" aria-hidden="true"></span>
     </button>
 
-    <Teleport to="body">
+    <Teleport :to="teleportTo">
       <div
         v-if="open"
         :id="listboxId"
@@ -74,6 +74,8 @@ const props = defineProps({
   compact: { type: Boolean, default: false },
   menuWidth: { type: Number, default: 0 },
   maxMenuHeight: { type: Number, default: 280 },
+  // 列表挂载位置：默认 body；传选择器可挂进 <dialog> 等顶层元素，避免被顶层盖住
+  teleportTarget: { type: [String, Object], default: '' },
 })
 
 const emit = defineEmits(['update:modelValue', 'change', 'open', 'close'])
@@ -86,6 +88,13 @@ const panelIsLight = ref(false)
 const focusedIndex = ref(0)
 const panelStyle = ref({})
 const listboxId = `cselect-${Math.random().toString(36).slice(2, 9)}`
+const teleportTo = ref('body')
+
+function resolveTarget() {
+  const target = props.teleportTarget
+  if (!target) return null
+  return typeof target === 'string' ? document.querySelector(target) : target
+}
 
 function valuesEqual(left, right) {
   return String(left ?? '') === String(right ?? '')
@@ -99,22 +108,37 @@ function updatePlacement() {
   const trigger = triggerRef.value
   if (!trigger || !open.value) return
   const rect = trigger.getBoundingClientRect()
-  const viewportWidth = window.innerWidth
+  const target = teleportTo.value
+  const host = target instanceof HTMLElement && target !== document.body ? target.getBoundingClientRect() : null
+  const viewportWidth = document.documentElement.clientWidth
   const viewportHeight = window.innerHeight
-  const width = Math.min(Math.max(rect.width, props.menuWidth || 0), Math.max(180, viewportWidth - 16))
+  const boundsLeft = Math.max(0, host?.left ?? 0)
+  const boundsTop = Math.max(0, host?.top ?? 0)
+  const boundsRight = Math.min(viewportWidth, host?.right ?? viewportWidth)
+  const boundsBottom = Math.min(viewportHeight, host?.bottom ?? viewportHeight)
+  if (!rect.width || !rect.height || rect.bottom <= boundsTop || rect.top >= boundsBottom) {
+    closeDropdown()
+    return
+  }
+
+  const pad = 8
+  const gap = 6
+  const width = Math.min(Math.max(rect.width, props.menuWidth), boundsRight - boundsLeft - pad * 2)
+  const availableBelow = Math.max(0, boundsBottom - pad - rect.bottom - gap)
+  const availableAbove = Math.max(0, rect.top - gap - boundsTop - pad)
   const estimatedHeight = Math.min(Math.max(props.options.length, 1) * 48 + 10, props.maxMenuHeight)
-  const below = viewportHeight - rect.bottom - 8
-  const above = rect.top - 8
-  opensAbove.value = below < Math.min(estimatedHeight, 180) && above > below
-  const top = opensAbove.value
-    ? Math.max(8, rect.top - estimatedHeight - 6)
-    : Math.min(viewportHeight - estimatedHeight - 8, rect.bottom + 6)
-  const left = Math.min(Math.max(8, rect.left), Math.max(8, viewportWidth - width - 8))
+  opensAbove.value = availableBelow < estimatedHeight && availableAbove > availableBelow
+  const maxHeight = Math.min(props.maxMenuHeight, opensAbove.value ? availableAbove : availableBelow)
+  const left = Math.min(Math.max(boundsLeft + pad, rect.left), boundsRight - width - pad)
+
+  // Teleport keeps the menu inside the modal's top layer. Its fixed offsets
+  // still use viewport coordinates, just like getBoundingClientRect().
   panelStyle.value = {
     left: `${left}px`,
-    top: `${Math.max(8, top)}px`,
+    top: opensAbove.value ? 'auto' : `${rect.bottom + gap}px`,
+    bottom: opensAbove.value ? `${viewportHeight - rect.top + gap}px` : 'auto',
     width: `${width}px`,
-    maxHeight: `${props.maxMenuHeight}px`,
+    maxHeight: `${maxHeight}px`,
   }
 }
 
@@ -131,6 +155,8 @@ async function openDropdown({ focusSelected = false } = {}) {
   const selectedIndex = props.options.findIndex((option) => valuesEqual(option.value, props.modelValue))
   focusedIndex.value = selectedIndex >= 0 ? selectedIndex : 0
   panelIsLight.value = !!rootRef.value?.closest?.('.light, [data-theme="light"]')
+  const target = resolveTarget()
+  teleportTo.value = target || 'body'
   open.value = true
   emit('open')
   await nextTick()

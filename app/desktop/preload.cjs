@@ -10,5 +10,27 @@ contextBridge.exposeInMainWorld('walangxDesktop', Object.freeze({
   openWorkbench: () => invoke('open-workbench'),
   showTerms: () => invoke('show-terms'),
   openExternal: url => invoke('open-external', url),
+  openProjectRepository: () => invoke('open-project-repository'),
   exit: () => invoke('exit'),
+  restart: () => invoke('restart'),
+  markWorkbenchReady: () => invoke('live-workbench-ready'),
+  deferLiveUpdate: (buildId, reason) => invoke('defer-live-update', buildId, reason),
+  applyLiveUpdate: buildId => invoke('apply-live-update', buildId),
+  onLiveUpdate: callback => {
+    if (typeof callback !== 'function') return () => {}
+    const listener = (_event, buildId) => callback(buildId)
+    ipcRenderer.on('studio:live-update', listener)
+    return () => ipcRenderer.removeListener('studio:live-update', listener)
+  },
+  getPreferences: () => invoke('get-preferences'),
+  setCloseBehavior: mode => invoke('set-close-behavior', mode),
+  importChannelSettings: () => invoke('import-channel-settings'),
+  exportChannelSettings: () => invoke('export-channel-settings'),
+  importCallScripts: () => invoke('import-call-scripts'),
+  exportCallScripts: id => invoke('export-call-scripts', id),
+  getStorage: () => invoke('get-storage'),
+  chooseStorageFolder: kind => invoke('choose-storage-folder', kind),
+  resetStorageFolder: kind => invoke('reset-storage-folder', kind),
+  openStorageFolder: kind => invoke('open-storage-folder', kind),
+  clearLocalCache: () => invoke('clear-local-cache'),
 }))
