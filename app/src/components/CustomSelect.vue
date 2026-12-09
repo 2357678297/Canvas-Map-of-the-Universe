@@ -76,6 +76,8 @@ const props = defineProps({
   maxMenuHeight: { type: Number, default: 280 },
   // 列表挂载位置：默认 body；传选择器可挂进 <dialog> 等顶层元素，避免被顶层盖住
   teleportTarget: { type: [String, Object], default: '' },
+  // 使用弹窗的内部坐标时，目标需要是菜单的定位容器。
+  positionInTarget: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['update:modelValue', 'change', 'open', 'close'])
@@ -131,12 +133,17 @@ function updatePlacement() {
   const maxHeight = Math.min(props.maxMenuHeight, opensAbove.value ? availableAbove : availableBelow)
   const left = Math.min(Math.max(boundsLeft + pad, rect.left), boundsRight - width - pad)
 
-  // Teleport keeps the menu inside the modal's top layer. Its fixed offsets
-  // still use viewport coordinates, just like getBoundingClientRect().
+  // A filtered dialog establishes its own containing block. Use its padding
+  // box for offsets when requested; native dialogs still use viewport offsets.
+  const local = host && props.positionInTarget
+  const offsetX = local ? host.left + target.clientLeft : 0
+  const offsetY = local ? host.top + target.clientTop : 0
+  const offsetBottom = local ? offsetY + target.clientHeight : viewportHeight
   panelStyle.value = {
-    left: `${left}px`,
-    top: opensAbove.value ? 'auto' : `${rect.bottom + gap}px`,
-    bottom: opensAbove.value ? `${viewportHeight - rect.top + gap}px` : 'auto',
+    position: local ? 'absolute' : undefined,
+    left: `${left - offsetX}px`,
+    top: opensAbove.value ? 'auto' : `${rect.bottom + gap - offsetY}px`,
+    bottom: opensAbove.value ? `${offsetBottom - rect.top + gap}px` : 'auto',
     width: `${width}px`,
     maxHeight: `${maxHeight}px`,
   }
@@ -171,9 +178,9 @@ function closeDropdown({ restoreFocus = false } = {}) {
   if (restoreFocus) nextTick(() => triggerRef.value?.focus?.())
 }
 
-function toggle() {
+function toggle(event) {
   if (open.value) closeDropdown()
-  else openDropdown()
+  else openDropdown({ focusSelected: event.detail === 0 })
 }
 
 function selectOption(option) {
@@ -185,8 +192,13 @@ function selectOption(option) {
 function onTriggerKeydown(event) {
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault()
-    openDropdown({ focusSelected: true })
-  } else if (event.key === 'Escape') {
+    if (open.value) focusOption(focusedIndex.value)
+    else openDropdown({ focusSelected: true })
+  } else if (open.value && event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    closeDropdown()
+  } else if (event.key === 'Tab') {
     closeDropdown()
   }
 }
@@ -204,9 +216,13 @@ function onPanelKeydown(event) {
   } else if (event.key === 'End') {
     event.preventDefault()
     focusOption(props.options.length - 1)
-  } else if (event.key === 'Escape' || event.key === 'Tab') {
-    if (event.key === 'Escape') event.preventDefault()
-    closeDropdown({ restoreFocus: event.key === 'Escape' })
+  } else if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    closeDropdown({ restoreFocus: true })
+  } else if (event.key === 'Tab') {
+    closeDropdown()
+    triggerRef.value?.focus({ preventScroll: true })
   }
 }
 

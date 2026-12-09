@@ -1,0 +1,838 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>🧩 图层分解</title>
+<style>
+/* ═══ 哇浪 Ai · 图层分解 ═══ */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  background: #1c1c1e; color: #e8e8ed; min-height: 100vh; padding: 24px 20px;
+  -webkit-font-smoothing: antialiased;
+}
+.container { max-width: 1020px; margin: 0 auto; }
+.header { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.header h1 { font-size: 18px; font-weight: 600; color: #fff; }
+
+/* ─── Main Three-Column ─── */
+.main { display: flex; gap: 16px; align-items: flex-start; }
+
+.col-params {
+  flex: 0 0 200px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07);
+  border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 11px;
+}
+.col-semantic {
+  flex: 1; display: flex; flex-direction: column; gap: 14px;
+}
+.col-tips {
+  flex: 0 0 210px; align-self: flex-start; position: sticky; top: 20px;
+}
+
+.row { display: flex; align-items: center; gap: 8px; }
+.col-params .row label { font-size: 12px; color: rgba(255,255,255,.48); width: 56px; flex-shrink: 0; font-weight: 500; }
+
+.stepper { display: flex; align-items: center; gap: 3px; }
+.stepper button {
+  width: 26px; height: 26px; border-radius: 6px; border: 1px solid rgba(255,255,255,.12);
+  background: rgba(255,255,255,.04); color: #ccc; font-size: 15px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; transition: .15s;
+}
+.stepper button:hover { background: rgba(255,255,255,.1); color: #fff; }
+.stepper button:disabled { opacity: .28; cursor: not-allowed; }
+.stepper span { font-size: 14px; min-width: 20px; text-align: center; font-weight: 500; }
+.row.disabled { opacity: .4; pointer-events: none; }
+
+.input { width: 62px; padding: 5px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05); color: #e8e8ed; font-size: 13px; outline: none; transition: border-color .15s; }
+.input:focus { border-color: #7c3aed; }
+.input:read-only { opacity: .4; cursor: not-allowed; }
+
+/* ─── Upload (in col-semantic) ─── */
+.upload-area {
+  border: 2px dashed rgba(255,255,255,.1); border-radius: 12px; padding: 18px 14px;
+  text-align: center; cursor: pointer; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 3px; min-height: 100px;
+  transition: border-color .25s, background .25s; background: rgba(255,255,255,.02);
+}
+.upload-area:hover, .upload-area.drag-over { border-color: #7c3aed; background: rgba(124,58,237,.06); }
+.upload-area.has-image { border-style: solid; border-color: rgba(255,255,255,.1); padding: 8px; min-height: 160px; }
+.upload-area img.preview { max-width: 100%; max-height: 220px; border-radius: 8px; object-fit: contain; }
+.upload-hint { font-size: 11px; color: rgba(255,255,255,.28); }
+.file-input { display: none; }
+
+/* ─── Semantic block ─── */
+.semantic-block { flex: 1; display: flex; flex-direction: column; }
+.textarea {
+  width: 100%; padding: 10px 12px; border-radius: 9px; border: 1px solid rgba(255,255,255,.1);
+  background: rgba(255,255,255,.04); color: #ccc; font-size: 13px; resize: vertical;
+  font-family: inherit; min-height: 80px; outline: none; line-height: 1.55; transition: border-color .15s;
+}
+.textarea:focus { border-color: #7c3aed; }
+.exclude-hint { font-size: 11px; color: rgba(255,255,255,.22); margin-top: 3px; }
+
+/* ─── Model selector ─── */
+.model-sel-btn {
+  display: flex; align-items: center; gap: 5px; padding: 6px 10px; border-radius: 7px;
+  border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04);
+  color: #e8e8ed; font-size: 12px; cursor: pointer; transition: .2s; width: 100%;
+}
+.model-sel-btn:hover { background: rgba(255,255,255,.1); border-color: rgba(124,58,237,.4); }
+.model-sel-btn svg { width: 10px; height: 10px; opacity: .4; margin-left: auto; }
+.model-sel-btn .sel-name { color: #b8abff; flex: 1; text-align: left; }
+
+/* ─── Button row ─── */
+.model-row { display: flex; flex-direction: column; gap: 5px; margin-top: 2px; }
+.model-row label { width: auto !important; }
+.btn-row { display: flex; flex-direction: column; gap: 8px; margin-top: auto; }
+.cost-hint { font-size: 10px; color: rgba(255,255,255,.3); text-align: center; }
+.btn-go {
+  padding: 9px 0; border-radius: 9px; border: none; background: #7c3aed; color: #fff;
+  font-size: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 7px;
+  transition: .2s; font-weight: 600; width: 100%;
+}
+.btn-go:hover { background: #8b4fff; box-shadow: 0 4px 18px rgba(124,58,237,.35); }
+.btn-go:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+.btn-go.loading { pointer-events: none; }
+
+/* ─── Tips card ─── */
+.tips-card {
+  background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07);
+  border-radius: 12px; padding: 16px; font-size: 10.5px; line-height: 1.55; color: rgba(255,255,255,.4);
+}
+.tips-title { font-size: 12px; font-weight: 600; color: rgba(255,255,255,.5); margin-bottom: 12px; }
+.tips-item { margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,.04); }
+.tips-item:last-child { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
+.tips-item b { color: #b8abff; font-weight: 600; display: block; margin-bottom: 1px; font-size: 10.5px; }
+
+/* ─── Results ─── */
+.results { margin-top: 24px; }
+.results-header { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+.results-header h2 { font-size: 14px; color: rgba(255,255,255,.38); font-weight: 500; white-space: nowrap; flex-shrink: 0; }
+.size-slider {  display: flex; align-items: center; gap: 4px; flex: 1;}
+.size-slider input[type=range] {
+  -webkit-appearance: none; appearance: none; width: 70px; height: 4px;
+  border-radius: 2px; background: rgba(255,255,255,.1); outline: none; cursor: pointer;
+}
+.size-slider input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%;
+  background: #7c3aed; border: 2px solid rgba(255,255,255,.2); cursor: pointer;
+}
+.size-slider svg { color: rgba(255,255,255,.3); flex-shrink: 0; }
+.btn-group { display: flex; gap: 0; }
+.btn-pack {
+  padding: 6px 18px; border: none; font-size: 12px; cursor: pointer; transition: .2s;
+  display: flex; align-items: center; gap: 5px; height: 32px; color: #999; font-weight: 500;
+}
+.btn-pack:first-child { border-radius: 8px 0 0 8px; background: rgba(255,255,255,.06); }
+.btn-pack:last-child { border-radius: 0 8px 8px 0; }
+.btn-pack:hover { background: rgba(255,255,255,.12); color: #ccc; }
+.btn-pack.btn-psd { background: rgba(124,58,237,.16); color: #b8abff; }
+.btn-pack.btn-psd:hover { background: rgba(124,58,237,.26); }
+.btn-pack:disabled { opacity: .35; cursor: not-allowed; }
+.layer-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 14px; min-height: 60px;
+}
+.layer-card {
+  background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07);
+  border-radius: 12px; overflow: hidden; transition: .2s;
+}
+.layer-card:hover { border-color: rgba(124,58,237,.3); }
+.layer-card .thumb {
+  width: 100%; aspect-ratio: 1; background: repeating-conic-gradient(rgba(255,255,255,.03) 0% 25%, transparent 0% 50%) 0 0 / 16px 16px;
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.layer-card .thumb img { width: 100%; height: 100%; object-fit: contain; }
+.layer-card .meta {
+  display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-top: 1px solid rgba(255,255,255,.05);
+}
+.layer-card .meta input {
+  flex: 1; background: transparent; border: none; border-bottom: 1px solid transparent;
+  color: rgba(255,255,255,.55); font-size: 12px; outline: none; padding: 3px 0; min-width: 0;
+}
+.layer-card .meta input:focus { border-bottom-color: rgba(124,58,237,.4); color: #e8e8ed; }
+.layer-card .meta .dl-btn {
+  color: #7c3aed; cursor: pointer; padding: 4px 6px; border-radius: 5px; transition: .15s;
+  display: flex; align-items: center; background: none; border: none;
+}
+.layer-card .meta .dl-btn:hover { background: rgba(124,58,237,.15); }
+
+/* ─── Loading / Toast / Login / Model Selector ─── */
+.loading-overlay {
+  display: none; position: fixed; inset: 0; background: rgba(0,0,0,.65);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  z-index: 100; align-items: center; justify-content: center;
+}
+.loading-overlay.show { display: flex; }
+.loading-box {
+  background: #24242a; border: 1px solid rgba(255,255,255,.1); border-radius: 14px;
+  padding: 36px 44px; text-align: center; max-width: 380px; box-shadow: 0 20px 60px rgba(0,0,0,.45);
+}
+.spinner {
+  width: 42px; height: 42px; border: 3px solid rgba(255,255,255,.06);
+  border-top-color: #7c3aed; border-radius: 50%; animation: spin .8s linear infinite;
+  margin: 0 auto 16px;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.loading-box .stage { font-size: 14px; margin-bottom: 5px; color: #e8e8ed; }
+.loading-box .sub { font-size: 12px; color: rgba(255,255,255,.3); }
+.toast {
+  position: fixed; top: 20px; right: 20px; padding: 12px 22px; border-radius: 10px;
+  font-size: 13px; z-index: 200; transform: translateX(120%); transition: transform .35s cubic-bezier(.4,0,.2,1);
+  max-width: 340px; backdrop-filter: blur(20px);
+}
+.toast.show { transform: translateX(0); }
+.toast.error { background: rgba(220,50,50,.2); border: 1px solid rgba(220,50,50,.3); color: #f88; }
+.toast.success { background: rgba(50,200,100,.15); border: 1px solid rgba(50,200,100,.25); color: #6d8; }
+.toast.info { background: rgba(124,58,237,.15); border: 1px solid rgba(124,58,237,.25); color: #b8abff; }
+.login-prompt { text-align: center; padding: 60px 20px; color: rgba(255,255,255,.35); }
+.login-prompt a { color: #7c3aed; cursor: pointer; text-decoration: underline; }
+.model-overlay {
+  position: fixed; inset: 0; z-index: 500; display: none;
+  align-items: center; justify-content: center;
+  background: rgba(0,0,0,.65); backdrop-filter: blur(8px);
+}
+.model-overlay.show { display: flex; }
+.model-modal {
+  width: 340px; max-width: 88vw; border-radius: 15px;
+  background: rgba(36,36,42,.92); backdrop-filter: blur(60px) saturate(130%);
+  border: .5px solid rgba(255,255,255,.14);
+  box-shadow: 0 0 0 1px rgba(255,255,255,.06), 0 20px 56px rgba(0,0,0,.4);
+}
+.modal-h { display: flex; align-items: center; justify-content: space-between; padding: 22px 24px 0; font-size: 14px; font-weight: 600; color: #e8e8ed; }
+.modal-x { width: 28px; height: 28px; border-radius: 7px; border: none; background: rgba(255,255,255,.08); color: rgba(255,255,255,.5); cursor: pointer; font-size: 13px; }
+.modal-x:hover { background: rgba(255,255,255,.15); color: #fff; }
+.modal-b { padding: 14px 24px 22px; }
+.no-models { font-size: 12px; color: rgba(255,255,255,.3); text-align: center; padding: 18px 0; }
+.model-opt { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; border-radius: 7px; cursor: pointer; font-size: 13px; color: rgba(255,255,255,.5); }
+.model-opt:hover { background: rgba(255,255,255,.08); color: #e8e8ed; }
+.model-opt.on { background: rgba(124,58,237,.14); color: #e8e8ed; border: 1px solid rgba(124,58,237,.3); }
+.model-opt-lb { flex: 1; }
+.model-opt-side { display: flex; align-items: center; gap: 6px; }
+.model-opt-tier { font-size: 9px; padding: 2px 6px; border-radius: 3px; background: rgba(255,255,255,.1); color: rgba(255,255,255,.4); }
+.mdot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.mdot-ok { background: #22c55e; box-shadow: 0 0 5px rgba(34,197,94,.5); }
+.mdot-bad { background: #ef4444; box-shadow: 0 0 5px rgba(239,68,68,.5); }
+/* ─── AI Toggle Orb ─── */
+.ai-toggle {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  cursor: pointer; user-select: none;
+}
+.ai-toggle input { display: none; }
+.orb-canvas { width: 60px; height: 60px; border-radius: 50%; display: block; opacity: .5; transition: all .4s cubic-bezier(.19,1,.22,1);
+  box-shadow: 0 0 8px rgba(0,0,0,.3);
+}
+.ai-toggle input:checked ~ .orb-canvas { opacity: 1; width: 150px; height: 150px;
+  box-shadow: 0 0 16px rgba(124,58,237,.35), 0 0 32px rgba(73,130,249,.12), 0 0 48px rgba(124,58,237,.08);
+}
+.toggle-label {
+  font-size: 10px; color: rgba(255,255,255,.3); transition: color .3s;
+}
+.ai-toggle input:checked ~ .toggle-label {
+  color: #b8abff;
+}
+.ai-toggle-row {
+  display: flex; justify-content: center; margin-top: 8px;
+}
+.ai-prompt-box {
+  font-size: 12px; color: #b8abff; line-height: 1.6; max-height: 120px; overflow-y: auto;
+  padding: 10px 14px; border-radius: 9px; border: 1px solid rgba(124,58,237,.2);
+  background: rgba(124,58,237,.06); width: 100%;
+}
+
+/* ─── Responsive ─── */
+@media (max-width: 800px) {
+  .main { flex-direction: column; }
+  .col-params { flex: none; width: 100%; flex-direction: row; flex-wrap: wrap; gap: 8px; }
+  .col-params .row { flex: 1; min-width: 120px; }
+  .col-params .btn-row { flex-direction: row; width: 100%; }
+  .col-tips { flex: none; width: 100%; position: static; }
+}
+</style>
+</head>
+<body>
+<div class="container" id="app">
+  <!-- Login check -->
+  <div class="login-prompt" id="loginPrompt" style="display:none">
+    <p>请先登录后再使用图层分解工具</p>
+    <p><a onclick="parent.postMessage({type:'openLogin'},'*')">去登录 →</a></p>
+  </div>
+
+  <!-- Main content -->
+  <div id="mainContent">
+    <div class="header">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#a89bff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/>
+      </svg>
+      <h1>图层分解</h1>
+    </div>
+
+        <div class="main">
+      <!-- 左栏：参数 -->
+      <div class="col-params">
+        <div class="row" id="rowLayers">
+          <label>图层数量</label>
+          <div class="stepper">
+            <button onclick="adjustParam('layers',-1)">−</button>
+            <span id="layersVal">3</span>
+            <button onclick="adjustParam('layers',1)">+</button>
+          </div>
+        </div>
+        <div class="row" id="rowSteps">
+          <label>推理步数</label>
+          <div class="stepper">
+            <button onclick="adjustParam('steps',-5)">−</button>
+            <span id="stepsVal">50</span>
+            <button onclick="adjustParam('steps',5)">+</button>
+          </div>
+        </div>
+        <div class="row" id="rowCfg">
+          <label>引导强度</label>
+          <input class="input" id="cfgInput" value="4" onchange="validateNumeric(this,1,20)">
+        </div>
+        <div class="row" id="rowSeed">
+          <label>随机种子</label>
+          <input class="input" id="seedInput" value="0" onchange="validateNumeric(this,0,999999)">
+        </div>
+        <div class="model-row">
+          <label>分解模型</label>
+          <button class="model-sel-btn" id="modelBtn" onclick="toggleModelSelector(event)" title="切换分解模型">
+            <span class="sel-name" id="selModelName">Qwen-Image-Layered</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+        </div>
+        <div class="btn-row">
+          <span class="cost-hint" id="costHint">GPT 分析 <strong style="color:#b8abff">6</strong> 积分 · 图层分解 <strong style="color:#b8abff">80</strong> 积分</span>
+          <button class="btn-go" id="startBtn" onclick="startSegment()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="5 3 19 12 5 21 5 3"/>
+            </svg>
+            开始分解
+          </button>
+        </div>
+      </div>
+
+      <!-- 中栏：语义文本框 + 上传 -->
+      <div class="col-semantic">
+        <div class="upload-area" id="uploadArea" onclick="document.getElementById('fileInput').click()">
+          <div id="uploadPlaceholder">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+            <div style="font-size:13px;margin-top:4px">点击或拖拽上传</div>
+            <div class="upload-hint">JPG / PNG / WebP</div>
+          </div>
+          <img id="previewImg" class="preview" style="display:none" alt="">
+          <input class="file-input" id="fileInput" type="file" accept="image/jpeg,image/png,image/webp">
+        </div>
+
+        <div class="row" id="aiPromptRow" style="display:none;flex-direction:column;align-items:flex-start;gap:6px">
+          <label style="color:#b8abff">🤖 GPT 分析结果</label>
+          <div class="ai-prompt-box" id="aiPromptDisplay" style="font-size:12px;color:var(--td);line-height:1.5;max-height:120px;overflow-y:auto;padding:8px 12px;border-radius:8px;border:1px solid rgba(108,92,231,.2);background:rgba(108,92,231,.06);width:100%"></div>
+        </div>
+
+        <div class="semantic-block">
+          <div id="semanticWrap" style="flex:1">
+              <textarea class="textarea" rows="3" id="semanticInput" placeholder="可空，自动分析">第1层：保留背景和产品 / 第2层：保留文字和产品 / 第3层：保留文字和背景</textarea>
+              <div class="exclude-hint" id="excludeHint" style="display:none"></div>
+            </div>
+            <div class="ai-toggle-row">
+              <label class="ai-toggle" title="GPT 自动分析图层语义">
+                <input type="checkbox" id="autoFillCheck" onchange="toggleAiFill()">
+                <canvas class="orb-canvas" id="orbCanvas" width="80" height="80"></canvas>
+                <span class="toggle-label">Ai 填</span>
+              </label>
+            </div>
+          </div>
+      </div>
+
+      <!-- 右栏：方案提示 -->
+      <div class="col-tips">
+        <div class="tips-card">
+          <div class="tips-title">💡 四种推荐方案</div>
+          <div class="tips-item"><b>方案一·电商产品</b>图层 4 · 步数 50 · CFG 4.0 产品抠图重组</div>
+          <div class="tips-item"><b>方案二·多角色插画</b>图层 6~8 · 步数 35-40 · CFG 3.5 角色独立</div>
+          <div class="tips-item"><b>方案三·极简 UI/Icon</b>图层 3 · 步数 30 · CFG 5.0 防碎片化</div>
+          <div class="tips-item"><b>方案四·影视概念</b>图层 5 · 步数 50 · CFG 4.5 背景补全</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="results" id="resultsSection" style="display:none">
+      <div class="results-header">
+        <h2>图层画布</h2>
+        <div class="size-slider" title="缩略图大小">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg>
+          <input type="range" id="thumbSize" min="100" max="280" value="170" step="10" oninput="updateThumbSize(this.value)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="2"/></svg>
+        </div>
+        <div class="btn-group">
+          <button class="btn-pack" id="zipBtn" onclick="downloadZip()" disabled>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+            ZIP
+          </button>
+          <button class="btn-pack btn-psd" id="psdBtn" onclick="downloadPsd()" disabled>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.83-.13 2.68-.38L22 12l-3.68-5.62A9.96 9.96 0 0 0 12 2z"/></svg>
+            PSD
+          </button>
+        </div>
+      
+      <div class="layer-grid" id="layerGrid"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Loading -->
+<div class="loading-overlay" id="loadingOverlay">
+  <div class="loading-box">
+    <div class="spinner"></div>
+    <div class="stage" id="loadStage">正在分析图片...</div>
+    <div class="sub" id="loadSub">GPT 语义分析 · 预计 5-10 秒</div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<!-- Model Selector Overlay -->
+<div class="model-overlay" id="modelOverlay" onclick="hideModelSelector(event)">
+  <div class="model-modal" onclick="event.stopPropagation()">
+    <div class="modal-h">
+      <span>选择分解模型</span>
+      <button class="modal-x" onclick="hideModelSelector(event)">✕</button>
+    </div>
+    <div class="modal-b" id="modelList">
+      <div class="no-models">加载中...</div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ─── Config ───
+const LAYER_NAMES = ['背景层', '产品层', '文字层'];
+const PARAMS = { layers: 3, steps: 50 };
+let selectedFile = null;
+let lastResult = null;
+let selectedModelId = 'qwen-image-layered';
+let availModels = [];
+let selectModelLabel = 'Qwen-Image-Layered';
+
+// ─── Auth ───
+function getToken() {
+  try {
+    return localStorage.getItem('token') || '';
+  } catch { return ''; }
+}
+
+function checkLogin() {
+  const token = getToken();
+  if (!token) {
+    document.getElementById('loginPrompt').style.display = 'block';
+    document.getElementById('mainContent').style.display = 'none';
+    return false;
+  }
+  return true;
+}
+checkLogin();
+
+// ─── Upload ───
+const fileInput = document.getElementById('fileInput');
+const uploadArea = document.getElementById('uploadArea');
+
+fileInput.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (file) handleFile(file);
+});
+
+uploadArea.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  uploadArea.classList.add('drag-over');
+});
+uploadArea.addEventListener('dragleave', () => {
+  uploadArea.classList.remove('drag-over');
+});
+uploadArea.addEventListener('drop', (e) => {
+  e.preventDefault();
+  uploadArea.classList.remove('drag-over');
+  const file = e.dataTransfer.files[0];
+  if (file && file.type.startsWith('image/')) handleFile(file);
+});
+
+function handleFile(file) {
+  selectedFile = file;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    document.getElementById('uploadPlaceholder').style.display = 'none';
+    const img = document.getElementById('previewImg');
+    img.src = e.target.result;
+    img.style.display = 'block';
+    uploadArea.classList.add('has-image');
+  };
+  reader.readAsDataURL(file);
+  showToast('已选择: ' + file.name, 'info');
+}
+
+// ─── Params ───
+function isSamModelId(id) {
+  return id && id.toLowerCase().includes('sam');
+}
+
+function updateCostHint() {
+  const segModel = availModels.find(m => m.id === selectedModelId);
+  const segCost = (segModel && segModel.costTiers && Object.keys(segModel.costTiers).length > 0)
+    ? segModel.costTiers.free || segModel.costPerImage || 30
+    : 80;
+  const autoFill = document.getElementById('autoFillCheck').checked;
+  const gptHint = autoFill
+    ? 'GPT 分析 <strong style="color:#b8abff">6</strong> 积分（Ai 填） · '
+    : 'GPT 分析 <strong style="color:#b8abff">6</strong> 积分 · ';
+  document.getElementById('costHint').innerHTML =
+    gptHint + '图层分解 <strong style="color:#b8abff">' + segCost + '</strong> 积分';
+}
+
+function toggleSamParams() {
+  const isSam = isSamModelId(selectedModelId);
+  const display = isSam ? 'none' : '';
+  document.getElementById('rowLayers').style.display = display;
+  document.getElementById('rowSteps').style.display = display;
+  document.getElementById('rowCfg').style.display = display;
+  document.getElementById('rowSeed').style.display = display;
+  updateCostHint();
+}
+
+// ─── AI 填 ───
+function toggleAiFill() {
+  const checked = document.getElementById('autoFillCheck').checked;
+  document.getElementById('semanticWrap').style.display = checked ? 'none' : '';
+  updateCostHint();
+}
+
+function adjustParam(key, delta) {
+  let val = parseInt(document.getElementById(key + 'Val').textContent) + delta;
+  if (key === 'layers') val = Math.max(2, Math.min(8, val));
+  if (key === 'steps') val = Math.max(10, Math.min(100, val));
+  PARAMS[key] = val;
+  document.getElementById(key + 'Val').textContent = val;
+}
+
+function validateNumeric(el, min, max) {
+  let v = parseInt(el.value);
+  if (isNaN(v)) v = min;
+  el.value = Math.max(min, Math.min(max, v));
+}
+
+// ─── API Call ───
+async function api(method, url, body, isFormData) {
+  const token = getToken();
+  const headers = {};
+  if (token) headers['Authorization'] = 'Bearer ' + token;
+  if (!isFormData) headers['Content-Type'] = 'application/json';
+  const r = await fetch(url, {
+    method,
+    headers,
+    body: isFormData ? body : body ? JSON.stringify(body) : undefined,
+  });
+  if (r.status === 401) {
+    showToast('登录已过期，请重新登录', 'error');
+    setTimeout(() => { document.getElementById('loginPrompt').style.display = 'block'; }, 500);
+    throw new Error('Unauthorized');
+  }
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || d.detail || r.statusText);
+  return d;
+}
+
+// ─── Start ───
+async function startSegment() {
+  if (!selectedFile) { showToast('请先上传图片', 'error'); return; }
+  if (!checkLogin()) return;
+
+  const btn = document.getElementById('startBtn');
+  btn.disabled = true;
+  btn.classList.add('loading');
+  btn.innerHTML = '分解中...';
+
+  showLoading('正在分析图片...', 'GPT 语义分析 · 预计 5-10 秒');
+
+  try {
+    const formData = new FormData();
+    formData.append('image', selectedFile);
+    // SAM 模型不需要这 4 个参数
+    if (!isSamModelId(selectedModelId)) {
+      formData.append('layers', PARAMS.layers || 4);
+      formData.append('steps', PARAMS.steps || 50);
+      formData.append('cfg', document.getElementById('cfgInput').value || 10);
+      formData.append('seed', document.getElementById('seedInput').value || 0);
+    }
+
+    const autoFill = document.getElementById('autoFillCheck').checked;
+    if (autoFill) {
+      formData.append('autoSemantic', 'true');
+    } else {
+      const semantic = document.getElementById('semanticInput').value.trim();
+      if (semantic) formData.append('semantic', semantic);
+    }
+
+    formData.append('modelId', selectedModelId);
+
+    setLoadingStage('正在分解图层...', 'Qwen 模型分解中 · 预计 30-60 秒');
+
+    const result = await api('POST', '/api/segment-image', formData, true);
+    lastResult = result;
+
+    hideLoading();
+    showResult(result);
+    showToast('分解完成，消耗 ' + result.cost + ' 积分', 'success');
+  } catch (e) {
+    hideLoading();
+    showToast(e.message || '分解失败', 'error');
+    console.error(e);
+  }
+
+  btn.disabled = false;
+  btn.classList.remove('loading');
+  btn.innerHTML = `
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <polygon points="5 3 19 12 5 21 5 3"/>
+    </svg>
+    开始分解`;
+}
+
+// ─── Loading ───
+function showLoading(stage, sub) {
+  document.getElementById('loadingOverlay').classList.add('show');
+  document.getElementById('loadStage').textContent = stage || '处理中...';
+  document.getElementById('loadSub').textContent = sub || '';
+}
+function setLoadingStage(stage, sub) {
+  document.getElementById('loadStage').textContent = stage;
+  if (sub) document.getElementById('loadSub').textContent = sub;
+}
+function hideLoading() {
+  document.getElementById('loadingOverlay').classList.remove('show');
+}
+
+// ─── Results ───
+function showResult(result) {
+  const grid = document.getElementById('layerGrid');
+  const section = document.getElementById('resultsSection');
+  grid.innerHTML = '';
+  section.style.display = 'block';
+
+  (result.layers || []).forEach((layer, i) => {
+    const card = document.createElement('div');
+    card.className = 'layer-card';
+    card.innerHTML = `
+      <div class="thumb"><img src="${layer.url}" alt="${layer.name}" onerror="this.closest('.layer-card').querySelector('.thumb').innerHTML='❌'"></div>
+      <div class="meta">
+        <input value="${layer.name}" spellcheck="false" onchange="layerNames[${i}]=this.value">
+        <button class="dl-btn" onclick="downloadLayer(${i})" title="下载">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+        </button>
+      </div>
+    `;
+    grid.appendChild(card);
+  });
+
+  // Enable download buttons
+  if (result.zip) {
+    document.getElementById('zipBtn').disabled = false;
+  }
+  if (result.psd) {
+    document.getElementById('psdBtn').disabled = false;
+  }
+}
+
+// ─── Downloads ───
+function downloadLayer(index) {
+  const result = lastResult;
+  if (!result || !result.layers || !result.layers[index]) return;
+  const layer = result.layers[index];
+  const a = document.createElement('a');
+  a.href = layer.url;
+  a.download = (layer.name || 'layer_' + (index + 1)) + '.png';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+function updateThumbSize(val) {
+  const grid = document.getElementById('layerGrid');
+  grid.style.gridTemplateColumns = 'repeat(auto-fill, minmax(' + val + 'px, 1fr))';
+}
+function downloadZip() {
+  if (!lastResult || !lastResult.zip) return;
+  const a = document.createElement('a');
+  a.href = lastResult.zip;
+  a.download = 'layers.zip';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+function downloadPsd() {
+  if (!lastResult || !lastResult.psd) return;
+  const a = document.createElement('a');
+  a.href = lastResult.psd;
+  a.download = 'output.psd';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+// ─── Toast ───
+function showToast(msg, type) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = 'toast ' + (type || 'info') + ' show';
+  clearTimeout(el._timer);
+  el._timer = setTimeout(() => el.classList.remove('show'), 3500);
+}
+
+// ─── Model Selector ───
+async function fetchModels() {
+  try {
+    const r = await api('GET', '/api/models?role=segment');
+    availModels = (r.models || []).sort((a, b) => {
+      const tierOrder = ['free','silver','gold','diamond'];
+      return tierOrder.indexOf(a.minTier || 'free') - tierOrder.indexOf(b.minTier || 'free');
+    });
+    // 确保选中的模型在列表中，否则回退到第一个
+    const found = availModels.find(m => m.id === selectedModelId);
+    if (!found) {
+      selectedModelId = availModels.length > 0 ? availModels[0].id : "qwen-image-layered";
+      selectModelLabel = availModels.length > 0 ? (availModels[0].label || availModels[0].id) : "Qwen-Image-Layered";
+    } else {
+      selectModelLabel = found.label || found.id;
+    }
+    document.getElementById("selModelName").textContent = selectModelLabel;
+    renderModelList();
+  } catch (e) {
+    console.warn('获取模型列表失败:', e);
+    availModels = [];
+    renderModelList();
+  }
+}
+
+function renderModelList() {
+  const container = document.getElementById('modelList');
+  if (!availModels.length) {
+    container.innerHTML = '<div class="no-models">暂无可用模型</div>';
+    return;
+  }
+  container.innerHTML = availModels.map(m => {
+    const isOn = m.id === selectedModelId;
+    return `<div class="model-opt${isOn ? ' on' : ''}" onclick="selectModel('${m.id}','${(m.label || m.id).replace(/'/g,"&#39;")}')">
+      <span class="model-opt-lb">${m.label || m.id}</span>
+      <span class="model-opt-side">
+        <span class="model-opt-tier">${m.minTier || 'free'}</span>
+        <span class="mdot ${m.configOk ? 'mdot-ok' : 'mdot-bad'}"></span>
+      </span>
+    </div>`;
+  }).join('');
+}
+
+function toggleModelSelector(e) {
+  if (e) e.stopPropagation();
+  const overlay = document.getElementById('modelOverlay');
+  const isOpen = overlay.classList.contains('show');
+  if (isOpen) {
+    hideModelSelector();
+  } else {
+    overlay.classList.add('show');
+    if (availModels.length === 0) fetchModels();
+  }
+}
+
+function hideModelSelector(e) {
+  if (e) e.stopPropagation();
+  document.getElementById('modelOverlay').classList.remove('show');
+}
+
+function selectModel(id, label) {
+  selectedModelId = id;
+  selectModelLabel = label;
+  document.getElementById('selModelName').textContent = label;
+  renderModelList();
+  hideModelSelector();
+  toggleSamParams();
+  showToast('已选择模型: ' + label, 'info');
+}
+
+// ─── Init ───
+// 加载可用模型列表
+if (checkLogin()) {
+  fetchModels().then(() => toggleSamParams());
+}
+
+// Listen for login status from parent
+window.addEventListener('message', (e) => {
+  if (e.data?.type === 'login' || e.data?.type === 'tokenRefreshed') {
+    if (checkLogin()) {
+      document.getElementById('loginPrompt').style.display = 'none';
+      document.getElementById('mainContent').style.display = 'block';
+      fetchModels();
+    }
+  }
+});
+</script>
+
+<!-- Quantum Agent Orb -->
+<script>
+(function() {
+  const canvas = document.getElementById('orbCanvas');
+  if (!canvas) return;
+  const gl = canvas.getContext('webgl', { alpha: true }) || canvas.getContext('experimental-webgl', { alpha: true });
+  if (!gl) return;
+
+  const vsSource = 'attribute vec2 position;varying vec2 vUv;void main(){vUv=position*0.5+0.5;gl_Position=vec4(position,0.0,1.0);}';
+  const fsSource = 'precision highp float;varying vec2 vUv;uniform vec2 uResolution;uniform float uTime;uniform float uActive;float wave(vec2 p,float t){float w=sin(p.x*2.5+t)*cos(p.y*1.8+t*0.8);w+=sin(p.y*3.8-t*1.1)*cos(p.x*3.0+t*0.5)*0.4;return w*0.4;}void main(){vec2 r=max(uResolution,vec2(10.0));vec2 p=(gl_FragCoord.xy*2.0-r.xy)/min(r.x,r.y);p*=2.5;float d=length(p);float t=uTime*0.8;float dist=wave(p,t);float a=atan(p.y,p.x);float orb=0.75+sin(a*2.0+t*0.5)*0.15+dist*0.4;float dt=abs(d-orb);float ni=exp(-dt*3.8);ni*=(sin(a-t*0.3)*0.25+0.75);vec3 neb=vec3(0.98,0.45,0.2)*ni*1.2*uActive;float uwg=exp(-d*0.9)*0.4*uActive;neb+=vec3(0.49,0.83,0.99)*uwg*(1.0+dist*0.2);float ba=exp(-d*0.7)*(0.15+0.85*uActive);vec3 fc=neb;float sr=0.5,eb=0.35,cm=smoothstep(sr+eb,sr-eb,d),dn=d/(sr+eb);if(cm>0.0){float ci=exp(-dn*2.2)*0.85*uActive;float sp=smoothstep(0.1,0.9,dist+0.4);vec3 ws=mix(vec3(0.49,0.83,0.99),vec3(0.12,0.54,0.95),sp*0.7);vec3 lc=ws*(ci+0.3);vec2 lo=p-vec2(-0.18,0.22);lc+=vec3(0.92,0.96,1.0)*exp(-length(lo)*8.5)*1.2;lc+=vec3(0.49,0.83,0.99)*smoothstep(0.4,0.9,1.0-dn)*0.35;fc=mix(fc,fc+lc,cm);ba=max(ba,cm*mix(0.5,0.1,dn));}gl_FragColor=vec4(fc,ba);}';
+
+  const cs = (t, s) => { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); return sh; };
+  const vs = cs(gl.VERTEX_SHADER, vsSource);
+  const fs = cs(gl.FRAGMENT_SHADER, fsSource);
+  const program = gl.createProgram();
+  gl.attachShader(program, vs); gl.attachShader(program, fs);
+  gl.linkProgram(program); gl.useProgram(program);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]), gl.STATIC_DRAW);
+  const pos = gl.getAttribLocation(program, 'position');
+  gl.enableVertexAttribArray(pos); gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
+  const rl = gl.getUniformLocation(program, 'uResolution');
+  const tl = gl.getUniformLocation(program, 'uTime');
+  const al = gl.getUniformLocation(program, 'uActive');
+
+  let animId;
+  const render = (now) => {
+    now *= 0.001;
+    const active = document.getElementById('autoFillCheck').checked ? 1.0 : 0.0;
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.clearColor(0,0,0,0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform2f(rl, canvas.width, canvas.height);
+    gl.uniform1f(tl, now);
+    gl.uniform1f(al, active);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    animId = requestAnimationFrame(render);
+  };
+  render(0);
+
+  // Update active uniform on checkbox change
+  const chk = document.getElementById('autoFillCheck');
+  const _origToggle = chk.onchange;
+  chk.addEventListener('change', () => {});
+
+  // Also resize listener
+  window.addEventListener('resize', () => {
+    canvas.width = 80; canvas.height = 80;
+    gl.viewport(0, 0, 80, 80);
+  });
+})();
+</script>
+</body>
+</html>

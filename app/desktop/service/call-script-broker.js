@@ -20,10 +20,10 @@ function scriptUrl(baseUrl, path) {
   return joinCustomApiUrl(baseUrl, path);
 }
 
-function authHeaders(protocol, key) {
+function authHeaders(protocol, key, adapter) {
   if (protocol === 'gemini') return key ? { 'x-goog-api-key': key } : {};
   if (protocol === 'anthropic') return { 'anthropic-version': '2023-06-01', ...(key ? { 'x-api-key': key } : {}) };
-  return key ? { Authorization: `Bearer ${key}` } : {};
+  return key ? { Authorization: `${adapter === 'vidu-video' ? 'Token' : 'Bearer'} ${key}` } : {};
 }
 
 function recordMediaUrls(value, received, depth = 0) {
@@ -53,7 +53,7 @@ export function invokeModelScript(selection, params, { request, getKey, native, 
       const method = input.method || 'POST';
       if (!['GET', 'POST'].includes(method) || (method === 'GET' && input.body !== undefined)) throw invalid('脚本请求只支持 GET 和 POST。');
       const url = scriptUrl(connection.baseUrl, input.path);
-      const headers = { Accept: 'application/json', ...authHeaders(connection.protocol, await getKey(selection)) };
+      const headers = { Accept: 'application/json', ...authHeaders(connection.protocol, await getKey(selection), model.adapter) };
       const body = input.body === undefined ? undefined : JSON.stringify(input.body);
       if (body !== undefined) headers['Content-Type'] = 'application/json';
       const response = await request(selection, url, { method, headers, body, signal: requestSignal });
@@ -74,14 +74,14 @@ export function scriptPrompt(value, fallback) {
 export function scriptOptions(input, base, kind) {
   if (input == null) return base;
   if (typeof input !== 'object' || Array.isArray(input)) throw invalid('脚本的 options 必须是对象。');
-  const { ratio = base.ratio, resolution = base.resolution, duration = base.duration, count = base.count, quality = base.quality, background = base.background } = input;
+  const { ratio = base.ratio, resolution = base.resolution, duration = base.duration, count = base.count, quality = base.quality, background = base.background, generateAudio = base.generateAudio } = input;
   if (typeof ratio !== 'string' || !/^(?:\d{1,2}:\d{1,2}|auto|adaptive)$/.test(ratio)
-      || typeof resolution !== 'string' || !/^(?:1K|2K|4K|480p|720p|1080p)$/.test(resolution)
+      || typeof resolution !== 'string' || !(kind === 'video' ? /^(?:2K|4K|360p|480p|512p|540p|720p|768p|1080p)$/ : /^(?:1K|2K|4K|480p|720p|1080p)$/).test(resolution)
       || !Number.isInteger(count) || count < 1 || count > 4 || (kind === 'video' && (count !== 1 || !Number.isInteger(duration) || duration < 1 || duration > 30))
       || (quality && !['auto', 'low', 'medium', 'high'].includes(quality)) || (background && !['auto', 'opaque', 'transparent'].includes(background))) {
     throw invalid('脚本提供的生成参数无效。');
   }
-  return { ratio, resolution, duration, count, quality, background };
+  return { ratio, resolution, duration, count, quality, background, ...(kind === 'video' && typeof generateAudio === 'boolean' ? { generateAudio } : {}) };
 }
 
 function outputUrls(value) {
@@ -116,6 +116,7 @@ export function scriptMediaResult(result, kind, nativeResult, selection, receive
     throw failed('调用脚本没有返回图片。');
   }
   const urls = outputUrls(result?.urls ?? (typeof result === 'string' || Array.isArray(result) ? result : []));
+  if (kind === 'audio' && urls.length !== 1) throw failed('音频调用脚本必须返回一个可播放的音频地址。');
   if (urls.length) return completed(urls);
   if (result?.status === 'failed') throw failed('上游视频生成失败。');
   if (result?.status !== 'processing') throw failed('调用脚本未返回视频或有效的任务状态。');

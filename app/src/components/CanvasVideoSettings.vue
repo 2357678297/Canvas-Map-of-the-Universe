@@ -14,13 +14,27 @@
       @keydown.esc.prevent="emit('close')"
       @keyup.space.stop
     >
-      <slot />
+      <header class="pc-params-head">
+        <strong>生成参数</strong>
+        <button type="button" aria-label="收起参数" @click="emit('close')">×</button>
+      </header>
+      <div class="pc-params-layout">
+        <section class="pc-param-model-pane" aria-label="视频模型">
+          <h3>模型</h3>
+          <div ref="modelList" class="pc-param-model-options">
+            <slot name="models" />
+          </div>
+        </section>
+        <section class="pc-param-values" aria-label="视频参数">
+          <slot />
+        </section>
+      </div>
     </section>
   </Teleport>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useCanvasAnchoredPanel } from '../composables/useCanvasAnchoredPanel.js'
 
 defineOptions({ inheritAttrs: false })
@@ -31,5 +45,10 @@ const props = defineProps({
 })
 const emit = defineEmits(['close'])
 const panel = ref(null)
+const modelList = ref(null)
 useCanvasAnchoredPanel(panel, () => props.anchor, () => props.viewport)
+
+onMounted(() => {
+  modelList.value?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' })
+})
 </script>

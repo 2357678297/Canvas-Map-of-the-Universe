@@ -1,23 +1,57 @@
 <script setup>
-import {onMounted,onBeforeUnmount,ref,computed} from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isDesktopStudio } from '../../utils/desktopStudio.js'
-const props=defineProps({task:{type:Object,required:true},api:{type:Function,required:true},isCurrent:{type:Function,required:true}})
+const props=defineProps({task:{type:Object,required:true},api:{type:Function,required:true},isCurrent:{type:Function,required:true},autoPoll:{type:Boolean,default:true},fixedParameters:{type:Boolean,default:false}})
 const emit=defineEmits(['update','completed'])
-const busy=ref(false),error=ref(''),prompt=ref(props.task.prompt),parameters=ref({...props.task.parameters});let timer=null,disposed=false
+const busy=ref(false),error=ref(''),prompt=ref(props.task.prompt),parameters=ref({...props.task.parameters});let timer=null,disposed=false,reading=false
 const waiting=computed(()=>props.task.status==='confirmation_required')
 const patch=task=>{if(!disposed&&props.isCurrent()){const completed=props.task.status!=='completed'&&task.status==='completed';emit('update',task);if(completed)emit('completed',task)}}
-function schedule(){clearTimeout(timer);if(!disposed&&props.isCurrent()&&['submitting','processing'].includes(props.task.status))timer=setTimeout(read,4000)}
-async function read(){if(disposed||!props.isCurrent())return;try{const r=await props.api('GET','/api/me/custom-api/tasks/'+encodeURIComponent(props.task.id));patch(r.task)}catch(e){if(props.isCurrent())error.value=e.message}finally{schedule()}}
-async function act(operation){if(busy.value||!props.isCurrent())return;busy.value=true;error.value=''
- try{if(operation==='confirm'){const r=await props.api('PUT','/api/me/custom-api/tasks/'+props.task.id,{prompt:prompt.value,parameters:parameters.value});patch(r.task)}const r=await props.api('POST','/api/me/custom-api/tasks/'+props.task.id+'/'+operation);patch(r.task);schedule()}
- catch(e){if(props.isCurrent())error.value=e.message}finally{busy.value=false}}
-onMounted(read);onBeforeUnmount(()=>{disposed=true;clearTimeout(timer)})
+function schedule() {
+  clearTimeout(timer)
+  if (props.autoPoll && !disposed && props.isCurrent() && ['submitting', 'processing'].includes(props.task.status)) timer = setTimeout(read, 4000)
+}
+async function read() {
+  if (reading || disposed || !props.isCurrent()) return
+  reading = true
+  const current = props.task
+  try {
+    const result = await props.api('GET', '/api/me/custom-api/tasks/' + encodeURIComponent(current.id))
+    if (props.task === current) patch(result.task)
+  } catch (reason) {
+    if (props.isCurrent()) error.value = reason.message
+  } finally {
+    reading = false
+    schedule()
+  }
+}
+async function act(operation) {
+  if (busy.value || !props.isCurrent()) return
+  busy.value = true
+  error.value = ''
+  try {
+    const path = '/api/me/custom-api/tasks/' + encodeURIComponent(props.task.id)
+    if (operation === 'confirm' && !props.fixedParameters) {
+      const result = await props.api('PUT', path, { prompt: prompt.value, parameters: parameters.value })
+      patch(result.task)
+    }
+    const result = await props.api('POST', path + '/' + operation)
+    patch(result.task)
+    schedule()
+  } catch (reason) {
+    if (props.isCurrent()) error.value = reason.message
+  } finally {
+    busy.value = false
+  }
+}
+watch(() => [props.task.status, props.autoPoll], schedule)
+onMounted(() => { if (props.autoPoll) void read() })
+onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
 </script>
 <template>
  <section class="custom-api-task" :aria-busy="busy||['submitting','processing'].includes(task.status)">
   <header><strong>{{ task.kind==='video'?'视频':'图片' }} · {{ task.source==='platform'?'平台模型':'自定义 API' }}</strong><span>{{ {confirmation_required:'待确认',submitting:'正在提交',processing:'生成中',completed:'已完成',failed:'失败',cancelled:'已取消'}[task.status] }}</span></header>
   <p>{{ task.model }} · {{ task.source==='platform'?'平台积分计费':'上游 Key 计费' }}</p>
-  <template v-if="waiting"><label>提示词<textarea v-model="prompt" rows="3" /></label><div class="parameters"><label>比例<select v-model="parameters.ratio"><option v-for="ratio in (task.kind==='video'?['16:9','9:16']:['1:1','16:9','9:16','3:2','2:3','4:3','3:4'])" :key="ratio">{{ ratio }}</option></select></label><label>分辨率<select v-model="parameters.resolution"><option v-for="r in (task.kind==='video'?['720p','1080p']:['1K','2K','4K'])" :key="r">{{r}}</option></select></label><label v-if="task.kind==='image'">数量<input v-model.number="parameters.count" type="number" min="1" max="4" /></label><label v-else>时长（秒）<input v-model.number="parameters.duration" type="number" min="1" max="30" /></label></div><button type="button" :disabled="busy" @click="act('confirm')">确认生成</button><button type="button" :disabled="busy" @click="act('cancel')">取消</button></template>
+  <template v-if="waiting"><template v-if="!fixedParameters"><label>提示词<textarea v-model="prompt" rows="3" /></label><div class="parameters"><label>比例<select v-model="parameters.ratio"><option v-for="ratio in (task.kind==='video'?['16:9','9:16']:['1:1','16:9','9:16','3:2','2:3','4:3','3:4'])" :key="ratio">{{ ratio }}</option></select></label><label>分辨率<select v-model="parameters.resolution"><option v-for="r in (task.kind==='video'?['720p','1080p']:['1K','2K','4K'])" :key="r">{{r}}</option></select></label><label v-if="task.kind==='image'">数量<input v-model.number="parameters.count" type="number" min="1" max="4" /></label><label v-else>时长（秒）<input v-model.number="parameters.duration" type="number" min="1" max="30" /></label></div></template><button type="button" :disabled="busy" @click="act('confirm')">确认生成</button><button type="button" :disabled="busy" @click="act('cancel')">取消</button></template>
   <div v-else-if="['submitting','processing'].includes(task.status)" class="loading" role="status"><span class="spinner" aria-hidden="true"/>{{ task.status==='submitting'?'正在提交任务':'等待生成结果' }} {{ task.progress?task.progress+'%':'' }}</div>
   <div v-if="task.outputs?.length" class="outputs"><div v-for="item in task.outputs" :key="item.id||item.url"><video v-if="task.kind==='video'" :src="item.url" controls playsinline /><img v-else :src="item.url" alt="自定义 API 生成结果" /><a v-if="isDesktopStudio" :href="item.originalUrl || item.url" :download="item.name || ''">下载原件</a><a v-else :href="item.url" target="_blank" rel="noopener">查看 / 下载</a></div></div>
   <p v-if="task.status==='completed'">结果已保存到资产库</p><p v-if="task.error||task.pollError||error" class="error" role="alert">{{error||task.error?.message||task.pollError}}</p><button v-if="task.status==='processing'||error" type="button" @click="read">刷新状态</button>

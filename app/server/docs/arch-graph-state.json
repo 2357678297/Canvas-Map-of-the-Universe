@@ -1,0 +1,598 @@
+{
+  "layoutVersion": "three-lane-v1",
+  "ver": "v4.0 · 2026-09-11 · 三层横向主流程 / 类型化箭头 / 布局版本迁移",
+  "nodes": [
+    {
+      "id": "fe-workbench",
+      "x": 80,
+      "y": 120,
+      "gr": "front",
+      "rt": "前端",
+      "t": "画布工作台",
+      "sub": "PreviewArchitecture.vue · /arch-preview",
+      "desc": [
+        "页面一切入口：输入条/@提及/技能选择器/模型选择",
+        "画布动作卡提交：选图/融合/视频/提示词",
+        "实例抽屉：激活/预览/调试入口"
+      ],
+      "note": ""
+    },
+    {
+      "id": "fe-sse",
+      "x": 520,
+      "y": 155,
+      "gr": "front",
+      "rt": "前端",
+      "t": "SSE 事件消费器",
+      "sub": "fetch 流读取 · 200s 超时",
+      "desc": [
+        "content / _thinking 追加消息",
+        "_skill 徽标 · _cost 实时余额",
+        "_action 画布卡 · _debug 调试",
+        "_videoScript 视频脚本"
+      ],
+      "note": ""
+    },
+    {
+      "id": "fe-inst-ui",
+      "x": 960,
+      "y": 110,
+      "gr": "front",
+      "rt": "前端",
+      "t": "实例抽屉 UI",
+      "sub": "构建管理 · 预览 · 调试",
+      "desc": [
+        "启用/复制/删除/新建构建",
+        "预览=本机套用该实例 UI",
+        "调试开关 + 模拟运行"
+      ],
+      "note": ""
+    },
+    {
+      "id": "api-chat",
+      "x": 1440,
+      "y": 470,
+      "gr": "api",
+      "rt": "API",
+      "t": "POST /api/chat",
+      "sub": "chat.js · SSE 流式 · requestKey 幂等",
+      "desc": [
+        "JWT 鉴权 → consumeFreeQuota 预扣",
+        "技能匹配 → 实例注入 systemPrompt",
+        "模型路由 → 候选供应商实测",
+        "SSE 中继 → recordLedgerOnce 结算"
+      ],
+      "note": ""
+    },
+    {
+      "id": "api-canvas",
+      "x": 1780,
+      "y": 525,
+      "gr": "api",
+      "rt": "API",
+      "t": "画布生成链 /api/canvas-*",
+      "sub": "动作卡提交 → jobs.json 异步队列",
+      "desc": [
+        "文生图/图生图/视频/融合动作",
+        "worker 轮询 → 供应商 → 回写卡片",
+        "seedream / wanx / seedance 视频"
+      ],
+      "note": ""
+    },
+    {
+      "id": "api-inst",
+      "x": 2120,
+      "y": 475,
+      "gr": "api",
+      "rt": "API",
+      "t": "/api/lalang/instances/*",
+      "sub": "构建 CRUD · 激活 · 调试模拟",
+      "desc": [
+        "collection-lalang-instances.json 持久化",
+        "simulate = 真实技能管线但不打上游不计费"
+      ],
+      "note": ""
+    },
+    {
+      "id": "sv-billing",
+      "x": 1040,
+      "y": 905,
+      "gr": "svc",
+      "rt": "服务",
+      "t": "计费与配额",
+      "sub": "membership-service.js",
+      "desc": [
+        "consumeFreeQuota 预扣 / 幂等合并",
+        "免费额度 daily 限额",
+        "billing-reservations 预留单",
+        "recordLedgerOnce → credit-transactions"
+      ],
+      "note": ""
+    },
+    {
+      "id": "sv-skill",
+      "x": 80,
+      "y": 850,
+      "gr": "svc",
+      "rt": "服务",
+      "t": "技能匹配引擎",
+      "sub": "knowledge/prompts/*.json",
+      "desc": [
+        "explicitSkillSelection 显式技能",
+        "skillAllow 白名单(实例)过滤",
+        "matchedSkill → 系统提示注入",
+        "ecommerce-ai-image-prompts 等"
+      ],
+      "note": ""
+    },
+    {
+      "id": "sv-route",
+      "x": 400,
+      "y": 900,
+      "gr": "svc",
+      "rt": "服务",
+      "t": "模型路由服务",
+      "sub": "model-routing-service.js（已重构）",
+      "desc": [
+        "resolveModelRouteFromFiles 选候选",
+        "evaluateMembers 共享评估器（去掉双份遍历）",
+        "移除 legacyModelId/_legacyVideoCapabilities 旧字段",
+        "协议库 23→6 个（2026-08-27 瘦身）",
+        "requestTemplate/responseTemplate 随候选下发"
+      ],
+      "note": ""
+    },
+    {
+      "id": "db-models",
+      "x": 1360,
+      "y": 850,
+      "gr": "data",
+      "rt": "数据",
+      "t": "models.json",
+      "sub": "DATA_DIR · 运行时生成",
+      "desc": [
+        "模型目录 {modelId: {api:{endpoint,model,apiKey,authMode}, providerCount, routeOperation}}",
+        "quoteChatModelResourcePricing 按 input/output token 计价",
+        "resolveBillingModelId 归一计价模型",
+        "fallbackUsed 降级标记（configuredId→有效id）",
+        "buildPublicModelCatalog 出给前端可选模型",
+        "routeGroups/bindings 决定候选供应商链"
+      ],
+      "note": ""
+    },
+    {
+      "id": "db-conn",
+      "x": 1680,
+      "y": 910,
+      "gr": "data",
+      "rt": "数据",
+      "t": "provider-connections.json",
+      "sub": "DATA_DIR · 可选，无则全走系统协议",
+      "desc": [
+        "providers[{id,label,adapterId,defaultBaseUrl,authMode,capabilityProfileIds,operations}]",
+        "custom-json / custom-multipart / custom-async-task 自定义协议",
+        "requestTemplate：请求字段映射（$model/$messages/$maxTokens）",
+        "responseTemplate：响应提取路径（content/sse/error）",
+        "系统协议只读保护：复制为自定义才能改"
+      ],
+      "note": ""
+    },
+    {
+      "id": "db-health",
+      "x": 2000,
+      "y": 850,
+      "gr": "data",
+      "rt": "数据",
+      "t": "provider-health.json",
+      "sub": "DATA_DIR",
+      "desc": [
+        "失败计数 / 延迟 / 健康分",
+        "参与候选排序与熔断降级"
+      ],
+      "note": ""
+    },
+    {
+      "id": "db-bill",
+      "x": 3280,
+      "y": 850,
+      "gr": "data",
+      "rt": "数据",
+      "t": "计费账本",
+      "sub": "credit-transactions · billing-reservations",
+      "desc": [
+        "交易流水 / 预留单",
+        "结算落 actualCost + remaining"
+      ],
+      "note": ""
+    },
+    {
+      "id": "db-inst",
+      "x": 3600,
+      "y": 905,
+      "gr": "data",
+      "rt": "数据",
+      "t": "实例存储",
+      "sub": "collection-lalang-instances · runtime",
+      "desc": [
+        "构建列表 + 激活态",
+        "auto-seed 基线实例",
+        "调试态开关"
+      ],
+      "note": ""
+    },
+    {
+      "id": "env-keys",
+      "x": 2960,
+      "y": 910,
+      "gr": "prov",
+      "rt": "供应商",
+      "t": ".env 密钥族",
+      "sub": "环境变量 · 生产实际三族",
+      "desc": [
+        "DASHSCOPE_API_KEY：chat 默认回退第一",
+        "GRSAI_API_KEY：图编辑/理解，chat 第二",
+        "QWEN_LAYER_API_KEY：图层分解协议",
+        "chat 兜底链：chatApi.apiKey || DASHSCOPE || GRSAI，endpoint dashscope + qwen3.7-plus"
+      ],
+      "note": ""
+    },
+    {
+      "id": "sys-presets",
+      "x": 2640,
+      "y": 850,
+      "gr": "prov",
+      "rt": "供应商",
+      "t": "系统协议预设库 ×6",
+      "sub": "SYSTEM_PROVIDER_PRESETS · 已瘦身",
+      "desc": [
+        "openai-chat：完整 Chat Completions 模板",
+        "openai-images：图片生成模板",
+        "walangx-video-generations：视频接口",
+        "custom-json / multipart / async-task 自定义载体",
+        "其余 17 个旧协议已清除（2026-08-27 拍板）",
+        "requestTemplate/responseTemplate 内建"
+      ],
+      "note": ""
+    },
+    {
+      "id": "prov-policy",
+      "x": 2320,
+      "y": 905,
+      "gr": "prov",
+      "rt": "供应商",
+      "t": "熔断与探活",
+      "sub": "provider-runtime-policy.json + health/probe",
+      "desc": [
+        "rateLimit：阈值1 → 冷却15min",
+        "transient：超时/上游异常/响应无效 ×3 → 10min 内冷却5min",
+        "recovery：探活超时10min 自动恢复",
+        "provider-probe-runner 定时探活回写健康分"
+      ],
+      "note": ""
+    },
+    {
+      "id": "tpl-engine",
+      "x": 720,
+      "y": 845,
+      "gr": "svc",
+      "rt": "服务",
+      "t": "协议模板引擎",
+      "sub": "protocol-template-engine.js + sync 共享模块",
+      "desc": [
+        "renderProtocolRequest：按 requestTemplate 字段映射渲染请求",
+        "estimateBillingFromTemplate：同一表达式驱动计费（text→tokens / image→张数 / video→秒）",
+        "extractResponseContent / parseSseChunk：响应按路径提取",
+        "chat.js 结算段模板计费 + SSE 模板解析",
+        "canonical-first 同步：R1-R5 不变量，52 项闭环测试",
+        "可视化/JSON 双向同步编辑器（唯一实现 shared/protocol-template-sync.js）"
+      ],
+      "note": ""
+    },
+    {
+      "id": "adm-supplier",
+      "x": 80,
+      "y": 470,
+      "gr": "admin",
+      "rt": "管理",
+      "t": "① 供应商连接",
+      "sub": "一卡一 key · 密钥脱敏",
+      "desc": [
+        "每张渠道卡 = 一把 API Key（一卡一 key）",
+        "apiKeyMasked 脱敏展示（前6后4，完整密钥不下发）",
+        "测试连接 / 拉取 / 配置 / 删除 随卡",
+        "provider-connections.json 渠道 CRUD"
+      ],
+      "note": ""
+    },
+    {
+      "id": "adm-discover",
+      "x": 420,
+      "y": 515,
+      "gr": "admin",
+      "rt": "管理",
+      "t": "② 上游模型确认",
+      "sub": "拉取 · 选中 · 推送模型池",
+      "desc": [
+        "discoverSupplierModels 拉取上游模型列表",
+        "selectionId 去重 · capabilitySpec 能力推断",
+        "选中推送 flowModels 模型池（跨渠道累积）",
+        "sessionStorage 持久化（刷新不丢，无服务端等待态）"
+      ],
+      "note": ""
+    },
+    {
+      "id": "adm-config",
+      "x": 760,
+      "y": 465,
+      "gr": "admin",
+      "rt": "管理",
+      "t": "③ 模型配置",
+      "sub": "能力 · 协议 · 逻辑模型",
+      "desc": [
+        "能力模板：命中字段（分辨率/质量/比例）",
+        "协议三态：继承渠道 / 端口覆盖 / 协议覆盖",
+        "逻辑模型 ID · 直连绑定（只读展示）",
+        "saveChannelModel 落库 channelModels"
+      ],
+      "note": ""
+    },
+    {
+      "id": "adm-publish",
+      "x": 1100,
+      "y": 520,
+      "gr": "admin",
+      "rt": "管理",
+      "t": "④ 成本与发布",
+      "sub": "命中字段定价 · 原子发布",
+      "desc": [
+        "命中字段定价：基础价 + Σ if(字段==值,加价,0)",
+        "分辨率/质量/比例 多规则叠加（JSON AST）",
+        "publishSupplierFlow 原子发布：模型+渠道+绑定+定价",
+        "级联删除 deleteChannelModel：解绑保留逻辑模型"
+      ],
+      "note": ""
+    }
+  ],
+  "edges": [
+    {
+      "from": "fe-workbench",
+      "to": "fe-sse",
+      "type": "front"
+    },
+    {
+      "from": "fe-sse",
+      "to": "fe-inst-ui",
+      "type": "front"
+    },
+    {
+      "from": "adm-supplier",
+      "to": "adm-discover",
+      "type": "orchestration"
+    },
+    {
+      "from": "adm-discover",
+      "to": "adm-config",
+      "type": "orchestration"
+    },
+    {
+      "from": "adm-config",
+      "to": "adm-publish",
+      "type": "orchestration"
+    },
+    {
+      "from": "adm-publish",
+      "to": "api-chat",
+      "type": "orchestration"
+    },
+    {
+      "from": "api-chat",
+      "to": "api-canvas",
+      "type": "orchestration"
+    },
+    {
+      "from": "api-canvas",
+      "to": "api-inst",
+      "type": "orchestration"
+    },
+    {
+      "from": "sv-skill",
+      "to": "sv-route",
+      "type": "backend"
+    },
+    {
+      "from": "sv-route",
+      "to": "tpl-engine",
+      "type": "backend"
+    },
+    {
+      "from": "tpl-engine",
+      "to": "sv-billing",
+      "type": "backend"
+    },
+    {
+      "from": "sv-billing",
+      "to": "db-models",
+      "type": "backend"
+    },
+    {
+      "from": "db-models",
+      "to": "db-conn",
+      "type": "backend"
+    },
+    {
+      "from": "db-conn",
+      "to": "db-health",
+      "type": "backend"
+    },
+    {
+      "from": "db-health",
+      "to": "prov-policy",
+      "type": "backend"
+    },
+    {
+      "from": "prov-policy",
+      "to": "sys-presets",
+      "type": "backend"
+    },
+    {
+      "from": "sys-presets",
+      "to": "env-keys",
+      "type": "backend"
+    },
+    {
+      "from": "env-keys",
+      "to": "db-bill",
+      "type": "backend"
+    },
+    {
+      "from": "db-bill",
+      "to": "db-inst",
+      "type": "backend"
+    },
+    {
+      "from": "fe-workbench",
+      "to": "api-chat",
+      "type": "dependency"
+    },
+    {
+      "from": "fe-workbench",
+      "to": "api-canvas",
+      "type": "dependency"
+    },
+    {
+      "from": "fe-workbench",
+      "to": "api-inst",
+      "type": "dependency"
+    },
+    {
+      "from": "fe-inst-ui",
+      "to": "api-inst",
+      "type": "dependency"
+    },
+    {
+      "from": "api-chat",
+      "to": "fe-sse",
+      "type": "dependency"
+    },
+    {
+      "from": "api-chat",
+      "to": "sv-billing",
+      "type": "dependency"
+    },
+    {
+      "from": "api-chat",
+      "to": "sv-skill",
+      "type": "dependency"
+    },
+    {
+      "from": "api-chat",
+      "to": "sv-route",
+      "type": "dependency"
+    },
+    {
+      "from": "api-chat",
+      "to": "tpl-engine",
+      "type": "dependency"
+    },
+    {
+      "from": "sv-route",
+      "to": "db-models",
+      "type": "dependency"
+    },
+    {
+      "from": "sv-route",
+      "to": "db-conn",
+      "type": "dependency"
+    },
+    {
+      "from": "sv-route",
+      "to": "db-health",
+      "type": "dependency"
+    },
+    {
+      "from": "sv-route",
+      "to": "env-keys",
+      "type": "dependency"
+    },
+    {
+      "from": "sv-route",
+      "to": "sys-presets",
+      "type": "dependency"
+    },
+    {
+      "from": "db-conn",
+      "to": "tpl-engine",
+      "type": "dependency"
+    },
+    {
+      "from": "sys-presets",
+      "to": "tpl-engine",
+      "type": "dependency"
+    },
+    {
+      "from": "api-canvas",
+      "to": "sys-presets",
+      "type": "dependency"
+    },
+    {
+      "from": "api-canvas",
+      "to": "env-keys",
+      "type": "dependency"
+    },
+    {
+      "from": "api-canvas",
+      "to": "db-models",
+      "type": "dependency"
+    },
+    {
+      "from": "sv-billing",
+      "to": "db-bill",
+      "type": "dependency"
+    },
+    {
+      "from": "api-chat",
+      "to": "db-bill",
+      "type": "dependency"
+    },
+    {
+      "from": "sv-skill",
+      "to": "db-inst",
+      "type": "dependency"
+    },
+    {
+      "from": "api-chat",
+      "to": "db-inst",
+      "type": "dependency"
+    },
+    {
+      "from": "api-inst",
+      "to": "db-inst",
+      "type": "dependency"
+    },
+    {
+      "from": "api-inst",
+      "to": "api-chat",
+      "type": "dependency"
+    },
+    {
+      "from": "adm-supplier",
+      "to": "db-conn",
+      "type": "dependency"
+    },
+    {
+      "from": "adm-config",
+      "to": "db-conn",
+      "type": "dependency"
+    },
+    {
+      "from": "adm-publish",
+      "to": "db-models",
+      "type": "dependency"
+    },
+    {
+      "from": "adm-publish",
+      "to": "sv-route",
+      "type": "dependency"
+    }
+  ]
+}

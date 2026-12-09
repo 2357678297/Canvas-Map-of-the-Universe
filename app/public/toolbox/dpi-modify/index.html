@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>DPI 修改 — 工具箱</title>
+<style>
+:root {
+  --bg: #1c1c1e;
+  --surface: rgba(44,44,46,.8);
+  --surface-solid: #2c2c2e;
+  --border: rgba(255,255,255,.1);
+  --text: #f5f5f7;
+  --text-secondary: rgba(255,255,255,.45);
+  --accent: #6c5ce7;
+  --accent-glow: rgba(108,92,231,.15);
+  --radius: 16px;
+  --radius-sm: 10px;
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans SC', sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+}
+.top-nav {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 16px 32px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(28,28,30,.8);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  position: sticky; top: 0; z-index: 10;
+}
+.top-nav .back-link {
+  color: var(--text-secondary); text-decoration: none; font-size: 14px;
+  display: flex; align-items: center; gap: 6px; transition: color .2s;
+}
+.top-nav .back-link:hover { color: var(--accent); }
+.nav-icon { width: 22px; height: 22px; vertical-align: middle; margin-right: 6px; color: var(--accent); }
+.nav-icon svg { width: 100%; height: 100%; }
+.in-iframe .top-nav { display: none; }
+.in-iframe .container { padding-top: 24px; }
+.container { max-width: 800px; margin: 0 auto; padding: 32px 24px 60px; }
+.page-hero { margin-bottom: 32px; }
+.page-hero h1 { font-size: 28px; font-weight: 800; letter-spacing: -.5px; }
+.page-hero h1 span { color: var(--accent); }
+.page-hero p { font-size: 14px; color: var(--text-secondary); margin-top: 6px; }
+.glass-card {
+  background: var(--surface);
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 28px 24px;
+  margin-bottom: 20px;
+}
+.upload-area {
+  border: 2px dashed var(--border);
+  border-radius: var(--radius-sm);
+  padding: 48px 24px;
+  text-align: center;
+  cursor: pointer;
+  transition: all .3s;
+  position: relative;
+}
+.upload-area:hover, .upload-area.dragover {
+  border-color: var(--accent);
+  background: var(--accent-glow);
+}
+.upload-area .icon { font-size: 48px; margin-bottom: 12px; }
+.upload-area .hint { color: var(--text-secondary); font-size: 14px; }
+.upload-area input[type=file] {
+  position: absolute; inset: 0; opacity: 0; cursor: pointer;
+}
+.ico-svg { display: inline-block; width: 1em; height: 1em; vertical-align: middle; color: inherit; }
+.ico-svg svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ico-svg-lg { font-size: 48px; }
+.ico-svg-sm { font-size: 16px; margin-right: 4px; }
+.preview-area { display: none; gap: 20px; margin-top: 20px; }
+.preview-area.active { display: flex; }
+.preview-box { flex: 1; }
+.preview-box .label { font-size: 13px; color: var(--text-secondary); margin-bottom: 8px; }
+.preview-box .img-wrap {
+  background: rgba(0,0,0,.3);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  min-height: 180px;
+  border: 1px solid var(--border);
+}
+.preview-box .img-wrap img { max-width: 100%; max-height: 280px; display: block; }
+.info-bar {
+  display: flex; gap: 12px; flex-wrap: wrap; margin-top: 16px;
+  padding: 16px; border-radius: var(--radius-sm);
+  background: rgba(0,0,0,.2);
+}
+.info-bar .item { font-size: 13px; display: flex; align-items: center; gap: 4px; }
+.info-bar .item .val { color: var(--accent); font-weight: 600; }
+.controls { margin-top: 20px; display: none; }
+.controls.active { display: block; }
+.control-group { margin-bottom: 18px; }
+.control-group label {
+  display: flex; justify-content: space-between;
+  font-size: 14px; font-weight: 600; margin-bottom: 8px;
+}
+.control-group label .val { color: var(--accent); }
+input[type=range] {
+  width: 100%; height: 6px;
+  -webkit-appearance: none; appearance: none;
+  background: var(--surface-solid); border-radius: 3px; outline: none;
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 20px; height: 20px;
+  background: var(--accent); border-radius: 50%; cursor: pointer;
+  box-shadow: 0 2px 8px rgba(108,92,231,.4);
+}
+select {
+  width: 100%; padding: 10px 14px;
+  background: var(--surface-solid); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); color: var(--text); font-size: 14px;
+  outline: none; cursor: pointer;
+}
+select:focus { border-color: var(--accent); }
+.btn-row { display: flex; gap: 12px; margin-top: 20px; }
+.btn {
+  flex: 1; padding: 14px 24px; border: none; border-radius: var(--radius-sm);
+  font-size: 15px; font-weight: 600; cursor: pointer; transition: all .3s;
+}
+.btn-primary {
+  background: var(--accent); color: #fff;
+  box-shadow: 0 4px 16px rgba(108,92,231,.3);
+}
+.btn-primary:hover { transform: translateY(-2px); box-shadow: 0 6px 24px rgba(108,92,231,.4); }
+.btn-primary:disabled { opacity: .4; cursor: not-allowed; transform: none; }
+.btn-secondary {
+  background: var(--surface-solid); color: var(--text);
+  border: 1px solid var(--border);
+}
+.btn-secondary:hover { background: #3a3a3c; }
+.dpi-presets {
+  display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;
+}
+.dpi-presets .preset {
+  padding: 6px 16px; border: 1px solid var(--border); border-radius: 20px;
+  font-size: 13px; cursor: pointer; transition: all .2s;
+  background: transparent; color: var(--text);
+}
+.dpi-presets .preset:hover { border-color: var(--accent); color: var(--accent); }
+.dpi-presets .preset.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.status-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 12px; padding: 4px 12px; border-radius: 12px;
+}
+.status-badge.info { background: rgba(108,92,231,.15); color: var(--accent); }
+.status-badge.success { background: rgba(46,213,115,.15); color: #2ed573; }
+.status-badge.warn { background: rgba(255,165,0,.15); color: #ffa500; }
+.page-footer {
+  margin-top: 40px; text-align: center; font-size: 13px;
+  color: var(--text-secondary); opacity: .6;
+  border-top: 1px solid var(--border); padding-top: 24px;
+}
+@media (max-width: 640px) {
+  .top-nav { padding: 12px 16px; }
+  .container { padding: 20px 16px 40px; }
+  .page-hero h1 { font-size: 22px; }
+  .preview-area.active { flex-direction: column; }
+  .btn-row { flex-direction: column; }
+}
+</style>
+<script>if(window.top!==window.self)document.documentElement.classList.add('in-iframe')</script>
+</head>
+<body>
+<nav class="top-nav">
+  <span style="font-size:16px;font-weight:700;display:flex;align-items:center;"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h12"/></svg></span> DPI 修改</span>
+  <a class="back-link" href="/toolbox/">← 返回工具箱</a>
+</nav>
+<div class="container">
+  <div class="page-hero">
+    <h1><span>DPI 修改</span></h1>
+    <p>修改图片 DPI 信息，适用于打印、证件照等需要特定分辨率的场景</p>
+  </div>
+  <div class="glass-card">
+    <div class="upload-area" id="uploadArea">
+      <div class="icon ico-svg ico-svg-lg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></div>
+      <div class="hint">点击或拖拽上传图片</div>
+      <div class="hint" style="font-size:12px;margin-top:4px;">支持 JPEG / PNG</div>
+      <input type="file" accept="image/jpeg,image/png" id="fileInput">
+    </div>
+    <div class="preview-area" id="previewArea">
+      <div class="preview-box">
+        <div class="label">图片预览</div>
+        <div class="img-wrap"><img id="preview" alt="预览"></div>
+      </div>
+    </div>
+    <div class="info-bar" id="infoBar" style="display:none;">
+      <div class="item"><span class="ico-svg ico-svg-sm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg></span> 格式: <span class="val" id="fileFormat">-</span></div>
+      <div class="item"><span class="ico-svg ico-svg-sm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/></svg></span> 尺寸: <span class="val" id="fileDims">-</span></div>
+      <div class="item"><span class="ico-svg ico-svg-sm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg></span> 当前 DPI: <span class="val" id="currentDpi">-</span></div>
+      <div class="item"><span class="status-badge info" id="dpiSource">-</span></div>
+    </div>
+    <div class="controls" id="controls">
+      <div class="control-group">
+        <label>目标 DPI <span class="val" id="targetDpiDisplay">72</span></label>
+        <div class="dpi-presets" id="dpiPresets">
+          <button class="preset" data-dpi="72">72 DPI</button>
+          <button class="preset" data-dpi="96">96 DPI</button>
+          <button class="preset" data-dpi="150">150 DPI</button>
+          <button class="preset active" data-dpi="300">300 DPI</button>
+          <button class="preset" data-dpi="600">600 DPI</button>
+        </div>
+        <input type="range" id="dpiSlider" min="1" max="1200" value="300">
+      </div>
+      <div class="info-bar" id="resultBar" style="display:none;">
+        <div class="item"><span class="ico-svg ico-svg-sm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg></span> 新 DPI: <span class="val" id="newDpiDisplay">-</span></div>
+        <div class="item" id="printSizeDisplay"><span class="ico-svg ico-svg-sm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg></span> 打印尺寸: <span class="val" id="printSize">-</span></div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary" id="downloadBtn" disabled><span class="ico-svg" style="font-size:18px;vertical-align:middle;margin-right:4px;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span> 下载修改后的图片</button>
+      </div>
+    </div>
+  </div>
+  <div class="page-footer">AI电商设计平台 · 工具箱 · 所有操作均在浏览器本地完成</div>
+</div>
+<script>
+const fileInput = document.getElementById('fileInput');
+const uploadArea = document.getElementById('uploadArea');
+const preview = document.getElementById('preview');
+const previewArea = document.getElementById('previewArea');
+const controls = document.getElementById('controls');
+const infoBar = document.getElementById('infoBar');
+const downloadBtn = document.getElementById('downloadBtn');
+const fileFormat = document.getElementById('fileFormat');
+const fileDims = document.getElementById('fileDims');
+const currentDpi = document.getElementById('currentDpi');
+const dpiSource = document.getElementById('dpiSource');
+const targetDpiDisplay = document.getElementById('targetDpiDisplay');
+const dpiSlider = document.getElementById('dpiSlider');
+const newDpiDisplay = document.getElementById('newDpiDisplay');
+const resultBar = document.getElementById('resultBar');
+const printSize = document.getElementById('printSize');
+const dpiPresets = document.getElementById('dpiPresets');
+
+let currentFile = null;
+let currentImage = null;
+let originalArrayBuffer = null;
+let originalDpi = 72;
+let fileType = '';
+
+uploadArea.addEventListener('dragover', e => { e.preventDefault(); uploadArea.classList.add('dragover'); });
+uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('dragover'));
+uploadArea.addEventListener('drop', e => {
+  e.preventDefault(); uploadArea.classList.remove('dragover');
+  if(e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('change', e => { if(e.target.files.length) handleFile(e.target.files[0]); });
+
+dpiSlider.addEventListener('input', () => {
+  const val = parseInt(dpiSlider.value);
+  targetDpiDisplay.textContent = val;
+  updatePresets(val);
+  updatePrintSize();
+});
+
+dpiPresets.addEventListener('click', e => {
+  const btn = e.target.closest('.preset');
+  if(!btn) return;
+  const dpi = parseInt(btn.dataset.dpi);
+  dpiSlider.value = dpi;
+  targetDpiDisplay.textContent = dpi;
+  updatePresets(dpi);
+  updatePrintSize();
+});
+
+function updatePresets(dpi) {
+  dpiPresets.querySelectorAll('.preset').forEach(p => {
+    p.classList.toggle('active', parseInt(p.dataset.dpi) === dpi);
+  });
+}
+
+function updatePrintSize() {
+  if(!currentImage) return;
+  const dpi = parseInt(dpiSlider.value);
+  const wInch = (currentImage.naturalWidth / dpi).toFixed(2);
+  const hInch = (currentImage.naturalHeight / dpi).toFixed(2);
+  const wCm = (currentImage.naturalWidth / dpi * 2.54).toFixed(1);
+  const hCm = (currentImage.naturalHeight / dpi * 2.54).toFixed(1);
+  printSize.textContent = `${wInch}×${hInch} 英寸 (${wCm}×${hCm} 厘米)`;
+  newDpiDisplay.textContent = dpi;
+  resultBar.style.display = 'flex';
+}
+
+function handleFile(file) {
+  currentFile = file;
+  const ext = file.name.split('.').pop().toLowerCase();
+  if(ext === 'jpg' || ext === 'jpeg') fileType = 'jpeg';
+  else if(ext === 'png') fileType = 'png';
+  else { alert('仅支持 JPEG 和 PNG 格式'); return; }
+
+  fileFormat.textContent = fileType.toUpperCase();
+
+  const reader = new FileReader();
+  reader.onload = e => {
+    const arrayBuffer = e.target.result;
+    originalArrayBuffer = arrayBuffer;
+
+    // Parse DPI from binary
+    originalDpi = parseDpi(arrayBuffer, fileType);
+    currentDpi.textContent = originalDpi;
+
+    let sourceText = '';
+    if(fileType === 'jpeg') {
+      sourceText = originalDpi !== 72 ? 'JFIF 标头' : '未找到 DPI 信息（默认 72）';
+    } else {
+      sourceText = originalDpi !== 72 ? 'pHYs 数据块' : '未找到 DPI 信息（默认 72）';
+    }
+    dpiSource.textContent = sourceText;
+    dpiSource.className = 'status-badge ' + (originalDpi !== 72 ? 'success' : 'warn');
+
+    // Set slider to current DPI
+    dpiSlider.value = Math.min(Math.max(originalDpi, 1), 1200);
+    targetDpiDisplay.textContent = dpiSlider.value;
+    updatePresets(parseInt(dpiSlider.value));
+
+    infoBar.style.display = 'flex';
+    controls.classList.add('active');
+
+    // Show image preview
+    const blob = new Blob([arrayBuffer], { type: file.type });
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      currentImage = img;
+      preview.src = url;
+      previewArea.classList.add('active');
+      fileDims.textContent = img.naturalWidth + '×' + img.naturalHeight;
+      updatePrintSize();
+      downloadBtn.disabled = false;
+    };
+    img.src = url;
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function parseDpi(buffer, type) {
+  const view = new DataView(buffer);
+  if(type === 'jpeg') {
+    return parseJpegDpi(view);
+  } else if(type === 'png') {
+    return parsePngDpi(view);
+  }
+  return 72;
+}
+
+function parseJpegDpi(view) {
+  // Look for JFIF APP0 marker (FF E0)
+  let i = 2; // skip SOI marker FF D8
+  while(i < view.byteLength - 16) {
+    if(view.getUint8(i) === 0xFF) {
+      const marker = view.getUint8(i + 1);
+      if(marker === 0xE0) {
+        // JFIF APP0
+        const len = view.getUint16(i + 2);
+        // Check identifier "JFIF\0"
+        if(view.getUint8(i + 4) === 0x4A && view.getUint8(i + 5) === 0x46 &&
+           view.getUint8(i + 6) === 0x49 && view.getUint8(i + 7) === 0x46 &&
+           view.getUint8(i + 8) === 0x00) {
+          const densityUnit = view.getUint8(i + 11); // 0=no units, 1=dots per inch, 2=dots per cm
+          const xDensity = view.getUint16(i + 12);
+          const yDensity = view.getUint16(i + 14);
+          if(densityUnit === 1) return xDensity;
+          if(densityUnit === 2) return Math.round(xDensity * 2.54);
+          return xDensity || 72;
+        }
+        i += len;
+      } else if(marker === 0xD9 || marker === 0xDA) {
+        break; // end of image / start of scan
+      } else if(marker >= 0xD0 && marker <= 0xD7) {
+        i += 2; // RST markers have no length
+      } else {
+        const len = view.getUint16(i + 2);
+        i += 2 + len;
+      }
+    } else {
+      i++;
+    }
+  }
+  return 72;
+}
+
+function parsePngDpi(view) {
+  // Look for pHYs chunk
+  // PNG signature: 8 bytes
+  // IHDR chunk: 25 bytes (13 data + 12 header+crc)
+  let offset = 33; // 8 sig + 25 IHDR
+  while(offset < view.byteLength - 12) {
+    const dataLen = view.getUint32(offset);
+    const type = String.fromCharCode(
+      view.getUint8(offset + 4),
+      view.getUint8(offset + 5),
+      view.getUint8(offset + 6),
+      view.getUint8(offset + 7)
+    );
+    if(type === 'pHYs') {
+      const ppuX = view.getUint32(offset + 8);
+      const unit = view.getUint8(offset + 12);
+      // unit: 0=unknown, 1=meter
+      if(unit === 1) return Math.round(ppuX / 39.37); // pixels per meter -> DPI
+      return Math.round(ppuX / 39.37);
+    }
+    if(type === 'IDAT') break; // image data starts, no pHYs found
+    offset += 12 + dataLen;
+  }
+  return 72;
+}
+
+function modifyDpi(buffer, type, newDpi) {
+  const view = new DataView(buffer);
+  const bytes = new Uint8Array(buffer);
+  const result = new Uint8Array(buffer);
+
+  if(type === 'jpeg') {
+    // Find and modify JFIF APP0
+    let i = 2;
+    while(i < result.length - 16) {
+      if(result[i] === 0xFF && result[i+1] === 0xE0) {
+        const len = (result[i+2] << 8) | result[i+3];
+        if(result[i+4] === 0x4A && result[i+5] === 0x46 &&
+           result[i+6] === 0x49 && result[i+7] === 0x46 &&
+           result[i+8] === 0x00) {
+          // Found JFIF header
+          // Set density unit to 1 (inch)
+          result[i+11] = 1;
+          result[i+12] = (newDpi >> 8) & 0xFF;
+          result[i+13] = newDpi & 0xFF;
+          result[i+14] = (newDpi >> 8) & 0xFF;
+          result[i+15] = newDpi & 0xFF;
+          return result;
+        }
+        i += 2 + len;
+      } else if(result[i] === 0xFF && (result[i+1] === 0xD9 || result[i+1] === 0xDA)) {
+        break;
+      } else if(result[i] === 0xFF && result[i+1] >= 0xD0 && result[i+1] <= 0xD7) {
+        i += 2;
+      } else if(result[i] === 0xFF) {
+        const len = ((result[i+2] << 8) | result[i+3]) + 2;
+        i += len;
+      } else {
+        i++;
+      }
+    }
+    // If no JFIF found, we need to add one (complex) — fall back to re-encode
+    return null;
+  } else if(type === 'png') {
+    // Find and modify pHYs chunk, or add after IHDR
+    let offset = 8; // skip PNG signature
+    let foundPhys = false;
+    while(offset < result.length - 12) {
+      const dataLen = (result[offset] << 24) | (result[offset+1] << 16) | (result[offset+2] << 8) | result[offset+3];
+      const type = String.fromCharCode(result[offset+4], result[offset+5], result[offset+6], result[offset+7]);
+      if(type === 'pHYs') {
+        const ppu = Math.round(newDpi * 39.37);
+        result[offset+8] = (ppu >> 24) & 0xFF;
+        result[offset+9] = (ppu >> 16) & 0xFF;
+        result[offset+10] = (ppu >> 8) & 0xFF;
+        result[offset+11] = ppu & 0xFF;
+        result[offset+12] = 1; // meter
+        // Recalculate CRC
+        const crcData = new Uint8Array(result.slice(offset+4, offset+8+dataLen));
+        const crc = crc32(crcData);
+        result[offset+8+dataLen] = (crc >> 24) & 0xFF;
+        result[offset+9+dataLen] = (crc >> 16) & 0xFF;
+        result[offset+10+dataLen] = (crc >> 8) & 0xFF;
+        result[offset+11+dataLen] = crc & 0xFF;
+        foundPhys = true;
+        return result;
+      }
+      if(type === 'IDAT') break;
+      offset += 12 + dataLen;
+    }
+    // No pHYs found — add one after IHDR
+    if(!foundPhys) {
+      const ihdrEnd = 33; // 8 sig + IHDR chunk (13+12=25)
+      const ppu = Math.round(newDpi * 39.37);
+      const physData = new Uint8Array([
+        (ppu >> 24) & 0xFF, (ppu >> 16) & 0xFF, (ppu >> 8) & 0xFF, ppu & 0xFF,
+        (ppu >> 24) & 0xFF, (ppu >> 16) & 0xFF, (ppu >> 8) & 0xFF, ppu & 0xFF,
+        1 // meter
+      ]);
+      const physType = new Uint8Array([0x70, 0x48, 0x59, 0x73]); // "pHYs"
+      const physLen = new Uint8Array([0, 0, 0, 9]); // length = 9
+      const crcInput = new Uint8Array(physType.length + physData.length);
+      crcInput.set(physType, 0);
+      crcInput.set(physData, physType.length);
+      const physCrc = crc32(crcInput);
+      const crcBytes = new Uint8Array([
+        (physCrc >> 24) & 0xFF, (physCrc >> 16) & 0xFF,
+        (physCrc >> 8) & 0xFF, physCrc & 0xFF
+      ]);
+
+      const newResult = new Uint8Array(result.length + 4 + 4 + 9 + 4);
+      newResult.set(result.slice(0, ihdrEnd), 0);
+      newResult.set(physLen, ihdrEnd);
+      newResult.set(physType, ihdrEnd + 4);
+      newResult.set(physData, ihdrEnd + 8);
+      newResult.set(crcBytes, ihdrEnd + 8 + 9);
+      newResult.set(result.slice(ihdrEnd), ihdrEnd + 4 + 4 + 9 + 4);
+      return newResult;
+    }
+  }
+  return null;
+}
+
+// CRC32 for PNG
+function crc32(data) {
+  let crc = 0xFFFFFFFF;
+  for(let i = 0; i < data.length; i++) {
+    crc ^= data[i];
+    for(let j = 0; j < 8; j++) {
+      crc = (crc & 1) ? ((crc >>> 1) ^ 0xEDB88320) : (crc >>> 1);
+    }
+  }
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+downloadBtn.addEventListener('click', () => {
+  if(!originalArrayBuffer || !currentFile) return;
+  const newDpi = parseInt(dpiSlider.value);
+
+  let result = modifyDpi(originalArrayBuffer, fileType, newDpi);
+
+  if(!result) {
+    // Fallback: re-encode via canvas (loses EXIF but preserves DPI in new file)
+    const canvas = document.createElement('canvas');
+    canvas.width = currentImage.naturalWidth;
+    canvas.height = currentImage.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(currentImage, 0, 0);
+
+    canvas.toBlob(blob => {
+      // We have the pixel data but need to embed DPI — for PNG we can add pHYs
+      // For JPEG this is trickier; use the blob directly
+      const reader = new FileReader();
+      reader.onload = e => {
+        const buf = e.target.result;
+        const modified = modifyDpi(buf, fileType, newDpi);
+        if(modified) {
+          const finalBlob = new Blob([modified], { type: fileType === 'jpeg' ? 'image/jpeg' : 'image/png' });
+          const ext = fileType === 'jpeg' ? 'jpg' : 'png';
+          saveBlob(finalBlob, currentFile.name.replace(/\.[^.]+$/, '') + `_${newDpi}dpi.${ext}`);
+        } else {
+          // Last resort: save the re-encoded blob
+          saveBlob(blob, currentFile.name.replace(/\.[^.]+$/, '') + `_${newDpi}dpi.${fileType === 'jpeg' ? 'jpg' : 'png'}`);
+        }
+      };
+      reader.readAsArrayBuffer(blob);
+    }, fileType === 'jpeg' ? 'image/jpeg' : 'image/png', 0.95);
+    return;
+  }
+
+  const mimeType = fileType === 'jpeg' ? 'image/jpeg' : 'image/png';
+  const ext = fileType === 'jpeg' ? 'jpg' : 'png';
+  const blob = new Blob([result], { type: mimeType });
+  saveBlob(blob, currentFile.name.replace(/\.[^.]+$/, '') + `_${newDpi}dpi.${ext}`);
+});
+
+function saveBlob(blob, filename) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+</script>
+</body>
+</html>

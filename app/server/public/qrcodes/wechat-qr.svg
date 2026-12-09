@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <rect width="200" height="200" fill="#e8f8e8" rx="12"/>
+  <rect x="30" y="30" width="140" height="140" fill="white" rx="8"/>
+  <!-- 模拟微信绿色二维码 -->
+  <rect x="50" y="50" width="30" height="30" fill="#07c160"/>
+  <rect x="90" y="50" width="10" height="30" fill="#07c160"/>
+  <rect x="50" y="90" width="30" height="10" fill="#07c160"/>
+  <rect x="120" y="50" width="30" height="10" fill="#07c160"/>
+  <rect x="120" y="70" width="10" height="10" fill="#07c160"/>
+  <rect x="140" y="90" width="10" height="30" fill="#07c160"/>
+  <rect x="50" y="110" width="10" height="10" fill="#07c160"/>
+  <rect x="70" y="110" width="10" height="30" fill="#07c160"/>
+  <rect x="90" y="130" width="30" height="10" fill="#07c160"/>
+  <rect x="130" y="120" width="20" height="30" fill="#07c160"/>
+  <text x="100" y="185" text-anchor="middle" font-size="12" fill="#07c160" font-weight="bold">微信收款码</text>
+</svg>

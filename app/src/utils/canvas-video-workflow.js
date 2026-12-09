@@ -29,6 +29,8 @@ const UNCONFIGURED_VIDEO_CAPABILITIES = Object.freeze({
   minReferenceImages: 0,
   maxReferenceImages: 0,
   maxReferenceVideos: 0,
+  maxReferenceAudios: 0,
+  supportsLastFrame: false,
   ratioMode: '',
   ratios: [],
   resolutions: [],
@@ -109,6 +111,7 @@ export function videoCapabilitiesForModel(model = {}) {
     const duration = outputs.duration || {}
     const references = inputs.referenceImages || {}
     const videos = inputs.referenceVideos || {}
+    const audios = inputs.referenceAudios || {}
     const configured = declaredSpec.configured !== false
       && model?.capabilityStatus !== 'unconfigured'
       && model?.requiresReview !== true
@@ -119,6 +122,8 @@ export function videoCapabilitiesForModel(model = {}) {
       minReferenceImages: Number(inputs.firstFrame?.min || 0),
       maxReferenceImages: references.enabled === false ? 0 : Math.max(0, Number(references.max || 0)),
       maxReferenceVideos: videos.enabled === false ? 0 : Math.max(0, Number(videos.max || 0)),
+      maxReferenceAudios: audios.enabled === false ? 0 : Math.max(0, Number(audios.max || 0)),
+      supportsLastFrame: inputs.lastFrame?.enabled === true && Number(inputs.lastFrame.max) > 0,
       ratioMode: ratio.ratioMode || '',
       ratios: Array.isArray(ratio.values) ? ratio.values : [],
       resolutions: Array.isArray(resolution.values)
@@ -222,6 +227,11 @@ export function validateVideoGenerationSources(model = {}, sources = {}) {
   if (!capabilities.configured) return '当前模型未配置供应商视频能力'
   const images = uniqueValues([...(sources.imageUrls || []), ...(sources.referenceImageUrls || [])])
   const videos = uniqueValues(sources.referenceVideoUrls || [])
+  const audios = uniqueValues(sources.referenceAudioUrls || [])
+  if (sources.lastFrame && !capabilities.supportsLastFrame) return '当前模型不支持尾帧'
+  if (audios.length > capabilities.maxReferenceAudios) {
+    return !capabilities.maxReferenceAudios ? '当前模型不接受参考音频' : `当前模型最多使用 ${capabilities.maxReferenceAudios} 段参考音频`
+  }
   if (videos.length > capabilities.maxReferenceVideos) {
     return capabilities.maxReferenceVideos === 0 ? '当前模型不接受参考视频' : `当前模型最多连接 ${capabilities.maxReferenceVideos} 个参考视频`
   }
@@ -251,6 +261,9 @@ export function buildVideoGenerationPayload(card, sources = {}, requestId = '', 
     referenceVideoUrls: (sources.referenceVideoUrls || []).filter(Boolean),
     referenceVideoAssetIds: (sources.referenceVideoAssetIds || []).map(value => String(value || '')),
     referenceVideoDurations: (sources.referenceVideoDurations || []).map((value) => Math.max(0, Number(value) || 0)),
+    ...(sources.firstFrame ? { firstFrame: sources.firstFrame } : {}),
+    ...(sources.lastFrame ? { lastFrame: sources.lastFrame } : {}),
+    ...(sources.referenceAudioUrls?.length ? { referenceAudioUrls: sources.referenceAudioUrls } : {}),
     idempotencyKey: requestId || undefined,
   }
 }

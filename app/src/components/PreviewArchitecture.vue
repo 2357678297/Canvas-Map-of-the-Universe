@@ -276,12 +276,41 @@
       :before-sync="saveDesktopStudioProject" :canvas-plugins="desktopCanvasPlugins" :prompt-source="desktopPromptSource"
       @close="showStudioSettings = false" @changed="loadModels" @platform-status="desktopPlatformConnected = $event"
       @project-changed="refreshDesktopStudioProject" @theme="theme !== $event && toggleTheme()" @appearance="showWallpaper = true"
-      @toggle-plugin="setDesktopCanvasPlugin" @prompt-source="setDesktopPromptSource" @open-prompts="switchPage(pageNames.indexOf('案例'))" />
+      @toggle-plugin="setDesktopCanvasPlugin" @prompt-source="setDesktopPromptSource" @open-prompts="switchPage('cases')" />
     <DesktopMediaImportDialog v-if="mediaLinkTarget" :busy="mediaLinkBusy" :error="mediaLinkError"
       @close="closeMediaLinkImport" @import="importCanvasMediaLink" />
     <CanvasImageInfoDialog v-if="imageInfoTarget" :card="imageInfoTarget.card" :asset-id="imageInfoTarget.assetId" @close="imageInfoTarget = null" />
     <main class="main-area">
-      <section class="page active" data-page="workspace" style="position:relative">
+      <section v-if="isDesktopStudio" class="page studio-creation-page" :class="{ active: isCreationPage }" data-page="creation">
+        <StudioCreationHome
+          ref="studioCreationHome"
+          :active="isCreationPage"
+          :theme="theme"
+          :prompt-source="desktopPromptSource"
+          :model-options="studioCreationModels"
+          :create="submitStudioCreation"
+          @open-cases="switchPage('cases')"
+          @open-settings="showStudioSettings = true"
+        >
+          <template #results>
+            <section v-if="studioCreationReplies.length" class="studio-creation-results" aria-label="创作结果">
+              <article v-for="message in studioCreationReplies" :key="message.id" class="studio-creation-result">
+                <ChatMarkdown v-if="message.c" :text="displayChatContent(message.c)" :streaming="message.status === 'streaming'" />
+                <div v-if="isLalangReplyActive(message) && message.id === activeChatMessageId" class="studio-creation-stream">
+                  <span v-if="!message.c" role="status">Agent 正在回复…</span>
+                  <button type="button" @click="stopChatGeneration">停止回复</button>
+                </div>
+                <p v-if="message.error" role="alert">{{ message.error }}</p>
+                <UserCustomApiTaskCard
+                  v-for="task in message.customApiTasks || []" :key="task.id" :task="task" :api="api"
+                  :fixed-parameters="message.studioCreationMode !== 'agent'" :is-current="() => customApiMessageIsCurrent(message)" @update="updateCustomApiTask(message, $event)"
+                />
+              </article>
+            </section>
+          </template>
+        </StudioCreationHome>
+      </section>
+      <section class="page" :class="{ active: activePage === 'workspace' }" data-page="workspace" style="position:relative">
         <div ref="canvasLayoutSlot" class="pb row">
           <!-- 左侧坞：浪浪入口 -->
           <div class="ws-dock" :class="{ 'dock-assistant-open': showGlobalAssistant }">
@@ -1101,7 +1130,7 @@
                        icon="sparkles"
                        tone="primary"
                        :label="isVideoPromptCard(activeCard) ? '生成视频' : '生成图片'"
-                       :detail="promptCardBillingNumber(activeCard) ? `+${promptCardBillingNumber(activeCard)} 积分` : promptCardBillingStateLabel(activeCard)"
+                       :detail="promptCardBillingDetail(activeCard)"
                        @click.stop="closePromptDd(); generateFromPromptCard(activeCard)"
                      />
                      <CanvasNodeAction icon="copy-plus" label="再开提示词卡" detail="使用相同的参考素材" @click.stop="forkMoreFromPromptCard(activeCard)" />
@@ -1186,35 +1215,31 @@
                  label="生成参数设置"
                  @close="closePromptDd({ returnFocus: true })"
                >
-                 <div class="pc-params-head"><strong>生成参数</strong><button type="button" aria-label="收起参数" @click.stop="closePromptDd({ returnFocus: true })">×</button></div>
-
-                 <section class="pc-param-group pc-param-group-model">
-                   <span class="pc-param-label">模型</span>
-                   <div class="pc-param-options pc-param-model-options">
-                     <button
-                       v-for="m in promptCardModels(activeCard)"
-                       :key="m.id"
-                       type="button"
-                       :class="{ on: promptCardModelId(activeCard) === m.id }"
-                       :title="resolveCatalogModelLabel(m.id, models)"
-                       @click.stop="setPromptCardField(activeCard, 'modelId', m.id, { close: false })"
-                     >
-                       <img v-if="modelIconPath(m.id, m)" :src="modelIconPath(m.id, m)" alt="" />
-                       <span>{{ resolveCatalogModelLabel(m.id, models) }}</span>
-                     </button>
-                     <span v-if="!promptCardModels(activeCard).length" class="pc-param-empty">暂无可用模型</span>
-                   </div>
-                 </section>
+                 <template #models>
+                   <button
+                     v-for="m in promptCardModels(activeCard)"
+                     :key="m.id"
+                     type="button"
+                     :aria-pressed="promptCardModelId(activeCard) === m.id"
+                     :title="resolveCatalogModelLabel(m.id, models)"
+                     @click="setPromptCardField(activeCard, 'modelId', m.id, { close: false })"
+                   >
+                     <img v-if="modelIconPath(m.id, m)" :src="modelIconPath(m.id, m)" alt="" />
+                     <span>{{ resolveCatalogModelLabel(m.id, models) }}</span>
+                     <svg class="pc-param-model-check" aria-hidden="true"><use href="#wc-icon-check" /></svg>
+                   </button>
+                   <span v-if="!promptCardModels(activeCard).length" class="pc-param-empty">暂无可用模型</span>
+                 </template>
 
                  <section class="pc-param-group">
                    <span class="pc-param-label">比例</span>
                    <div v-if="!videoPromptFollowsSource(activeCard)" class="pc-param-options">
-                     <button v-for="r in promptRatioOptionsFor(activeCard)" :key="r" type="button" :class="{ on: (activeCard.ratio || ratio) === r }" @click.stop="setPromptCardField(activeCard, 'ratio', r, { close: false })">{{ r }}</button>
+                     <button v-for="r in promptRatioOptionsFor(activeCard)" :key="r" type="button" :aria-pressed="(activeCard.ratio || ratio) === r" @click="setPromptCardField(activeCard, 'ratio', r, { close: false })">{{ r }}</button>
                    </div>
                    <span v-else class="pc-param-follow">跟随首帧</span>
                  </section>
 
-                 <section class="pc-param-group pc-param-duration-group">
+                 <section class="pc-param-group">
                    <span class="pc-param-label">时长</span>
                    <div class="pc-param-duration">
                      <strong>{{ promptDurationValue(activeCard) }}s</strong>
@@ -1225,16 +1250,32 @@
                  <section class="pc-param-group">
                    <span class="pc-param-label">分辨率</span>
                    <div class="pc-param-options">
-                     <button v-for="item in promptResolutionOptions(activeCard)" :key="item.value" type="button" :class="{ on: (activeCard.resolution || resolution) === item.value }" @click.stop="setPromptCardField(activeCard, 'resolution', item.value, { close: false })">{{ item.label }}</button>
+                     <button v-for="item in promptResolutionOptions(activeCard)" :key="item.value" type="button" :aria-pressed="(activeCard.resolution || resolution) === item.value" @click="setPromptCardField(activeCard, 'resolution', item.value, { close: false })">{{ item.label }}</button>
                    </div>
                  </section>
 
-                 <section v-if="isVideoPromptCard(activeCard) && videoPromptSupportsAudio(activeCard)" class="pc-param-group">
+                 <section v-if="videoPromptSupportsAudio(activeCard)" class="pc-param-group">
                    <span class="pc-param-label">音频</span>
                    <div class="pc-param-options">
-                     <button type="button" :class="{ on: activeCard.generateAudio !== false }" @click.stop="setPromptCardField(activeCard, 'generateAudio', activeCard.generateAudio === false, { close: false })">{{ activeCard.generateAudio === false ? '关闭' : '开启' }}</button>
+                     <button
+                       type="button"
+                       class="canvas-settings-switch pc-param-audio-switch"
+                       role="switch"
+                       aria-label="生成音频"
+                       :aria-checked="activeCard.generateAudio !== false"
+                       @click="setPromptCardField(activeCard, 'generateAudio', activeCard.generateAudio === false, { close: false })"
+                     >
+                       <i aria-hidden="true" />
+                       <span>{{ activeCard.generateAudio === false ? '关闭' : '开启' }}</span>
+                     </button>
                    </div>
                  </section>
+                 <p v-if="promptVideoModel(activeCard).desktopVideoBindings && promptVideoCapabilities(activeCard).supportsLastFrame" class="pc-video-reference-note">点击图片连线标签，可切换首帧或尾帧。</p>
+                 <p v-if="promptVideoModel(activeCard).publicVideoReferences?.length" class="pc-video-reference-note">需要公开链接的素材，可先从链接导入再连到提示词卡。</p>
+                 <label v-if="promptVideoCapabilities(activeCard).maxReferenceAudios && promptVideoModel(activeCard).desktopVideoBindings" class="pc-param-group">
+                   <span class="pc-param-label">参考音频</span>
+                   <textarea class="pc-video-reference-input" rows="2" maxlength="24576" placeholder="每行一个公开 HTTPS 链接" :value="activeCard.referenceAudioLinks || ''" @change="setPromptCardField(activeCard, 'referenceAudioLinks', $event.target.value, { close: false })" />
+                 </label>
                </CanvasVideoSettings>
              </template>
             <CanvasMultiBar
@@ -1301,7 +1342,7 @@
                 </template>
                 <CanvasNodeAction icon="close" label="关闭图片工具" @click.stop="closeToolsMenu" />
               </CanvasNodeBar>
-              <div v-if="activeToolId" class="ctp-form">
+              <div v-if="activeToolId" :key="activeToolId" ref="toolsFormEl" class="ctp-form" role="region" :aria-label="activeToolLabel">
                 <div class="ctp-form-title">{{ activeToolLabel }}</div>
                 <template v-if="activeToolId==='compress' || activeToolId==='format'">
                   <label>格式
@@ -1471,11 +1512,11 @@
         </div>
       </section>
 
-      <section class="page cases-page" data-page="cases">
+      <section class="page cases-page" :class="{ active: activePage === 'cases' }" data-page="cases">
         <PromptLibraryView embedded :theme="theme" :default-source="isDesktopStudio ? desktopPromptSource : ''" :on-use="applyPromptLibraryItem" />
       </section>
 
-      <section class="page" data-page="pricing">
+      <section class="page" :class="{ active: activePage === 'pricing' }" data-page="pricing">
         <RechargePlansPreview
           :products="subscriptionProducts"
           :loading="subscriptionLoading"
@@ -1516,17 +1557,14 @@
 
       <!-- help is 浪浪 overlay (showGlobalAssistant), not a page -->
       <Teleport to="body">
-        <div v-if="showGlobalAssistant" class="global-assistant" :class="[theme, { 'ga-fullscreen-host': assistantFullscreen }]">
-          <div class="ga-panel" :class="{ 'ga-panel--drag': assistantDragOver, 'ga-fullscreen': assistantFullscreen }" @dragenter.prevent="onAssistantDragEnter" @dragover.prevent="onAssistantDragOver" @dragleave.prevent="onAssistantDragLeave" @drop.prevent="onAssistantDrop">
+        <div v-if="showGlobalAssistant" class="global-assistant" :class="theme">
+          <div class="ga-panel" :class="{ 'ga-panel--drag': assistantDragOver }" @dragenter.prevent="onAssistantDragEnter" @dragover.prevent="onAssistantDragOver" @dragleave.prevent="onAssistantDragLeave" @drop.prevent="onAssistantDrop">
             <div class="ga-head">
               <div class="ga-actions">
                 <button v-if="isAdmin" type="button" class="ga-icon-btn" :class="{ 'is-preview-on': lalangCardPreviewActive }" :title="lalangCardPreviewActive ? '移除消息卡预览' : '消息卡预览 · 注入各场景示例卡'" :aria-label="lalangCardPreviewActive ? '移除消息卡预览' : '消息卡预览'" @click="toggleLalangCardPreviews">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M7 13h7"/><path d="M7 16.5h4"/></svg>
                 </button>
-                <button type="button" class="ga-icon-btn" @click="toggleAssistantFullscreen" :title="assistantFullscreen ? '退出全屏' : '全屏'" :aria-label="assistantFullscreen ? '退出全屏' : '全屏'">
-                  <svg v-if="!assistantFullscreen" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/></svg>
-                  <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4"/><path d="M15 4v5h5"/><path d="M9 20v-5H4"/><path d="M15 20v-5h5"/></svg>
-                </button>
+
                 <button type="button" class="ga-icon-btn" @click="clearChatMsgs" title="清除聊天记录" aria-label="清除聊天记录">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
                 </button>
@@ -1598,7 +1636,7 @@
                   </template>
                   <template #cards>
                     <UserCustomApiCard v-if="m.customApi" :card="m.customApi" :api="api" :is-current="() => customApiMessageIsCurrent(m)" @update="m.customApi=$event;persistChatMessages()" @recharge="doChat('开通自定义 API')" />
-                    <UserCustomApiTaskCard v-for="task in m.customApiTasks||[]" :key="task.id" :task="task" :api="api" :is-current="() => customApiMessageIsCurrent(m)" @update="updateCustomApiTask(m,$event)" />
+                    <UserCustomApiTaskCard v-for="task in m.customApiTasks||[]" :key="task.id" :task="task" :api="api" :auto-poll="!m.studioCreationMode" :fixed-parameters="!!m.studioCreationMode && m.studioCreationMode !== 'agent'" :is-current="() => customApiMessageIsCurrent(m)" @update="updateCustomApiTask(m,$event)" />
                     <AccountActionCard v-if="m.accountCard && visibleChatAccountMessage(m)" :card="m.accountCard" :api="api" :is-current="() => accountCardIsCurrent(m)" @update="updateAccountCard(m, $event)" @changed="refreshAccountCardBalances" />
                     <section v-if="m.balance && visibleChatAccountMessage(m)" class="lc-account-balance" aria-label="账户积分摘要">
                       <div class="account-balance-total"><span>可用总积分</span><strong>{{ m.balance.availableCredits.toLocaleString() }}</strong><button type="button" @click="showChatRecharge">充值</button></div>
@@ -2147,7 +2185,7 @@
           </div>
         </div>
       </Teleport>
-      <section class="page" data-page="admin">
+      <section class="page" :class="{ active: activePage === 'admin' }" data-page="admin">
         <div class="benefit-center">
           <header class="benefit-head">
             <div><span>账户权益</span><h2>{{ userOverview.membership?.label || '普通用户' }}</h2><p>{{ userOverview.membership?.expiresAt ? '有效期至 ' + formatOverviewDate(userOverview.membership.expiresAt) : '当前账户长期有效' }}</p></div>
@@ -2204,7 +2242,10 @@
     </main>
     <nav ref="workbenchDock" class="dock" aria-label="工作台工具坞" data-sg-surface="soft" data-sg-track data-sg-optics :class="{ 'dock-assistant-open': showGlobalAssistant }">
       <div class="dock-tip" v-if="hoverTip && !projectMenuOpen && !assistantAssetLibraryOpen" aria-hidden="true">{{ hoverTip }}</div>
-      <template v-if="showAccountDock">
+      <button v-if="isDesktopStudio" type="button" class="d-btn" :class="{ on: isCreationPage }" :aria-current="isCreationPage ? 'page' : undefined" aria-label="首页创作台" title="首页创作台" @click="switchPage('creation')" @mouseenter="hoverTip = '首页创作台'" @mouseleave="hoverTip = ''">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7M5 9v11h14V9M10 20v-6h4v6" /></svg>
+      </button>
+      <template v-if="isPlatformSignedIn">
         <div class="dock-account-actions">
           <button v-if="!checkedIn" type="button" class="d-btn checkin" aria-label="签到" title="签到" @click="checkin" @mouseenter="hoverTip='签到'" @mouseleave="hoverTip=''">
             <span class="sg-legacy-label">签到</span><svg class="sg-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="14" rx="3"/><path d="M8 4v4m8-4v4M4 10h16m-12 5 2.5 2.5 5-5"/></svg>
@@ -2215,9 +2256,9 @@
         </div>
         <div class="d-sep" aria-hidden="true"></div>
       </template>
-      <template v-for="{ icon, index, label, accountOnly } in visibleDockPages" :key="label">
+      <template v-for="{ icon, key, label, accountOnly } in visibleDockPages" :key="key">
         <div v-if="accountOnly" class="d-sep" aria-hidden="true"></div>
-        <button type="button" class="d-btn" :class="{ on: isDockActive(index) }" :aria-current="isDockActive(index) ? 'page' : undefined" :aria-label="label" :title="label" @click="switchPage(index)" @mouseenter="hoverTip=label" @mouseleave="hoverTip=''" v-html="icon"></button>
+        <button type="button" class="d-btn" :class="{ on: activePage === key }" :aria-current="activePage === key ? 'page' : undefined" :aria-label="label" :title="label" @click="switchPage(key)" @mouseenter="hoverTip=label" @mouseleave="hoverTip=''" v-html="icon"></button>
       </template>
       <div v-if="isDesktopStudio || user" class="d-sep" aria-hidden="true"></div>
       <button v-if="isDesktopStudio || user" type="button" class="d-btn dock-project-btn" :class="{ on: projectMenuOpen }" title="项目" aria-label="打开项目" :aria-expanded="projectMenuOpen" :aria-controls="projectMenuOpen ? 'dock-project-popover' : undefined" @click.stop="toggleProjectMenu" @mouseenter="hoverTip='项目'" @mouseleave="hoverTip=''">
@@ -2229,7 +2270,7 @@
     </nav>
 
 		    <!-- ═══ 弹窗规范（动态冒泡，后台可配置） ═══ -->
-			    <div v-if="!showCredit && !showGlobalAssistant" class="bubble-dock" :style="{ right: showFullEdit ? '50vw' : '0px' }">
+			    <div v-if="!showCredit && !showGlobalAssistant" class="bubble-dock" v-show="!isCreationPage" :style="{ right: showFullEdit ? '50vw' : '0px' }">
 			      <button
 			        v-for="b in collapsedVisibleBubbles"
 			        :key="b.id"
@@ -2243,7 +2284,7 @@
 			        <span class="bubble-chip-dot" aria-hidden="true"></span>
 			      </button>
 			    </div>
-			    <div v-if="!showCredit && !showGlobalAssistant" class="bubble-stack" :style="{ right: showFullEdit ? 'calc(50vw + 46px)' : '46px' }">
+			    <div v-if="!showCredit && !showGlobalAssistant" class="bubble-stack" v-show="!isCreationPage" :style="{ right: showFullEdit ? 'calc(50vw + 46px)' : '46px' }">
 			      <div v-for="b in expandedVisibleBubbles" :key="b.id" class="quality-tip" @click="collapseBubble(b.id)">
 			        <img v-if="b.imageUrl" :src="b.imageUrl" style="width:220px;display:block;margin-bottom:8px;border-radius:8px" :alt="b.title" />
 			        {{ b.content }}
@@ -2434,12 +2475,18 @@
                 <div v-if="!aiEditTransferMode || aiEditMode!=='bbox'" class="ai-edit-presets" role="group" aria-label="快捷指令">
                   <button type="button" class="ai-edit-chip" v-for="chip in aiEditPresets" :key="chip" @click="aiEditPrompt = chip">{{ chip }}</button>
                 </div>
-                <label>编辑模型</label>
-                <select :value="aiEditSelectedModelId" aria-label="选择编辑模型" @change="setAiEditModel($event.target.value)">
-                  <option value="" disabled>请选择编辑模型</option>
-                  <option v-for="model in aiEditModelOptions" :key="model.id" :value="model.id">{{ model.label }}</option>
-                </select>
-                <p v-if="!aiEditModelOptions.length" role="status">暂无可用编辑模型，请在后台功能路由配置。</p>
+                <span class="ai-edit-model-label">编辑模型</span>
+                <CustomSelect
+                  :model-value="aiEditSelectedModelId"
+                  :options="aiEditModelPickerOptions"
+                  :disabled="aiEditBusy || !aiEditModelPickerOptions.length"
+                  aria-label="选择编辑模型"
+                  :placeholder="aiEditModelPickerOptions.length ? '请选择编辑模型' : '暂无可用编辑模型'"
+                  teleport-target=".modal-ai-edit"
+                  position-in-target
+                  @change="setAiEditModel"
+                />
+                <p v-if="!aiEditModelOptions.length" class="ai-edit-mode-hint" role="status">请在{{ isDesktopStudio ? '桌面设置的「功能路由」' : '后台功能路由' }}配置编辑模型。</p>
                 <button v-if="aiEditOperationCardId" type="button" class="ai-edit-chip ai-edit-inline-link" :disabled="aiEditBusy || aiEditAnyBrushDirty" @click="showModal=false">在画布中编辑</button>
                 <div v-if="aiEditMode==='bbox'" class="ai-edit-seedream-config">
                   <div class="ai-edit-seedream-model"><span>模型</span><strong>{{ aiEditSelectedModelLabel }}</strong></div>
@@ -2683,6 +2730,8 @@ import LalangTaskCard from './lalang-cards/TaskCard.vue'
 import AccountActionCard from './lalang-cards/AccountActionCard.vue'
 import UserCustomApiCard from './lalang-cards/UserCustomApiCard.vue'
 import DesktopStudioSettings from './DesktopStudioSettings.vue'
+import StudioCreationHome from './StudioCreationHome.vue'
+import { desktopAudioFeature } from '../../shared/desktop-model-config.js'
 import DesktopMediaImportDialog from './DesktopMediaImportDialog.vue'
 import CanvasImageInfoDialog from './CanvasImageInfoDialog.vue'
 import { isDesktopStudio, studioRequest } from '../utils/desktopStudio.js'
@@ -2968,7 +3017,7 @@ import {
   VIDEO_UNDERSTANDING_ROLE,
 } from '../utils/canvas-video-workflow.js'
 import { modelIconPath as resolveModelIconPath } from '../utils/model-icons.js'
-import { canvasWorldRectToViewportRect, resolveCanvasToolbarPosition } from '../utils/canvas-toolbar-position.js'
+import { canvasWorldRectToViewportRect, resolveCanvasToolbarPosition, resolveCanvasToolFormPosition } from '../utils/canvas-toolbar-position.js'
 import { cloneGenerationParams, createGenerationParamsSnapshot, generationParamsForCard } from '../utils/canvas-generation-snapshot.js'
 import {
   appendArtboardPoint,
@@ -3109,7 +3158,10 @@ function normalizeImageCount(value, fallback = '1') {
   return IMAGE_COUNT_OPTIONS.includes(normalizedFallback) ? normalizedFallback : '1'
 }
 const videoAnalysisClient = useChatVideoAnalysis({ request: api })
-const pg = ref(0), tab = ref('image'), ratio = ref('16:9'), cnt = ref('1'), resolution = ref('1K'), requestQuality = ref('low'), imageBackground = ref('auto'), imageOutputFormat = ref('png'), imageOutputCompression = ref(100), isGen = ref(false), theme = currentTheme, hoverTip = ref(''), showModal = ref(false), prompt = ref(''), lang = ref('中文'), refs = ref([]), prods = ref([]), editImg = ref(''), showOrb = ref(false), showQualityTip = ref(true), showRefTip = ref(true)
+const activePage = ref(isDesktopStudio ? 'creation' : 'workspace')
+const isCreationPage = computed(() => activePage.value === 'creation')
+const studioCreationHome = ref(null)
+const tab = ref('image'), ratio = ref('16:9'), cnt = ref('1'), resolution = ref('1K'), requestQuality = ref('low'), imageBackground = ref('auto'), imageOutputFormat = ref('png'), imageOutputCompression = ref(100), isGen = ref(false), theme = currentTheme, hoverTip = ref(''), showModal = ref(false), prompt = ref(''), lang = ref('中文'), refs = ref([]), prods = ref([]), editImg = ref(''), showOrb = ref(false), showQualityTip = ref(true), showRefTip = ref(true)
 const canvasLoadingDotColor = computed(() => theme.value === 'light' ? 'rgba(71,85,105,.68)' : 'rgba(255,255,255,.5)')
 const countOptions = IMAGE_COUNT_OPTIONS
 const cntLabel = computed(() => normalizeImageCount(cnt.value) + '张')
@@ -3203,6 +3255,7 @@ const aiEditPresets = ['换成纯白背景', '提亮并增强质感', '去掉杂
 const aiEditActiveTarget = computed(() => aiEditImageRefs.value[aiEditActiveImageIndex.value] || aiEditTarget.value)
 const aiEditFunctionKey = computed(() => editFunctionKey(aiEditWorkspaceMode.value, aiEditMode.value))
 const aiEditModelOptions = computed(() => availableAiEditModels(models.value, aiEditFunctionRoutes.value[aiEditFunctionKey.value]))
+const aiEditModelPickerOptions = computed(() => aiEditModelOptions.value.map(({ id, label }) => ({ value: id, label })))
 function defaultAiEditModel(requested = '', key = aiEditFunctionKey.value) {
   return selectAiEditModelId(requested, models.value, aiEditFunctionRoutes.value[key])
 }
@@ -3985,6 +4038,7 @@ function syncCanvasViewportSize() {
   const height = Math.max(1, Number(canvasViewport.value?.clientHeight) || 1)
   if (width !== canvasViewportSize.value.width || height !== canvasViewportSize.value.height) {
     canvasViewportSize.value = { width, height }
+    scheduleToolbarSync()
   }
 }
 const canvasNodeMenu = ref(null)
@@ -4216,11 +4270,14 @@ watch(activeToolbarEl, (element) => {
 }, { flush: 'post' })
 function scheduleToolbarSync() {
   scheduleMultiBarSync()
-  if (!activeCardId.value) return
-  if (toolbarRaf) return
+  if ((!activeCardId.value && !toolsMenuOpen.value) || toolbarRaf) return
   toolbarRaf = requestAnimationFrame(() => {
     toolbarRaf = 0
     syncActiveToolbarPos()
+    if (toolsMenuOpen.value && toolsMenuCardId.value !== activeCardId.value) {
+      const card = findCardById(toolsMenuCardId.value)
+      if (card) positionToolsPanelNearCard(card, { commit: !canvasMotionActive.value })
+    }
   })
 }
 function showCardToolbar(id) {
@@ -5067,7 +5124,7 @@ function fitCanvas(opts = {}) {
 function isCanvasControlTarget(t) {
   if (!t || !t.closest) return false
   return !!t.closest(
-    '.canvas-hud, .canvas-multi-bar, .wc-toolbar-float, .canvas-node-bar, .canvas-context-menu, .canvas-frame-ui, .canvas-frame-head, .canvas-frame-resize, .canvas-frame-drawing, ' +
+    '.canvas-hud, .canvas-multi-bar, .wc-toolbar-float, .canvas-node-bar, .ctp-form, .canvas-context-menu, .canvas-frame-ui, .canvas-frame-head, .canvas-frame-resize, .canvas-frame-drawing, ' +
     '.prompt-card-head, .prompt-card-ta, .prompt-card-label-input, ' +
     '.info-card-body, .info-card-head, .info-card-title-input, .info-card-textarea, .canvas-node-menu, ' +
     '.pc-chip, .pc-dd, .pc-dd-menu, ' +
@@ -7110,6 +7167,7 @@ function isCanvasKeyboardEditableTarget(target) {
 }
 
 function onCanvasKeydown(e) {
+  if (isCreationPage.value || (showModal.value && modalMode.value === 'ai-edit')) return
   const editable = isCanvasKeyboardEditableTarget(e.target)
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !editable) {
     const key = String(e.key || '').toLowerCase()
@@ -7185,12 +7243,13 @@ function onCanvasKeydown(e) {
 
 function onCanvasKeyup(e) {
   if (e.code !== 'Space') return
+  canvasSpaceDown.value = false
+  if (showModal.value && modalMode.value === 'ai-edit') return
   const t = e.target
   if (t && !t.closest?.('.canvas-node-bar button, .canvas-node-action') && (t.tagName === 'BUTTON' || t.closest?.('button') || t.classList?.contains?.('chat-assign-btn'))) {
     e.preventDefault()
     try { t.blur?.() } catch {}
   }
-  canvasSpaceDown.value = false
 }
 
 function onCanvasWindowBlur() {
@@ -7230,6 +7289,7 @@ const billingPreviewByKey = ref({})
 const upscaleConfig = ref({ modelIds: [], defaultModelId: '', modelCosts: {}, costCredits: 200, models: [] })
 const selectedUpscaleModelId = ref('')
 let billingPreviewTimer = null
+let billingPreviewVersion = 0
 let creditCloseTimer = null
 const userTier = computed(() => {
   return currentMembership.value?.tier === 'member' ? 'member' : 'free'
@@ -8250,6 +8310,7 @@ async function switchCanvasProject(projectId) {
   try {
     if (!await saveProjectBeforeSwitch()) return
     await loadCanvasProject(projectId)
+    switchPage('workspace')
     projectMenuOpen.value = false
     closeProjectActionMenu()
   } catch (error) {
@@ -8260,8 +8321,8 @@ async function switchCanvasProject(projectId) {
 }
 
 async function saveDesktopStudioProject() {
-  if (chatBusy.value) {
-    const message = '请等待当前对话结束后再切换或同步项目。'
+  if (chatBusy.value || studioCreationHome.value?.busy) {
+    const message = '请等待当前创作提交结束后再切换或同步项目。'
     projectError.value = message
     return false
   }
@@ -8290,9 +8351,9 @@ function startDesktopLiveUpdates() {
   window.addEventListener('blur', releaseAllPointers)
 
   function blocked() {
-    if (chatBusy.value || aiEditBusy.value || queuedChatSubmissions.value.length || projectBusy.value || projectHydrating ||
+    if (studioCreationHome.value?.busy || chatBusy.value || aiEditBusy.value || queuedChatSubmissions.value.length || projectBusy.value || projectHydrating ||
         cards.value.some(card => card.loading || card._uploading)) return 'busy'
-    if (chatTxt.value.trim() || attachFiles.value.length || assistantEditSelection.value) return 'draft'
+    if (studioCreationHome.value?.hasDraft || chatTxt.value.trim() || attachFiles.value.length || assistantEditSelection.value) return 'draft'
     if ((canvasPointer && activePointers.has(canvasPointer.id)) || promptLabelEditingId.value ||
         (showModal.value && modalMode.value === 'ai-edit') ||
         document.querySelector('dialog[open]') || showWallpaper.value || projectCreateOpen.value ||
@@ -8430,6 +8491,7 @@ async function createCanvasProject() {
     projectCreateOpen.value = false
     projectCreateName.value = ''
     await loadCanvasProject(response.project.id, { allowDraft: false })
+    switchPage('workspace')
     projectMenuOpen.value = false
   } catch (error) {
     projectError.value = canvasProjectErrorMessage(error, '创建项目失败')
@@ -9628,10 +9690,12 @@ function setPromptCardField(c, field, value, { close = true } = {}) {
     })
   }
   if (field === 'modelId' && isVideoPromptCard(c)) {
-    const model = videoGenerateModels.value.find((item) => item.id === value) || {}
+    const model = promptVideoModel(c)
     c.resolution = normalizeVideoResolution(c.resolution, model)
     c.duration = normalizeVideoDuration(c.duration, model)
     if (videoCapabilitiesForModel(model).supportsAudio === false) c.generateAudio = false
+    const supportedRatio = normalizeVideoRatio(c.ratio, model)
+    if (supportedRatio && supportedRatio !== c.ratio) setPromptCardField(c, 'ratio', supportedRatio, { close: false })
   }
   touchPromptCard(c)
   if (close) closePromptDd()
@@ -12116,23 +12180,53 @@ const docks = [
   '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10 2l2.5 5 5.5.5-4 4L14.5 17 10 14.5 5.5 17l.5-5.5-4-4L7.5 7 10 2z"/></svg>',
   '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="10" cy="10" r="2.5"/><path d="M10 1.5v2.5M10 16v2.5M18.5 10H16M4 10H1.5M16.5 3.5l-1.5 1.5M5 15l-1.5 1.5M16.5 16.5L15 15M5 5L3.5 3.5"/></svg>'
 ]
-const pageNames = ['工作台','案例','订阅中心','管理']
-const dockPageMap = [0, 1, 2, 3]
-const pageKeyByName = {
-  '工作台': 'workspace',
-  '案例': 'cases',
-  '订阅中心': 'pricing',
-  '管理': 'admin',
-}
+const dockPages = [
+  { key: 'workspace', label: '工作台' },
+  { key: 'cases', label: '案例' },
+  { key: 'pricing', label: '订阅中心', accountOnly: true },
+  { key: 'admin', label: '管理', accountOnly: true },
+].map((page, index) => ({ ...page, icon: docks[index] }))
 // The desktop workspace user is local and exists even without a platform login.
 const desktopPlatformConnected = ref(false)
-const showAccountDock = computed(() => isDesktopStudio ? desktopPlatformConnected.value : !!user.value)
-const visibleDockPages = computed(() => docks.flatMap((icon, index) => {
-  const label = pageNames[index]
-  const accountOnly = ['pricing', 'admin'].includes(pageKeyByName[label])
-  return accountOnly && !showAccountDock.value ? [] : [{ icon, index, label, accountOnly }]
-}))
+const isPlatformSignedIn = computed(() => isDesktopStudio ? desktopPlatformConnected.value : Boolean(user.value))
+const visibleDockPages = computed(() => dockPages.filter(page => !page.accountOnly || isPlatformSignedIn.value))
 const models = ref([])
+const studioCreationSettings = ref(null)
+const studioCreationModels = computed(() => {
+  const { routes = {}, connections = [] } = studioCreationSettings.value || {}
+  const available = (model, feature) => {
+    const route = routes[feature]
+    const source = model.source === 'custom' ? 'custom' : 'platform'
+    const id = source === 'custom' ? model.id.replace(/^desktop:/, '') : model.id
+    return !route || route.candidates.some(row => row.source === source && row.modelId === id)
+  }
+  const options = models.value.map(model => ({
+    ...model,
+    label: resolveCatalogModelLabel(model.id, models.value),
+    icon: modelIconPath(model.id, model),
+    desktopFeatures: (model.desktopFeatures || []).filter(feature => available(model, feature)),
+  }))
+  function ordered(features, fallback) {
+    const route = routes[features[0]]
+    const selected = route?.default
+    const preferred = selected ? (selected.source === 'custom' ? `desktop:${selected.modelId}` : selected.modelId) : fallback
+    const list = options.filter(model => features.some(feature => model.desktopFeatures.includes(feature)))
+    const index = list.findIndex(model => model.id === preferred)
+    if (index > 0) list.unshift(list.splice(index, 1)[0])
+    return list
+  }
+  return {
+    agent: ordered(['agent', 'vision'], aiEditFunctionRoutes.value['lalang-chat']?.modelId),
+    image: ordered(['text-to-image', 'image-to-image'], selectedModel.value),
+    video: ordered(['text-to-video', 'image-to-video', 'reference-to-video'], aiEditFunctionRoutes.value['video-generate']?.modelId),
+    audio: connections.flatMap(connection => connection.models.filter(model => model.capabilities.includes(desktopAudioFeature)).map(model => ({
+      id: model.id,
+      connectionId: connection.id,
+      label: model.label || model.model,
+      icon: modelIconPath('desktop:' + model.id, { source: 'custom' }),
+    }))),
+  }
+})
 watch([aiEditModelOptions, aiEditFunctionKey], ([, key], [, previousKey]) => {
   aiEditSelectedModelId.value = defaultAiEditModel(key === previousKey ? aiEditSelectedModelId.value : '')
 })
@@ -12186,6 +12280,11 @@ function openSyncedAsset(id) {
   openChatGenResult({ id, assetId: id, url, originalUrl: url })
 }
 const chatTxt = ref('')
+const studioCreationReplies = computed(() => {
+  const replies = chatMsgs.value.filter(message => message.role === 'assistant' && message.studioCreationMode)
+  const recent = new Set(replies.slice(-8).map(message => message.id))
+  return replies.filter(message => recent.has(message.id) || message.customApiTasks?.some(task => ['confirmation_required', 'submitting', 'processing'].includes(task.status)))
+})
 const chatBusy = ref(false)
 const activeChatMessageId = ref('')
 const queuedChatSubmissions = ref([])
@@ -13014,9 +13113,78 @@ function setAssistantComposerMode(_mode) {
 const chatRetrySubmissions = new Map()
 const composerCanSubmit = computed(() => !isGen.value && !assistantMissingPresetSlots.value.length && (Boolean(assistantComposerText.value.trim()) || attachFiles.value.length > 0))
 
+async function submitStudioCreation({ mode, modelId, prompt: value, files = [], params }) {
+  const text = String(value || '').trim()
+  const projectId = activeProjectId.value
+  if (!projectId || !user.value || projectBusy.value || projectHydrating) throw new Error('请等待当前项目加载完成。')
+  if (!text) throw new Error('请先输入创作内容。')
+  const model = studioCreationModels.value[mode]?.find(option => option.id === modelId)
+  if (!model) throw new Error('请选择可用模型。')
+  if (mode === 'audio') {
+    return studioRequest(`connections/${encodeURIComponent(model.connectionId)}/audio-preview`, 'POST', {
+      modelId, text, voice: params.voice?.trim() || 'alloy',
+    }, { responseType: 'blob' })
+  }
+
+  const images = files.filter(isImageFile)
+  const videos = files.filter(isVideoFile)
+  const feature = mode === 'agent' ? (images.length ? 'vision' : 'agent')
+    : mode === 'image' ? (images.length ? 'image-to-image' : 'text-to-image')
+    : videos.length || images.length > 1 ? 'reference-to-video' : (images.length ? 'image-to-video' : 'text-to-video')
+  if (!model.desktopFeatures.includes(feature)) throw new Error('当前模型的功能路由不支持这些输入，请选用其他模型。')
+  if (mode === 'agent') {
+    if (chatBusy.value) throw new Error('请等待当前回复完成。')
+    const submission = {
+      text, accountOperationText: text,
+      files: files.map(file => ({ file, attachmentId: crypto.randomUUID(), name: file.name, type: canvasMediaMime(file) || file.type })),
+      context: { mode: 'agent' }, mentions: [], skillId: '', editSelection: null,
+      creation: { mode, modelId, useHistory: params.useHistory !== false },
+    }
+    if (!await doChat(text, { submission })) throw new Error('回复未完成，可在创作框重新发送。')
+    return true
+  }
+
+  const references = []
+  for (const file of files) {
+    const video = isVideoFile(file)
+    if (video && (mode !== 'video' || model.publicVideoReferences?.includes('video'))) {
+      throw new Error('当前协议不支持将本机视频用作参考。')
+    }
+    const reference = video ? await uploadChatAttachmentVideo(file) : await uploadChatAttachmentImage(file)
+    references.push({ ...reference, attachmentId: crypto.randomUUID(), kind: video ? 'video' : 'image', type: reference.mimeType || file.type })
+  }
+  if (projectId !== activeProjectId.value) throw new Error('项目已切换，请在目标项目重新提交。')
+  const parameters = mode === 'image'
+    ? { ratio: params.ratio, resolution: params.resolution, quality: params.quality, background: params.imageBackground, count: Number(params.cnt || 1) }
+    : { ratio: params.ratio, resolution: params.resolution, duration: Number(params.duration), generateAudio: params.generateAudio }
+  const referenceImages = references.filter(item => item.kind === 'image').map(item => item.url)
+  const { task } = await studioRequest('tasks', 'POST', {
+    kind: mode, prompt: text, modelId, ...parameters,
+    ...(mode === 'image' ? { referenceImages } : {
+      referenceImageUrls: referenceImages,
+      referenceVideoUrls: references.filter(item => item.kind === 'video').map(item => item.url),
+    }),
+  })
+  const userMessage = ensureChatMessageIdentity({ role: 'user', c: text, files: references })
+  chatMsgs.value.push(userMessage, {
+    ...assistantMsg('', 'thinking', { parentMessageId: userMessage.id }),
+    ownerUserId: String(user.value.id), studioCreationMode: mode, status: 'completed', customApiTasks: [task],
+  })
+  const message = chatMsgs.value.at(-1)
+  try {
+    if (!await persistChatMessages()) throw new Error('任务已创建，保存对话后可在任务卡确认生成。')
+    const result = await studioRequest(`tasks/${encodeURIComponent(task.id)}/confirm`, 'POST')
+    updateCustomApiTask(message, result.task)
+  } catch (error) {
+    message.error = error?.message || '任务已创建，请在任务卡查看或重试。'
+    void persistChatMessages()
+  }
+  return true
+}
+
 async function submitAssistantComposer() {
   closeAssistantMenus()
-  if (!hasStoredSession()) { goHomeForAuth(); return false }
+  if (!isDesktopStudio && !hasStoredSession()) { goHomeForAuth(); return false }
   if (!composerCanSubmit.value) return false
   const submission = {
     id: createChatRequestId(),
@@ -13049,7 +13217,7 @@ function removeQueuedChat(id) {
 
 function dispatchQueuedChat() {
   if (chatBusy.value || chatDisposed || !queuedChatSubmissions.value.length) return false
-  if (!hasStoredSession()) { goHomeForAuth(); return false }
+  if (!isDesktopStudio && !hasStoredSession()) { goHomeForAuth(); return false }
   const submission = queuedChatSubmissions.value.shift()
   const text = submission.text.trim() || (submission.files.length ? '请分析这些附件' : '')
   if (!text) return dispatchQueuedChat()
@@ -13342,29 +13510,22 @@ function promptCardBillingText(card) {
   return preview ? billingText(preview) : '正在核价...'
 }
 
-function promptCardBillingNumber(card) {
-  const modelId = card?.modelId || selectedModel.value
-  if (!modelId) return ''
-  const preview = billingPreviewByKey.value[`${isVideoPromptCard(card) ? 'video' : 'image'}:${card.id}`]
-  if (!preview || preview.pending || preview.unavailable === true || preview.pricingUnavailable === true) return ''
-  const cost = Number(preview.cost)
-  return Number.isFinite(cost) ? String(Math.max(0, cost)) : ''
-}
-/** 拿不到消耗数字时给出明确状态，避免生成按钮上什么都不显示 */
-function promptCardBillingStateLabel(card) {
-  const modelId = card?.modelId || selectedModel.value
-  if (!modelId) return '待配置模型'
+function promptCardBillingDetail(card) {
+  if (!isPlatformSignedIn.value) return ''
+  if (!promptCardModelId(card)) return '待配置模型'
   const preview = billingPreviewByKey.value[`${isVideoPromptCard(card) ? 'video' : 'image'}:${card.id}`]
   if (!preview) return '待核价'
   if (preview.pending) return '核价中'
   if (preview.unavailable === true || preview.pricingUnavailable === true) return '未配定价'
   const cost = Number(preview.cost)
-  return Number.isFinite(cost) && cost > 0 ? '' : '未配定价'
+  return preview.cost != null && Number.isFinite(cost) ? `+${Math.max(0, cost)} 积分` : '未配定价'
 }
 async function refreshBillingPreviews() {
   if (!user.value) return
-  const imageItems = cards.value
-    .filter((card) => isPromptCard(card) && !isVideoPromptCard(card))
+  const requestVersion = ++billingPreviewVersion
+  const promptCards = isPlatformSignedIn.value ? cards.value.filter(isPromptCard) : []
+  const imageItems = promptCards
+    .filter((card) => !isVideoPromptCard(card))
     .map((card) => {
       const modelId = promptCardModelId(card)
       const referenceImageCount = inboundImageCountOf(card.id)
@@ -13379,14 +13540,14 @@ async function refreshBillingPreviews() {
         hasReference: referenceImageCount > 0,
       }
     })
-  const videoItems = cards.value.filter(isVideoPromptCard).map((card) => {
+  const videoItems = promptCards.filter(isVideoPromptCard).map((card) => {
     const references = videoBillingReferencesForPrompt(card.id)
     const referenceImageCount = inboundImageCountOf(card.id)
     const referenceVideoCount = references.length
     return {
       key: `video:${card.id}`,
       kind: 'video-generate',
-      modelId: card.modelId,
+      modelId: promptCardModelId(card),
       resolution: card.resolution || '720p',
       ratio: card.ratio || '16:9',
       duration: card.duration || 5,
@@ -13419,18 +13580,21 @@ async function refreshBillingPreviews() {
         ...modelQuoteItems,
       ],
     })
+    if (requestVersion !== billingPreviewVersion) return
     billingPreviewByKey.value = Object.fromEntries((r?.previews || []).map(item => [item.key, item]))
   } catch (e) {
     console.warn('[billing] 计费预览同步失败', e)
   }
-  if (!videoItems.length) return
+  if (requestVersion !== billingPreviewVersion || !videoItems.length) return
   try {
     const r = await api('POST', '/api/billing/preview', { items: videoItems })
+    if (requestVersion !== billingPreviewVersion) return
     billingPreviewByKey.value = {
       ...billingPreviewByKey.value,
       ...Object.fromEntries((r?.previews || []).map(item => [item.key, item])),
     }
   } catch (e) {
+    if (requestVersion !== billingPreviewVersion) return
     billingPreviewByKey.value = {
       ...billingPreviewByKey.value,
       ...Object.fromEntries(videoItems.map(item => [item.key, {
@@ -13449,10 +13613,15 @@ function scheduleBillingPreviewRefresh() {
     refreshBillingPreviews()
   }, 120)
 }
+watch(isPlatformSignedIn, () => {
+  billingPreviewVersion++
+  billingPreviewByKey.value = {}
+  scheduleBillingPreviewRefresh()
+})
 watch([selectedModel, resolution, requestQuality, estimatedCount, aiEditStrength, aiEditMode, aiEditRatio, aiEditSelectedModelId, selectedUpscaleModelId, mediaDescriptionModel, mediaDescriptionPreviewInput], scheduleBillingPreviewRefresh)
 const videoBillingQuoteSignature = computed(() => cards.value.filter(isVideoPromptCard).map((card) => [
   card.id,
-  card.modelId,
+  promptCardModelId(card),
   card.resolution,
   card.duration,
   ...videoBillingReferencesForPrompt(card.id).map((reference) => `${reference.assetId}@${reference.duration}`),
@@ -14095,6 +14264,7 @@ async function toggleAssistantAssetLibrary() {
 }
 
 function openAssistantLibraryFromDock() {
+  if (isCreationPage.value) switchPage('workspace')
   if (!showGlobalAssistant.value) showGlobalAssistant.value = true
   void toggleAssistantAssetLibrary()
 }
@@ -16453,6 +16623,13 @@ async function doChat(msg, options = {}) {
   chatMsgs.value.push(assistantMsg('', 'thinking', { id: responseId, requestId, parentMessageId: userChatMessage.id }))
   const assistantChatMessage = chatMsgs.value.find(message => message.id === responseId)
   assistantChatMessage.ownerUserId = ownerUserId
+  const creation = submission?.creation || (options.retryUserMessage ? { mode: options.retryUserMessage.studioCreationMode, modelId: options.retryUserMessage.studioCreationModelId, useHistory: options.retryUserMessage.studioCreationUseHistory } : null)
+  if (creation?.mode === 'agent') {
+    assistantChatMessage.studioCreationMode = 'agent'
+    userChatMessage.studioCreationMode = 'agent'
+    userChatMessage.studioCreationModelId = creation.modelId
+    userChatMessage.studioCreationUseHistory = creation.useHistory
+  }
   prepareChatImageSubmission(assistantChatMessage, text, currentFiles, requestedActionId)
   activeChatMessageId.value = responseId
   const run = createLalangChatRun({
@@ -16537,7 +16714,7 @@ async function doChat(msg, options = {}) {
     }
     refreshChatSummary()
     // 构建压缩消息体：只发送最近 3 轮左右，旧内容用本地摘要承接。
-    const body = buildCompactChatMessagesForRequest(chatMsgs.value, userChatMessage)
+    const body = buildCompactChatMessagesForRequest(creation?.useHistory === false ? [userChatMessage] : chatMsgs.value, userChatMessage)
     // 将图片附加到最后一条用户消息
       if (imgs.length && body.length) {
         const last = [...body].reverse().find(item => item.role === 'user')
@@ -16577,7 +16754,8 @@ async function doChat(msg, options = {}) {
         messages: body,
         sessionId: customApiChatSessionId,
         accountOperationText,
-        summary: chatSummary.value,
+        summary: creation?.useHistory === false ? '' : chatSummary.value,
+        ...(creation?.modelId ? { modelId: creation.modelId } : {}),
         idempotencyKey,
         ...(requestedActionId ? { actionId: requestedActionId } : {}),
         ...(options?.retrySnapshot?.assetIds?.length ? { retrySnapshot: options.retrySnapshot } : {}),
@@ -16623,7 +16801,7 @@ async function doChat(msg, options = {}) {
     if (activeChatRun === run && !chatDisposed) {
       if (e?.code === 'AUTH_EXPIRED') goHomeForAuth()
       // Restore only an untouched composer; never erase a newer draft.
-      if (submission && !run.stopped && !chatTxt.value.trim() && !attachFiles.value.length) {
+      if (submission && !submission.creation && !run.stopped && !chatTxt.value.trim() && !attachFiles.value.length) {
         chatTxt.value = submission.text
         attachFiles.value = currentFiles.slice()
       }
@@ -17709,6 +17887,7 @@ function galleryItemToCard(item, fallbackIndex = 0) {
     _userBound: true,
     _expiresAt: item.expiresAt,
     _source: item.source || 'gallery',
+    ...(item.sourceUrl ? { _importedMediaUrl: item.sourceUrl } : {}),
     _filename: item.name || '',
     _mime: item.mime || (video ? 'video/mp4' : 'image/png'),
     _req: video ? null : {
@@ -19624,9 +19803,9 @@ async function generateVideoFromPromptCard(card) {
     showModal.value = true
     return
   }
-  const imageSources = imageSourceIdsForPrompt(card.id)
-    .map((id) => findCardById(id))
-    .filter(Boolean)
+  const videoModel = videoGenerateModels.value.find((model) => model.id === modelId) || {}
+  const imageLinks = inboundImageLinks(card.id).slice(0, CANVAS_MAX_INBOUND)
+  const imageSources = imageLinks.map((link) => findCardById(link.from))
   const referenceVideoSources = videoSourcesForPrompt(card.id)
   const invalidVideoMentions = findInvalidVideoMentions(card.promptText || '', referenceVideoSources.length)
   if (invalidVideoMentions.length) {
@@ -19636,23 +19815,39 @@ async function generateVideoFromPromptCard(card) {
     return
   }
   const mediaMentionRequest = buildMediaMentionPrompt(effectivePrompt, imageSources, referenceVideoSources)
-  let imageUrls = []
-  let referenceVideoUrls = []
+  const sources = { referenceImageUrls: [], referenceVideoUrls: [], referenceAudioUrls: [] }
+  const materialize = (source, kind) => videoModel.publicVideoReferences?.includes(kind) && source._importedMediaUrl
+    ? source._importedMediaUrl : materializeCanvasMediaForVideoGeneration(source)
   try {
-    ;[imageUrls, referenceVideoUrls] = await Promise.all([
-      Promise.all(imageSources.map((source) => materializeCanvasMediaForVideoGeneration(source))),
-      Promise.all(referenceVideoSources.map((source) => materializeCanvasMediaForVideoGeneration(source))),
+    const [imageUrls, videoUrls] = await Promise.all([
+      Promise.all(imageSources.map(source => materialize(source, 'image'))),
+      Promise.all(referenceVideoSources.map(source => materialize(source, 'video'))),
     ])
-    imageUrls = imageUrls.filter(Boolean)
-    referenceVideoUrls = referenceVideoUrls.filter(Boolean)
+    for (const [index, url] of imageUrls.entries()) {
+      if (!url) continue
+      const role = videoModel.desktopVideoBindings && imageLinks[index].role
+      if (role === 'first_frame' || role === 'last_frame') {
+        const field = role === 'first_frame' ? 'firstFrame' : 'lastFrame'
+        if (sources[field]) throw new Error(role === 'first_frame' ? '只能指定一张首帧' : '只能指定一张尾帧')
+        sources[field] = url
+      } else sources.referenceImageUrls.push(url)
+    }
+    sources.referenceVideoUrls = videoUrls.filter(Boolean)
+    if (videoModel.desktopVideoBindings && videoCapabilitiesForModel(videoModel).maxReferenceAudios) {
+      sources.referenceAudioUrls = [...new Set(String(card.referenceAudioLinks || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean))]
+      for (const link of sources.referenceAudioUrls) {
+        let address
+        try { address = new URL(link) } catch { /* report below */ }
+        if (address?.protocol !== 'https:' || address.username || address.password) throw new Error('参考音频需要公开 HTTPS 链接，每行填写一个')
+      }
+    }
   } catch (error) {
     warnMsg.value = error?.message || '参考媒体上传失败，未提交视频任务'
     modalMode.value = 'warn'
     showModal.value = true
     return
   }
-  const videoModel = videoGenerateModels.value.find((model) => model.id === modelId) || {}
-  const sourceError = validateVideoGenerationSources(videoModel, { referenceImageUrls: imageUrls, referenceVideoUrls })
+  const sourceError = validateVideoGenerationSources(videoModel, sources)
   if (sourceError) {
     warnMsg.value = sourceError
     modalMode.value = 'warn'
@@ -19663,8 +19858,7 @@ async function generateVideoFromPromptCard(card) {
   if (!resultCard) return
   try {
     const payload = buildVideoGenerationPayload({ ...card, promptText: mediaMentionRequest.prompt || effectivePrompt, modelId }, {
-      referenceImageUrls: imageUrls,
-      referenceVideoUrls,
+      ...sources,
       referenceVideoAssetIds: referenceVideoSources.map((source) => extractStoredImageId(source) || ''),
       referenceVideoDurations: referenceVideoSources.map((source) => Number(source?._duration) || 0),
     }, createAuthRequestId('video-generate'), videoModel)
@@ -19789,8 +19983,9 @@ const toolParams = ref(defaultToolParams('compress'))
 const toolsBusy = ref(false)
 const toolsPanelPos = ref({ left: 24, top: 120 })
 const toolsPanelEl = shallowRef(null)
-let toolsPanelSize = { width: 760, height: 48 }
-let toolsPanelResizeObserver = null
+const toolsFormEl = shallowRef(null)
+let toolsPanelSize = { width: 376, height: 50 }
+let toolsFormHeight = 0
 const toolsSourceIds = ref([])
 const BASIC_CANVAS_TOOL_IDS = Object.freeze(['compress', 'format', 'resize', 'radius'])
 const BASIC_CANVAS_TOOL_DESCRIPTIONS = Object.freeze({
@@ -19839,13 +20034,20 @@ const toolsPanelTitle = computed(() => {
   if (toolsMenuMode.value === 'merge') return '拼接 · ' + toolsSourceIds.value.length + ' 张'
   return '图片工具'
 })
-const toolsPanelStyle = computed(() => ({
-  left: toolsPanelPos.value.left + 'px',
-  top: toolsPanelPos.value.top + 'px',
-  maxWidth: (toolsPanelPos.value.maxWidth || Math.max(280, window.innerWidth - 24)) + 'px',
-  maxHeight: (toolsPanelPos.value.maxHeight || Math.max(220, window.innerHeight - 120)) + 'px',
-  '--tool-panel-origin-y': toolsPanelPos.value.placement === 'bottom' ? '0%' : '100%',
-}))
+function canvasToolsPositionStyle({ left, top, maxWidth, form }) {
+  return {
+    left: `${left}px`,
+    top: `${top}px`,
+    'max-width': maxWidth ? `${maxWidth}px` : '',
+    ...(form && {
+      '--tool-form-left': `${form.left - left}px`,
+      '--tool-form-top': `${form.top - top}px`,
+      '--tool-form-width': `${form.width}px`,
+      '--tool-form-max-height': `${form.maxHeight}px`,
+    }),
+  }
+}
+const toolsPanelStyle = computed(() => canvasToolsPositionStyle(toolsPanelPos.value))
 
 const gridSplitOverlayStyle = computed(() => {
   const rows = Math.min(5, Math.max(1, Number(toolParams.value.rows) || 2))
@@ -19910,23 +20112,27 @@ function setGridSplitFromCell(cell) {
   setGridSplitPreset(row, col)
 }
 
-watch(toolsPanelEl, (element) => {
-  toolsPanelResizeObserver?.disconnect?.()
-  toolsPanelResizeObserver = null
-  if (!element || typeof ResizeObserver === 'undefined') return
-  toolsPanelResizeObserver = new ResizeObserver((entries) => {
-    const entry = entries[0]
-    const box = Array.isArray(entry?.borderBoxSize) ? entry.borderBoxSize[0] : entry?.borderBoxSize
-    const width = Number(box?.inlineSize || entry?.contentRect?.width)
-    const height = Number(box?.blockSize || entry?.contentRect?.height)
-    if (width > 0 && height > 0) toolsPanelSize = { width, height }
-    const card = cards.value.find((item) => String(item.id) === String(toolsMenuCardId.value))
-    if (!card) return
-    if (String(activeCardId.value) === String(card.id)) scheduleToolbarSync()
-    else positionToolsPanelNearCard(card)
+watch([toolsPanelEl, toolsFormEl], ([toolbar, form], _previous, onCleanup) => {
+  toolsFormHeight = 0
+  if (!toolbar || typeof ResizeObserver === 'undefined') return
+  const observer = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.target === form) {
+        // Measure scroll content once per resize, not on every canvas frame.
+        toolsFormHeight = form.scrollHeight + form.offsetHeight - form.clientHeight
+      } else {
+        const box = entry.borderBoxSize?.[0] || entry.borderBoxSize
+        const width = box?.inlineSize || entry.contentRect.width
+        const height = box?.blockSize || entry.contentRect.height
+        if (width > 0 && height > 0) toolsPanelSize = { width, height }
+      }
+    }
+    scheduleToolbarSync()
   })
-  toolsPanelResizeObserver.observe(element)
-})
+  observer.observe(toolbar)
+  if (form) observer.observe(form)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
 
 function closeToolsMenu() {
   const wasOpen = toolsMenuOpen.value
@@ -19939,48 +20145,33 @@ function closeToolsMenu() {
 }
 
 function positionToolsPanelNearCard(card, { commit = true } = {}) {
-  try {
-    const viewportWidth = Math.max(1, Number(canvasViewportSize.value.width) || window.innerWidth || 1)
-    const viewportHeight = Math.max(1, Number(canvasViewportSize.value.height) || window.innerHeight || 1)
-    const anchorRect = canvasWorldRectToViewportRect(rectOfCard(card), currentCanvasCamera(), viewportWidth, viewportHeight)
-    const width = Math.min(Math.max(280, Number(toolsPanelSize.width) || 760), Math.max(280, viewportWidth - 24))
-    const height = Math.max(48, Number(toolsPanelSize.height) || 48)
-    const position = resolveCanvasToolbarPosition({
-      viewportRect: { left: 0, top: 0, width: viewportWidth, height: viewportHeight },
-      anchorRect,
-      toolbarWidth: width,
-      toolbarHeight: height,
-      gap: 10,
-      edgePadding: 12,
-      bottomInset: 88,
-      preferTop: true,
-    })
-    const left = Math.round(position.left - width / 2)
-    const top = Math.round(position.top)
-    const nextPosition = {
-      left,
-      top,
-      right: left + width,
-      bottom: top + height,
-      maxWidth: Math.max(280, viewportWidth - 24),
-      maxHeight: Math.max(180, viewportHeight - 112),
-      placement: position.placement,
-    }
-    if (toolsPanelEl.value) {
-      toolsPanelEl.value.style.left = nextPosition.left + 'px'
-      toolsPanelEl.value.style.top = nextPosition.top + 'px'
-      toolsPanelEl.value.style.setProperty('--tool-panel-origin-y', nextPosition.placement === 'bottom' ? '0%' : '100%')
-    }
-    if (commit) toolsPanelPos.value = nextPosition
-    return nextPosition
-  } catch {
-    const fallback = { left: 12, top: 72, maxWidth: Math.max(280, window.innerWidth - 24), maxHeight: Math.max(220, window.innerHeight - 180), placement: 'viewport' }
-    if (toolsPanelEl.value) {
-      toolsPanelEl.value.style.left = fallback.left + 'px'
-      toolsPanelEl.value.style.top = fallback.top + 'px'
-    }
-    if (commit) toolsPanelPos.value = fallback
+  const { width: viewportWidth, height: viewportHeight } = canvasViewportSize.value
+  const anchorRect = canvasWorldRectToViewportRect(rectOfCardForLink(card), currentCanvasCamera(), viewportWidth, viewportHeight)
+  const maxWidth = Math.max(1, viewportWidth - 24)
+  const width = Math.min(toolsPanelSize.width, maxWidth)
+  const height = toolsPanelSize.height
+  const position = resolveCanvasToolbarPosition({
+    viewportRect: { width: viewportWidth, height: viewportHeight },
+    anchorRect,
+    toolbarWidth: width,
+    toolbarHeight: height,
+    gap: 10,
+    edgePadding: 12,
+    bottomInset: 88,
+    preferTop: true,
+  })
+  const left = Math.round(position.left - width / 2)
+  const top = Math.round(position.top)
+  const nextPosition = { left, top, right: left + width, bottom: top + height, maxWidth }
+  if (activeToolId.value) {
+    nextPosition.form = resolveCanvasToolFormPosition({ viewportWidth, viewportHeight, anchorRect, toolbarRect: nextPosition, formHeight: toolsFormHeight })
   }
+  const style = toolsPanelEl.value?.style
+  if (style) {
+    for (const [property, value] of Object.entries(canvasToolsPositionStyle(nextPosition))) style.setProperty(property, value)
+  }
+  if (commit) toolsPanelPos.value = nextPosition
+  return nextPosition
 }
 
 function toggleToolsMenu(card) {
@@ -21199,11 +21390,12 @@ function promptLibraryPlacement(centerX, centerY, size) {
   return nearestFree || { x: desiredWorldLeft, y: desiredWorldTop, needsFocus: hasViewport }
 }
 
-function applyPromptLibraryItem(item) {
+async function applyPromptLibraryItem(item) {
   const value = String(item?.prompt || '').trim()
   if (!value) return
   const size = promptCardSize(ratio.value || 'auto')
-  switchPage(pageNames.indexOf('工作台'))
+  switchPage('workspace')
+  await nextTick()
   prompt.value = value
   const viewport = canvasViewport.value
   let wx = 120
@@ -21281,42 +21473,19 @@ async function loadAdminInfo() {
   } catch (e) { console.error('loadAdminInfo user/overview:', e) }
 }
 
-function isDockActive(i) {
-  const name = pageNames[i]
-  if (name === '帮助') return !!showGlobalAssistant.value
-  const key = pageKeyByName[name]
-  if (!key) return false
-  // resolve against live DOM so toolbox removal cannot desync again
-  const pages = Array.from(document.querySelectorAll('.main-area .page'))
-  const idx = pages.findIndex((p) => p.getAttribute('data-page') === key)
-  if (idx < 0) return pg.value === (dockPageMap[i] ?? i)
-  return pg.value === idx
-}
-
-function switchPage(i) {
-  const name = pageNames[i] || ''
-  // 帮助 = 浪浪助手浮层，不是独立页面
-  if (name === '帮助' || dockPageMap[i] === -1) {
-    showGlobalAssistant.value = !showGlobalAssistant.value
-    hoverTip.value = ''
-    nextTick(() => { if (chatMsgRef.value) chatMsgRef.value.scrollTop = chatMsgRef.value.scrollHeight })
-    return
+function switchPage(key) {
+  activePage.value = key
+  hoverTip.value = ''
+  if (key === 'creation') {
+    showGlobalAssistant.value = false
+    assistantAssetLibraryOpen.value = false
+    canvasAssetLibraryOpen.value = false
+    closePromptDd()
   }
-  const key = pageKeyByName[name]
-  const pages = Array.from(document.querySelectorAll('.main-area .page'))
-  let targetPage = key
-    ? pages.findIndex((p) => p.getAttribute('data-page') === key)
-    : (dockPageMap[i] ?? i)
-  if (targetPage < 0) targetPage = dockPageMap[i] ?? i
-  if (targetPage < 0) return
-  pg.value = targetPage
-  if (name === '管理' || key === 'admin') loadAdminInfo()
-  if (name === '订阅中心' || key === 'pricing') {
-    void loadSubscriptionCenter()
-    void loadAdminInfo()
-  }
-  pages.forEach((p, idx) => p.classList.toggle('active', idx === targetPage))
+  if (key === 'admin' || key === 'pricing') void loadAdminInfo()
+  if (key === 'pricing') void loadSubscriptionCenter()
   nextTick(() => {
+    if (key === 'workspace') syncCanvasViewportSize()
     const scrollSurface = key === 'pricing'
       ? document.querySelector('.page[data-page="pricing"] .rp')
       : key === 'admin'
@@ -21324,17 +21493,9 @@ function switchPage(i) {
         : null
     if (scrollSurface) scrollSurface.scrollTop = 0
   })
-  // close 浪浪 when leaving help dock intentionally? keep open if user wants — close for clarity
-  if (showGlobalAssistant.value && name !== '帮助') {
-    // keep 浪浪 available while browsing other pages is OK; do not force close
-  }
 }
 
 // ── 顶栏头像：点击跳页 + 自定义头像（150×150，前端画布裁切后上传） ──
-const assistantFullscreen = ref(false)
-function toggleAssistantFullscreen() {
-  assistantFullscreen.value = !assistantFullscreen.value
-}
 const userAvatarSrc = computed(() => {
   const url = user.value?.avatarUrl
   if (!url) return ''
@@ -21345,8 +21506,7 @@ const avatarInitial = computed(() => {
   return base ? base.slice(0, 1).toUpperCase() : '用'
 })
 function onAvatarClick() {
-  const target = isAdmin.value ? pageNames.indexOf('管理') : pageNames.indexOf('订阅中心')
-  if (target >= 0) switchPage(target)
+  switchPage(isAdmin.value ? 'admin' : 'pricing')
 }
 // 账号菜单里的管理员入口：跳转到独立后台控制台 /admin（路由守卫会再次校验 admin 角色）
 function goAdminConsole() {
@@ -21464,14 +21624,14 @@ async function openRequestedWorkspaceSection() {
   if (section !== 'subscription' && section !== 'workspace' && !requestedPrompt) return
   await nextTick()
   if (section === 'subscription') {
-    switchPage(pageNames.indexOf('订阅中心'))
+    switchPage('pricing')
     if (params.get('payment') === 'success') {
       window.dispatchEvent(new CustomEvent('app-toast', { detail: { message: '充值成功，权益已到账', type: 'success', duration: 3200 } }))
       await Promise.all([loadAdminInfo(), refreshCredits(), loadSubscriptionCenter(true)])
     }
   } else {
     if (requestedPrompt) applyPromptLibraryItem({ prompt: requestedPrompt })
-    else switchPage(pageNames.indexOf('工作台'))
+    else switchPage('workspace')
   }
   window.history.replaceState({}, '', '/arch-preview')
 }
@@ -21490,8 +21650,6 @@ onUnmounted(() => {
   canvasViewportObserver = null
   activeToolbarResizeObserver?.disconnect?.()
   activeToolbarResizeObserver = null
-  toolsPanelResizeObserver?.disconnect?.()
-  toolsPanelResizeObserver = null
   for (const timer of bubbleCollapseTimers.values()) clearTimeout(timer)
   bubbleCollapseTimers.clear()
   teardownAssistantBrandPanel()
@@ -22574,7 +22732,11 @@ function updateGlide() {
 async function loadModels() {
   loadFunctionRoutes()
   try {
-    const r = await api('GET', '/api/models')
+    const [r, settings] = await Promise.all([
+      api('GET', '/api/models'),
+      isDesktopStudio ? studioRequest('settings').catch(() => null) : null,
+    ])
+    if (settings) studioCreationSettings.value = settings
     if (r.models) models.value = r.models
     syncRecommendedModel(r.defaultModelId || '')
     if (modalMode.value === 'ai-edit' || aiEditOperationCardId.value) {
@@ -22784,7 +22946,7 @@ onMounted(async () => {
     currentTheme.value = previewThemeAfterAuth
     document.documentElement.setAttribute('data-theme', previewThemeAfterAuth)
   }
-  if (window.innerWidth > 760) showGlobalAssistant.value = true
+  if (window.innerWidth > 760 && !isCreationPage.value) showGlobalAssistant.value = true
   if (user.value) await initializeCanvasProjects()
   if (user.value) resumePendingVideoTasks()
   if (user.value && !isDesktopStudio) void loadAssistantInputPresets()
@@ -22945,6 +23107,14 @@ window.addEventListener('click', closeWallpaperPop)
 .light .cp-admin{border-color:rgba(0,47,167,.35)}
 .main-area{flex:1;display:flex;flex-direction:column;overflow:hidden}
 .page{display:none;flex-direction:column;height:100%;position:relative}.page.active{display:flex}
+.studio-creation-page{min-height:0;overflow:hidden}
+.studio-creation-results{display:grid;gap:12px;width:min(100%,1000px);margin:24px auto 0}
+.studio-creation-result{min-width:0;padding:16px 20px;border:1px solid var(--ui-border,var(--be));border-radius:16px;background:var(--ui-surface,var(--shell));color:var(--ui-text,var(--tx));overflow-wrap:anywhere}
+.studio-creation-result .custom-api-task{width:100%;max-width:none}
+.studio-creation-result .cm-md{font-size:14px;line-height:1.7}
+.studio-creation-result [role="alert"]{font-size:13px;color:var(--ui-danger,#e87676);margin-bottom:8px}
+.studio-creation-stream{display:flex;gap:10px;align-items:center;color:var(--ui-muted,var(--td));font-size:13px}
+.studio-creation-stream button{border:1px solid var(--ui-border,var(--be));border-radius:8px;padding:6px 10px;color:inherit;background:transparent;cursor:pointer}
 .ph{padding:20px 24px 0;flex-shrink:0}.ph h1{font-size:22px;font-weight:600;letter-spacing:-.4px;color:var(--tx)}.ph p{font-size:13px;color:var(--td);margin-top:2px}
 .pb{flex:1;padding:16px 24px 80px;overflow-y:auto}
 .pb.row{display:flex;gap:16px;overflow:hidden!important;padding:0;height:100%;position:relative}
@@ -23375,6 +23545,7 @@ window.addEventListener('click', closeWallpaperPop)
 @keyframes wc-spin{to{transform:rotate(360deg)}}
 .modal-overlay:has(> .modal-ai-edit){z-index:10012}
 .modal.modal-ai-edit{
+  position:relative;
   width:min(560px, calc(100vw - 28px));
   max-height:min(90vh,90dvh);
   overflow:hidden;
@@ -23510,6 +23681,31 @@ window.addEventListener('click', closeWallpaperPop)
 .ai-edit-body{display:flex;flex-direction:column;gap:8px;min-width:0}
 .ai-edit-body label{font-size:12px;font-weight:600;color:rgba(255,255,255,.45)}
 .light .ai-edit-body label{color:rgba(0,0,0,.48)}
+.ai-edit-model-label{font-size:12px;font-weight:600;color:var(--ui-muted)}
+.modal.modal-ai-edit .cselect-trigger{
+  min-height:40px;
+  border-color:var(--ui-border);
+  border-radius:12px;
+  background:color-mix(in srgb,var(--ui-text) 5%,transparent);
+  color:var(--ui-text);
+}
+.modal.modal-ai-edit .cselect-trigger:hover:not(:disabled){background:var(--wb-hover);border-color:var(--wb-border-strong)}
+.modal.modal-ai-edit .cselect.open .cselect-trigger{border-color:var(--ui-focus);box-shadow:none}
+.modal.modal-ai-edit .cselect-panel-portal{
+  border-color:var(--ui-border);
+  border-radius:12px;
+  background:var(--ui-surface-raised);
+  color:var(--ui-text);
+}
+.modal.modal-ai-edit .cselect-option{border-radius:8px;color:var(--ui-text)}
+.modal.modal-ai-edit .cselect-option-copy strong{font-size:12px}
+.modal.modal-ai-edit .cselect-option:is(:hover,:focus-visible){background:var(--wb-hover)}
+.modal.modal-ai-edit .cselect-option.active{
+  border-color:color-mix(in srgb,var(--ui-action) 45%,transparent);
+  background:var(--wb-selected);
+}
+.modal.modal-ai-edit .cselect-check{background:var(--ui-action);color:var(--ui-on-action)}
+.modal.modal-ai-edit :is(.cselect-trigger,.cselect-option):focus-visible{outline:2px solid var(--ui-focus);outline-offset:-2px}
 .ai-edit-ta{
   min-height:80px;resize:vertical;border-radius:14px !important;
   background:rgba(255,255,255,.04) !important;
@@ -25355,17 +25551,16 @@ button.agent-skill-menu-state{width:100%;border:0;border-radius:8px;background:t
 
 /* Image tools stay attached to the selected node as a viewport-safe control strip. */
 .canvas-tool-panel{
-  position:absolute;z-index:120;width:max-content;max-width:calc(100vw - 24px);
-  display:flex;flex-direction:column;align-items:flex-start;gap:8px;
+  position:absolute;z-index:120;width:max-content;max-width:calc(100% - 24px);
   color:var(--canvas-float-text);pointer-events:none;
-  transform-origin:50% var(--tool-panel-origin-y,100%);
 }
 .ctp-form{
-  position:absolute;right:0;top:calc(100% + 8px);width:300px;max-width:calc(100vw - 24px);max-height:min(62vh,520px);box-sizing:border-box;
-  display:flex;flex-direction:column;gap:8px;overflow-y:auto;overscroll-behavior:contain;padding:12px;
+  position:absolute;left:var(--tool-form-left,100%);top:var(--tool-form-top,0px);width:var(--tool-form-width,300px);max-height:var(--tool-form-max-height,min(62vh,520px));box-sizing:border-box;
+  display:flex;flex-direction:column;gap:8px;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;padding:12px;
   border:1px solid var(--canvas-float-border);border-radius:10px;background:var(--canvas-float-bg);
   backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:var(--canvas-float-shadow);pointer-events:auto;
 }
+.ctp-form > *{flex-shrink:0}
 .infinite-cv.is-canvas-motion .ctp-form{
   backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:0 6px 18px rgba(15,23,42,.16)
 }
@@ -26749,38 +26944,6 @@ strong .ga-inst-pill.is-debug{color:#fbbf24;background:rgba(251,191,36,.12);bord
       }
       .canvas-card.is-prompt.prompt-dd-open{
         z-index:200 !important;
-      }
-      .pc-params-head{display:flex;align-items:center;justify-content:space-between;min-height:30px;padding:0 3px 5px 7px}
-      .pc-params-head strong{font-size:13px;font-weight:700;line-height:1.25;letter-spacing:0;color:#fff}
-      .pc-params-head button{display:grid;place-items:center;width:25px;height:25px;padding:0;border:0;border-radius:6px;background:transparent;color:rgba(255,255,255,.54);font-family:inherit;font-size:18px;font-weight:400;line-height:1;cursor:pointer}
-      .pc-params-head button:hover{background:rgba(255,255,255,.09);color:#fff}
-      .pc-param-group{display:grid;grid-template-columns:46px minmax(0,1fr);align-items:center;gap:8px;min-width:0;padding:8px 5px;border-top:1px solid rgba(255,255,255,.08)}
-      .pc-param-group-model{align-items:start}
-      .pc-param-label{padding-top:1px;color:rgba(255,255,255,.54);font-size:11px;font-weight:600;line-height:28px;white-space:nowrap}
-      .pc-param-options{display:flex;flex-wrap:wrap;align-items:center;gap:5px;min-width:0}
-      .pc-param-options button{min-width:40px;height:28px;padding:0 9px;border:1px solid rgba(255,255,255,.1);border-radius:7px;background:rgba(255,255,255,.055);color:rgba(255,255,255,.78);font-family:inherit;font-size:11px;font-weight:600;line-height:1;letter-spacing:0;cursor:pointer;transition:background .14s ease,border-color .14s ease,color .14s ease}
-      .pc-param-options button:hover{border-color:rgba(255,255,255,.24);background:rgba(255,255,255,.11);color:#fff}
-      .pc-param-options button.on{border-color:rgba(94,144,255,.64);background:rgba(47,98,255,.25);color:#fff}
-      .pc-param-model-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;max-height:126px;overflow-x:hidden;overflow-y:auto;padding-right:2px}
-      .pc-param-model-options button{display:flex;align-items:center;justify-content:flex-start;gap:7px;min-width:0;width:100%;height:32px;padding:0 8px;text-align:left}
-      .pc-param-model-options button img{flex:0 0 17px;width:17px;height:17px;border-radius:5px;object-fit:cover}
-      .pc-param-model-options button span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-      .pc-param-empty,.pc-param-follow{color:rgba(255,255,255,.54);font-size:11px;font-weight:500;line-height:28px}
-      .pc-param-duration{display:grid;grid-template-columns:32px minmax(0,1fr);align-items:center;gap:8px;min-width:0}
-      .pc-param-duration strong{color:#fff;font-size:11px;font-weight:650;text-align:right;font-variant-numeric:tabular-nums}
-      .pc-param-duration .pc-duration-range{width:100%;min-width:0;margin:0}
-      html[data-theme="light"] .pc-params-head strong{color:#172033}
-      html[data-theme="light"] .pc-params-head button{color:#64748b}
-      html[data-theme="light"] .pc-params-head button:hover{background:rgba(15,23,42,.07);color:#172033}
-      html[data-theme="light"] .pc-param-group{border-top-color:rgba(15,23,42,.08)}
-      html[data-theme="light"] .pc-param-label,.light .pc-param-empty,.light .pc-param-follow{color:#7a8798}
-      html[data-theme="light"] .pc-param-options button{border-color:rgba(15,23,42,.1);background:rgba(15,23,42,.045);color:#526072}
-      html[data-theme="light"] .pc-param-options button:hover{border-color:rgba(15,23,42,.2);background:rgba(15,23,42,.08);color:#172033}
-      html[data-theme="light"] .pc-param-options button.on{border-color:rgba(37,99,235,.42);background:rgba(37,99,235,.12);color:#1d4ed8}
-      html[data-theme="light"] .pc-param-duration strong{color:#172033}
-
-      @media (max-width:760px){
-        .pc-param-model-options{grid-template-columns:1fr}
       }
 </style>
 <style src="../styles/lalang-deeix-chat.css"></style>

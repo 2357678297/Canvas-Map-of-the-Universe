@@ -69,18 +69,43 @@ export function createPromptLibrary({ file = DEFAULT_FILE } = {}) {
     };
   }
 
+  function trustedCover(item) {
+    if (!item?.coverUrl) return false;
+    try {
+      const cover = new URL(item.coverUrl);
+      return cover.protocol === 'https:' && !cover.port && !cover.username && !cover.password
+        && !DEFAULT_COVER_EXCLUDE_HOSTS.includes(cover.hostname);
+    } catch { return false; }
+  }
+
+  async function showcase(source, findCached) {
+    const sourceId = typeof source === 'string' ? source.trim() : '';
+    const seen = new Set();
+    const covered = [], textOnly = [];
+    for (const item of load().items) {
+      if ((sourceId && item.sourceId !== sourceId) || !item?.id || seen.has(item.id)
+          || typeof item.title !== 'string' || !item.title.trim()
+          || typeof item.prompt !== 'string' || !item.prompt.trim()) continue;
+      seen.add(item.id);
+      if (trustedCover(item)) covered.push(item);
+      else textOnly.push({ ...item, coverUrl: '' });
+    }
+    const cached = await findCached(covered);
+    const items = [
+      ...covered.filter(item => cached.has(item.id)),
+      ...covered.filter(item => !cached.has(item.id)),
+      ...textOnly,
+    ].slice(0, 36);
+    return { items, local: true };
+  }
+
   async function recommendations(exclude = [], findCached) {
     const previousIds = (Array.isArray(exclude) ? exclude : [exclude])
       .filter(id => typeof id === 'string' && id.length > 0 && id.length <= 200)
       .slice(0, DEFAULT_CARD_COUNT);
     const items = load().items.filter(item => {
-      if (!item?.id || typeof item.title !== 'string' || !item.title.trim()
-          || typeof item.prompt !== 'string' || !item.prompt.trim() || !item.coverUrl) return false;
-      try {
-        const cover = new URL(item.coverUrl);
-        return cover.protocol === 'https:' && !cover.port && !cover.username && !cover.password
-          && !DEFAULT_COVER_EXCLUDE_HOSTS.includes(cover.hostname);
-      } catch { return false; }
+      return item?.id && typeof item.title === 'string' && item.title.trim()
+        && typeof item.prompt === 'string' && item.prompt.trim() && trustedCover(item);
     });
     const cachedIds = await findCached(items);
     const cached = items.filter(item => cachedIds.has(item.id));
@@ -102,6 +127,7 @@ export function createPromptLibrary({ file = DEFAULT_FILE } = {}) {
   return {
     file,
     query,
+    showcase,
     recommendations,
     itemById: id => load().items.find(item => item.id === id) || null,
     /** 数据集里出现过的封面域名，作为代取白名单。 */

@@ -185,6 +185,15 @@ test('guest recommendations are three distinct prompt-library cards and a refres
       const hash = createHash('sha256').update(`${id}\n${coverUrl}`).digest('hex');
       await writeFile(join(cache, `${hash}.png`), png);
     }
+    const showcasePath = '/api/desktop/prompts/showcase';
+    const { items: showcase, local } = await get(showcasePath);
+    assert.equal(local, true);
+    assert.ok(showcase.length <= 36);
+    assert.deepEqual(new Set(showcase.slice(0, all.length).map(item => item.id)), new Set(all.map(item => item.id)));
+    assert.ok(showcase.every(item => item.prompt.trim()));
+    const source = showcase[0].sourceId;
+    const { items: filtered } = await get(showcasePath + '?' + new URLSearchParams({ source }));
+    assert.ok(filtered.length && filtered.every(item => item.sourceId === source));
     const cached = (await get(endpoint)).cards;
     const skipCached = new URLSearchParams(cached.map(card => ['exclude', card.id]));
     const nextCached = (await get(`${endpoint}?${skipCached}`)).cards;
@@ -285,6 +294,8 @@ test('image settings preserve native pixel size and send transparency only for s
       ],
     }, 'PUT');
     const catalog = (await req('/api/models')).models;
+    assert.equal(catalog.find(model => model.id === 'desktop:gpt-image').capabilities.outputs.count.max, 4);
+    assert.equal(catalog.find(model => model.id === 'desktop:basic-image').capabilities.outputs.count.max, 1);
     assert.deepEqual(catalog.find(model => model.id === 'desktop:gpt-image').supportedQualities, ['auto', 'low', 'medium', 'high']);
     assert.ok(catalog.find(model => model.id === 'desktop:gpt-image').capabilities.controls.background.values.includes('transparent'));
     assert.ok(!catalog.find(model => model.id === 'desktop:basic-image').capabilities.controls.background.values.includes('transparent'));

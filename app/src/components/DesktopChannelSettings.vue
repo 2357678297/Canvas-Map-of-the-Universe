@@ -1,6 +1,6 @@
 <script setup>
-import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { desktopAdapters, desktopFeatureLabels, desktopListFormats } from '../../shared/desktop-model-config.js'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { desktopAdapters, desktopModelFeatureLabels, desktopListFormats } from '../../shared/desktop-model-config.js'
 import { builtInCallTemplates, callKinds as kinds } from '../../shared/desktop-call-templates.js'
 import { MODEL_CATALOG } from '../data/modelCatalog.js'
 import { studioRequest } from '../utils/desktopStudio.js'
@@ -21,6 +21,10 @@ const groupDraft = ref(false)
 const showKey = ref(false)
 const modelDraft = ref(null)
 const modelBefore = ref('')
+const audioText = ref('你好，欢迎使用浪浪创意工作台。')
+const audioVoice = ref('alloy')
+const audioPreview = ref('')
+const audioError = ref('')
 const callPickerOpen = ref(false)
 const query = ref('')
 const modelName = ref('')
@@ -59,13 +63,24 @@ const groupDirty = computed(() => groupDraft.value
     groupForm.name !== group.value.name || groupForm.protocol !== group.value.protocol || groupForm.key.trim()
   )))
 const modelDirty = computed(() => Boolean(modelDraft.value && JSON.stringify(modelDraft.value) !== modelBefore.value))
+const audioModel = computed(() => adapter(modelDraft.value?.adapter)?.kind === 'audio')
+const verifyDisabled = computed(() => locked.value || modelDirty.value || groupDirty.value || channelDirty.value
+  || (audioModel.value && (!audioText.value.trim() || !audioVoice.value.trim())))
 const availableNames = computed(() => new Set(models.value.map(row => row.model)))
 
 function readChannel(row) {
   Object.assign(channelForm, { name: row?.name || '', baseUrl: row?.baseUrl || '' })
 }
 
+function clearAudioPreview() {
+  if (audioPreview.value) URL.revokeObjectURL(audioPreview.value)
+  audioPreview.value = audioError.value = ''
+}
+
+onBeforeUnmount(clearAudioPreview)
+
 function closeModel() {
+  clearAudioPreview()
   callPickerOpen.value = false
   modelDraft.value = null
   modelBefore.value = ''
@@ -320,6 +335,7 @@ function addModel(name, label) {
 
 function openModel(row, kind) {
   if (locked.value || (modelDirty.value && !window.confirm('放弃当前模型未保存的修改？'))) return
+  clearAudioPreview()
   const copy = { ...row, capabilities: [...row.capabilities] }
   modelDraft.value = copy
   modelBefore.value = JSON.stringify(copy)
@@ -338,6 +354,7 @@ function applyCallMethod(entry) {
   if (!row || !entry) return
   callPickerOpen.value = false
   if ((row.callScriptId || row.adapter) === entry.id) return
+  clearAudioPreview()
   row.adapter = entry.baseAdapter
   if (entry.source === 'custom') row.callScriptId = entry.id
   else delete row.callScriptId
@@ -357,10 +374,28 @@ function saveModel() {
 }
 
 function verifyModel(row) {
+  if (verifyDisabled.value) return
   return perform('verify', async () => {
+    if (audioModel.value) {
+      clearAudioPreview()
+      try {
+        const clip = await studioRequest(`connections/${groupId.value}/audio-preview`, 'POST', {
+          modelId: row.id, text: audioText.value, voice: audioVoice.value,
+        }, { responseType: 'blob' })
+        audioPreview.value = URL.createObjectURL(clip)
+      } catch (cause) {
+        audioError.value = cause.message
+      }
+      return
+    }
     const result = await studioRequest(`connections/${groupId.value}/probe`, 'POST', { modelId: row.id })
     notice.value = `已从服务端确认模型 ${result.model}。`
   })
+}
+
+function onAudioPlaybackError() {
+  clearAudioPreview()
+  audioError.value = '工作台无法播放这段音频。请检查上游返回的格式。'
 }
 
 function toggleAll() {
@@ -472,7 +507,7 @@ function removeModels(rows) {
                 <button type="button" class="model-title" :title="row.model" :aria-expanded="modelDraft?.id === row.id" :aria-label="`配置模型 ${row.model}`" @click="modelDraft?.id === row.id && !modelDirty ? closeModel() : openModel(row)"><DesktopSettingsIcon name="model" /><strong>{{ row.model }}</strong></button>
                 <button type="button" class="model-adapter" :title="`接口类型 · ${methodName(row)}`" :aria-expanded="modelDraft?.id === row.id" @click="openModel(row)"><span>{{ methodName(row) }}</span><i aria-hidden="true"></i></button>
                 <div class="model-kinds" aria-label="模型类别">
-                  <button v-for="(label, kind) in kinds" :key="kind" type="button" :aria-label="`${row.model} · ${label}`" :aria-pressed="adapter(row.adapter)?.kind === kind" :title="kind === 'audio' ? '桌面版暂未接入音频生成协议' : `设为${label}模型`" :disabled="kind === 'audio' || locked" @click="openModel(row, kind)">{{ label }}</button>
+                  <button v-for="(label, kind) in kinds" :key="kind" type="button" :aria-label="`${row.model} · ${label}`" :aria-pressed="adapter(row.adapter)?.kind === kind" :title="`设为${label}模型`" :disabled="locked" @click="openModel(row, kind)">{{ label }}</button>
                 </div>
                 <button class="action danger remove-model" type="button" :aria-label="`移除模型 ${row.model}`" :disabled="locked" @click="removeModels([row])"><DesktopSettingsIcon name="bin" />移除</button>
               </div>
@@ -486,12 +521,18 @@ function removeModels(rows) {
                   </button>
                 </div>
                 <fieldset class="model-caps"><legend>可用功能</legend>
-                  <label v-for="feature in adapter(modelDraft.adapter).capabilities" :key="feature"><input v-model="modelDraft.capabilities" type="checkbox" :disabled="locked" :value="feature" />{{ desktopFeatureLabels[feature] }}</label>
+                  <label v-for="feature in adapter(modelDraft.adapter).capabilities" :key="feature"><input v-model="modelDraft.capabilities" type="checkbox" :disabled="locked" :value="feature" />{{ desktopModelFeatureLabels[feature] }}</label>
                   <button v-if="modelDraft.capabilities.length < adapter(modelDraft.adapter).capabilities.length" class="select-model-features" type="button" :disabled="locked" @click="selectAllModelFeatures">全选</button>
                   <label v-if="modelDraft.capabilities.includes('agent')"><input v-model="modelDraft.tools" type="checkbox" :disabled="locked" />Agent 工具调用</label>
                 </fieldset>
+                <div v-if="audioModel && !modelDirty" class="audio-preview-fields">
+                  <label>试听文本<textarea v-model="audioText" maxlength="4096" rows="2" :disabled="locked" /></label>
+                  <label>音色<input v-model.trim="audioVoice" maxlength="100" :disabled="locked" @keydown.enter.prevent /></label>
+                  <p v-if="audioError" class="audio-preview-error" role="alert">{{ audioError }}</p>
+                  <audio v-if="audioPreview" :src="audioPreview" controls preload="metadata" aria-label="试听音频" @error="onAudioPlaybackError" />
+                </div>
                 <div class="model-config-actions">
-                  <button class="action verify-model" type="button" :disabled="locked || modelDirty || groupDirty || channelDirty" @click="verifyModel(row)">{{ pending === 'verify' ? '验证中…' : '验证模型' }}</button>
+                  <button class="action verify-model" type="button" :disabled="verifyDisabled" @click="verifyModel(row)">{{ pending === 'verify' ? '验证中…' : audioModel ? '验证并试听' : '验证模型' }}</button>
                   <button class="action" type="button" :disabled="locked" @click="closeModel">取消</button>
                   <button class="action filled" type="submit" :disabled="locked">保存模型</button>
                 </div>
@@ -588,6 +629,11 @@ function removeModels(rows) {
 .model-caps label { display:flex; align-items:center; }
 .channels-layout .select-model-features { margin-inline-start:2px; padding:2px 6px; border:0; border-radius:4px; background:transparent; color:var(--muted); font-size:12px; }
 .channels-layout .select-model-features:hover:not(:disabled) { color:var(--ink); background:var(--field-hover); }
+.audio-preview-fields { grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,144px); gap:10px; align-items:start; }
+.audio-preview-fields textarea { width:100%; min-width:0; min-height:54px; resize:vertical; box-sizing:border-box; border:1px solid var(--line); border-radius:10px; padding:7px 11px; background:var(--field); color:var(--ink); font:inherit; }
+.audio-preview-fields textarea:focus { border-color:var(--accent); }
+.audio-preview-fields audio { grid-column:1/-1; width:min(100%,420px); height:44px; }
+.audio-preview-error { grid-column:1/-1; margin:0; color:var(--danger); font-size:12px; overflow-wrap:anywhere; }
 .model-config-actions { grid-column:1/-1; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px; }
 .verify-model { margin-inline-end:auto; }
 .found-head,.found-models li { display:flex; justify-content:space-between; align-items:center; gap:8px; }

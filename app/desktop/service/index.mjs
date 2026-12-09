@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { join, resolve } from 'node:path';
 import { createCanvasProjectRoutes } from '../../server/routes/canvas-projects.js';
 import { createCanvasProjectService } from '../../server/services/canvas-project-service.js';
+import { desktopAudioFeature } from '../../shared/desktop-model-config.js';
 import { createDesktopPlatform } from '../platform/platform.mjs';
 import { createSyncRouter } from '../platform/sync.mjs';
 import { createAssetsRouter, dataMedia } from './assets.js';
@@ -173,6 +174,10 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, cards: await prompts.recommendations(req.query.exclude, covers.cachedIds) });
   });
+  app.get('/api/desktop/prompts/showcase', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await prompts.showcase(req.query.source, covers.cachedIds));
+  });
   // 提示词库：本机 JSON（与站上同源），离线可用
   app.get('/api/desktop/prompts', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -203,6 +208,17 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
     const model = connection?.models.find(row => row.id === req.body?.modelId);
     if (!model) throw error('请保存后选择要探测的模型', 'DESKTOP_MODEL_CONFIG_INVALID', 400);
     res.json({ ok: true, ...await upstream.probe({ connection: connectionForModel(connection, model), model }) });
+  });
+  app.post('/api/desktop/connections/:id/audio-preview', async (req, res) => {
+    const selection = models.savedModel(req.params.id, req.body?.modelId);
+    if (!selection.model.capabilities.includes(desktopAudioFeature)) {
+      throw error('当前模型未配置音频协议。', 'DESKTOP_AUDIO_MODEL_REQUIRED', 400);
+    }
+    const disconnected = new AbortController();
+    res.once('close', () => disconnected.abort());
+    const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(90_000)]);
+    const audio = await upstream.previewAudio(selection, req.body, signal);
+    res.set('Cache-Control', 'no-store').type(audio.mime).send(audio.bytes);
   });
   app.put('/api/desktop/routes/:feature', (req, res) => res.json({ ok: true, route: models.saveRoute(req.params.feature, req.body || {}) }));
   app.get(['/api/models', '/api/models/available', '/api/models/recommend'], async (req, res) => {

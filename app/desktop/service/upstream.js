@@ -10,8 +10,10 @@ import { LOOPBACK } from './models.js';
 import { dataMedia, mediaId } from './assets.js';
 import { downloadRemoteMedia, resolveRemoteMediaUrl } from './media-proxy.js';
 import { invokeModelScript, scriptMediaResult, scriptOptions, scriptPrompt } from './call-script-broker.js';
+import { generateAudioPreview } from './audio-adapters.js';
 import { generateExtraImage, isExtraImageAdapter } from './extra-image-adapters.js';
 import { desktopError } from './store.js';
+import { isExtraVideoAdapter, runExtraVideo, videoReferences, videoResultAuthScheme, videoTaskId } from './video-adapters.js';
 
 const remoteError = () => desktopError('上游请求失败，请检查服务地址及网络', 'DESKTOP_UPSTREAM_CONNECTION', 502);
 const isData = value => /^data:/i.test(String(value || ''));
@@ -35,11 +37,11 @@ export function createUpstream({ assets, credentials, store }) {
     const key = useKey ? await getKey(selection) : '';
     const headers = key && (protocol === 'gemini' ? { 'x-goog-api-key': key }
       : protocol === 'anthropic' ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
-        : { Authorization: `Bearer ${key}` });
+        : { Authorization: `${videoResultAuthScheme(selection.model?.adapter)} ${key}` });
     return downloadRemoteMedia(url.href, { baseUrl, headers, signal, kind });
   }
 
-  async function readMedia(input, signal) {
+  async function readMedia(input, signal, kind) {
     const row = typeof input === 'object' && input !== null ? input : { url: input };
     const id = mediaId(row.assetId || row.id || row.imageId || row.url || row.ossUrl || row.originalUrl);
     if (id) {
@@ -52,7 +54,7 @@ export function createUpstream({ assets, credentials, store }) {
     const value = row.originalUrl || row.url || row.ossUrl || row.dataUrl || row.base64 || row.data;
     if (isData(value) || row.base64 || row.data) return { ...dataMedia(value, row.mime || 'image/png'), name: row.name };
     if (!/^https:\/\//i.test(String(value || ''))) throw desktopError('请先将参考素材保存到资产库');
-    return { ...await download(value, undefined, signal), name: row.name };
+    return { ...await download(value, undefined, signal, false, kind), name: row.name };
   }
 
   async function inputImages(input, signal) {
@@ -112,7 +114,7 @@ export function createUpstream({ assets, credentials, store }) {
 
   function modelConfig(selection) {
     const { connection, model } = selection;
-    const binding = { model: model.model, endpointMode: model.adapter };
+    const binding = { model: model.model, endpointMode: model.adapter === 'agnes-chat' ? 'chat_completions' : model.adapter };
     return { baseUrl: connection.baseUrl, protocol: connection.protocol, agent: binding,
       image: { ...binding, generationPath: '/v1/images/generations', editPath: '/v1/images/edits' },
       video: { ...binding, createPath: '/v1/videos', statusPath: '/v1/videos/{task_id}', contentPath: '/v1/videos/{task_id}/content' } };
@@ -120,7 +122,7 @@ export function createUpstream({ assets, credentials, store }) {
 
   async function agentBuiltin(selection, messages, { signal, onEvent, tools = [] } = {}) {
     const config = modelConfig(selection);
-    const request = buildCustomAgentRequest(config, await getKey(selection), messages, { tools });
+    const request = buildCustomAgentRequest(config, await getKey(selection), messages, { tools, messagesMaxTokens: 16_384 });
     if (!tools.length) delete request.body.tools;
     for (const header of ['Authorization', 'x-api-key', 'x-goog-api-key']) {
       if (['', 'Bearer '].includes(request.headers[header])) delete request.headers[header];
@@ -165,11 +167,17 @@ export function createUpstream({ assets, credentials, store }) {
 
   async function generate(task, signal) {
     const { selection, parameters, kind, prompt, feature } = task;
-    const imageUrls = await inputImages(task.references, signal);
+    const extraVideo = kind === 'video' && isExtraVideoAdapter(selection.model.adapter);
+    const refs = kind === 'video' ? videoReferences(task) : null;
+    const legacyInputs = refs ? [refs.firstFrame, ...refs.images].filter(Boolean) : task.references;
+    if (refs && !extraVideo && (refs.lastFrame || refs.videos.length || refs.audios.length)) {
+      throw desktopError('当前视频协议仅支持图片参考');
+    }
+    const imageUrls = extraVideo ? [] : await inputImages(legacyInputs, signal);
     if (!selection.callScript) return generateBuiltin(task, signal, imageUrls);
     let nativeResult;
     const received = new Set();
-    const result = await invokeModelScript(selection, { capability: kind, feature, prompt, images: imageUrls, options: parameters }, {
+    const result = await invokeModelScript(selection, { capability: kind, feature, prompt, images: imageUrls, options: parameters, ...(extraVideo ? { references: refs } : {}) }, {
       request: requestFor, getKey, signal, received,
       native: async (overrides, requestSignal) => {
         nativeResult = await generateBuiltin({ ...task,
@@ -190,6 +198,9 @@ export function createUpstream({ assets, credentials, store }) {
     const config = modelConfig(selection);
     const key = await getKey(selection);
     const model = selection.model;
+    if (kind === 'video' && isExtraVideoAdapter(model.adapter)) {
+      return runExtraVideo(task, { request: (url, options) => requestFor(selection, url, options), key, readMedia, signal });
+    }
     if (kind === 'image' && isExtraImageAdapter(model.adapter)) {
       return generateExtraImage(model.adapter, {
         model: model.model, prompt, parameters, imageUrls,
@@ -255,7 +266,15 @@ export function createUpstream({ assets, credentials, store }) {
     const request = buildCustomMediaRequest({ kind, prompt, parameters: { ...parameters, imageUrls }, snapshot: { config } }, key);
     if (!key) delete request.headers.Authorization;
     const response = await requestFor(selection, request.url, { method: 'POST', headers: request.headers, body: request.body, signal });
-    return parseCustomMediaResult(JSON.parse(await limitedResponse(response, 128 * 1024 * 1024)), kind);
+    const result = parseCustomMediaResult(JSON.parse(await limitedResponse(response, 128 * 1024 * 1024)), kind);
+    if (kind === 'video') {
+      if (result.urls.length) return { ...result, authorize: true };
+      const id = videoTaskId(result.upstreamTaskId);
+      if (result.status === 'completed') {
+        return { ...result, urls: [joinCustomApiUrl(config.baseUrl, config.video.contentPath, { task_id: id })], authorize: true };
+      }
+    }
+    return result;
   }
 
   async function poll(task, signal) {
@@ -278,6 +297,9 @@ export function createUpstream({ assets, credentials, store }) {
     const { selection, upstreamTaskId } = task;
     const config = modelConfig(selection);
     const key = await getKey(selection);
+    if (isExtraVideoAdapter(selection.model.adapter)) {
+      return runExtraVideo(task, { request: (url, options) => requestFor(selection, url, options), key, readMedia, signal }, true);
+    }
     if (selection.model.adapter === 'gemini-video') {
       const path = joinCustomApiUrl(config.baseUrl, `/v1beta/${upstreamTaskId}`);
       const result = JSON.parse(await limitedResponse(await requestFor(selection, path, { headers: { 'x-goog-api-key': key }, signal }), 1024 * 1024));
@@ -287,12 +309,13 @@ export function createUpstream({ assets, credentials, store }) {
       if (!urls.length) throw desktopError('Gemini 未返回视频文件', 'DESKTOP_VIDEO_MISSING', 502);
       return { status: 'completed', urls, authorize: true };
     }
-    const url = joinCustomApiUrl(config.baseUrl, config.video.statusPath, { task_id: upstreamTaskId });
+    const id = videoTaskId(upstreamTaskId);
+    const url = joinCustomApiUrl(config.baseUrl, config.video.statusPath, { task_id: id });
     const result = parseCustomMediaResult(JSON.parse(await limitedResponse(await requestFor(selection, url, { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal }), 1024 * 1024)), 'video');
     if (result.status === 'completed' && !result.urls.length) {
-      result.urls = [joinCustomApiUrl(config.baseUrl, config.video.contentPath, { task_id: upstreamTaskId })];
-      result.authorize = true;
+      result.urls = [joinCustomApiUrl(config.baseUrl, config.video.contentPath, { task_id: id })];
     }
+    if (result.status === 'completed') result.authorize = true;
     return result;
   }
 
@@ -314,5 +337,8 @@ export function createUpstream({ assets, credentials, store }) {
     await limitedResponse(response, 4 * 1024 * 1024);
     return { model: model.model, verification: 'catalog' };
   }
-  return { generate, poll, agent, probe, discover, download, inputImages, platformInput, readMedia };
+  const previewAudio = (selection, input, signal) => generateAudioPreview(selection, input, {
+    request: requestFor, getKey, download, signal,
+  });
+  return { generate, poll, agent, probe, discover, download, inputImages, platformInput, readMedia, previewAudio };
 }

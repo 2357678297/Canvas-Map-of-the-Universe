@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>图片水印 — 工具箱</title>
+<style>
+:root {
+  --bg: #1c1c1e; --surface: rgba(44,44,46,.8); --surface-solid: #2c2c2e;
+  --border: rgba(255,255,255,.1); --text: #f5f5f7;
+  --text-secondary: rgba(255,255,255,.45); --accent: #6c5ce7;
+  --accent-glow: rgba(108,92,231,.15); --radius: 16px; --radius-sm: 10px;
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans SC', sans-serif;
+  background: var(--bg); color: var(--text); min-height: 100vh;
+}
+.top-nav {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 16px 32px; border-bottom: 1px solid var(--border);
+  background: rgba(28,28,30,.8); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  position: sticky; top: 0; z-index: 10;
+}
+.top-nav .back-link { color: var(--text-secondary); text-decoration: none; font-size: 14px; display: flex; align-items: center; gap: 6px; transition: color .2s; }
+.top-nav .back-link:hover { color: var(--accent); }
+.nav-icon { width: 22px; height: 22px; vertical-align: middle; margin-right: 6px; color: var(--accent); }
+.nav-icon svg { width: 100%; height: 100%; }
+.in-iframe .top-nav { display: none; }
+.in-iframe .container { padding-top: 24px; }
+.container { max-width: 800px; margin: 0 auto; padding: 32px 24px 60px; }
+.page-hero { margin-bottom: 32px; }
+.page-hero h1 { font-size: 28px; font-weight: 800; letter-spacing: -.5px; }
+.page-hero h1 span { color: var(--accent); }
+.page-hero p { font-size: 14px; color: var(--text-secondary); margin-top: 6px; }
+.glass-card {
+  background: var(--surface); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--border); border-radius: var(--radius); padding: 28px 24px; margin-bottom: 20px;
+}
+.upload-area {
+  border: 2px dashed var(--border); border-radius: var(--radius-sm); padding: 40px 24px;
+  text-align: center; cursor: pointer; transition: all .3s; position: relative;
+}
+.upload-area:hover, .upload-area.dragover { border-color: var(--accent); background: var(--accent-glow); }
+.upload-area .icon { font-size: 48px; margin-bottom: 12px; }
+.upload-area .hint { color: var(--text-secondary); font-size: 14px; }
+.upload-area input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.ico-svg { display: inline-block; width: 1em; height: 1em; vertical-align: middle; color: inherit; }
+.ico-svg svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ico-svg-lg { font-size: 48px; }
+.ico-svg-sm { font-size: 16px; margin-right: 4px; }
+.preview-area { display: none; margin-top: 20px; }
+.preview-area.active { display: block; }
+.preview-box .img-wrap {
+  background: rgba(0,0,0,.3); border-radius: var(--radius-sm); overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  min-height: 200px; border: 1px solid var(--border);
+}
+.preview-box .img-wrap img { max-width: 100%; max-height: 400px; display: block; }
+.controls { margin-top: 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.control-group { margin-bottom: 0; }
+.control-group.full { grid-column: 1 / -1; }
+.control-group label { display: flex; justify-content: space-between; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+.control-group label .val { color: var(--accent); }
+input[type=range] { width: 100%; height: 6px; -webkit-appearance: none; appearance: none; background: var(--surface-solid); border-radius: 3px; outline: none; }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; background: var(--accent); border-radius: 50%; cursor: pointer; box-shadow: 0 2px 8px rgba(108,92,231,.4); }
+select, input[type=text], input[type=number] {
+  width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface-solid); color: var(--text); font-size: 14px; outline: none; transition: border .2s;
+}
+select:focus, input:focus { border-color: var(--accent); }
+.btn-row { display: flex; gap: 12px; margin-top: 20px; grid-column: 1 / -1; }
+.btn { flex: 1; padding: 14px 24px; border: none; border-radius: var(--radius-sm); font-size: 15px; font-weight: 600; cursor: pointer; transition: all .3s; }
+.btn-primary { background: var(--accent); color: #fff; box-shadow: 0 4px 16px rgba(108,92,231,.3); }
+.btn-primary:hover { transform: translateY(-2px); box-shadow: 0 6px 24px rgba(108,92,231,.4); }
+.btn-primary:disabled { opacity: .4; cursor: not-allowed; transform: none; }
+.btn-secondary { background: var(--surface-solid); color: var(--text); border: 1px solid var(--border); }
+.btn-secondary:hover { background: #3a3a3c; }
+.page-footer { margin-top: 40px; text-align: center; font-size: 13px; color: var(--text-secondary); opacity: .6; border-top: 1px solid var(--border); padding-top: 24px; }
+.watermark-upload { border: 1px dashed var(--border); border-radius: var(--radius-sm); padding: 20px; text-align: center; cursor: pointer; position: relative; transition: border .3s; }
+.watermark-upload:hover { border-color: var(--accent); }
+.watermark-upload input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.watermark-preview { max-width: 80px; max-height: 80px; display: none; margin: 8px auto 0; border-radius: 6px; }
+@media (max-width: 640px) {
+  .top-nav { padding: 12px 16px; }
+  .container { padding: 20px 16px 40px; }
+  .page-hero h1 { font-size: 22px; }
+  .controls { grid-template-columns: 1fr; }
+  .btn-row { flex-direction: column; }
+}
+</style>
+<script>if(window.top!==window.self)document.documentElement.classList.add('in-iframe')</script>
+</head>
+<body>
+<nav class="top-nav">
+  <span style="font-size:16px;font-weight:700;display:flex;align-items:center;"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5S12 3 12 3s-4 4.5-6 6.5S5 15 5 15a7 7 0 0 0 7 7z"/></svg></span> 图片水印</span>
+  <a class="back-link" href="/toolbox/">← 返回工具箱</a>
+</nav>
+<div class="container">
+  <div class="page-hero">
+    <h1><span>图片水印</span></h1>
+    <p>为图片添加图片水印，支持位置、大小、透明度自定义</p>
+  </div>
+  <div class="glass-card">
+    <div class="upload-area" id="uploadArea">
+      <div class="icon ico-svg ico-svg-lg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></div>
+      <div class="hint">点击或拖拽上传背景图片</div>
+      <input type="file" accept="image/*" id="fileInput">
+    </div>
+    <div class="preview-area" id="previewArea">
+      <div class="preview-box">
+        <div class="img-wrap"><img id="resultPreview" alt="预览结果"></div>
+      </div>
+    </div>
+    <div class="controls" id="controlsArea">
+      <div class="control-group full">
+        <label>水印图片</label>
+        <div class="watermark-upload" id="wmUpload">
+          <span style="font-size:13px;">点击上传水印图片</span>
+          <input type="file" accept="image/*" id="wmFileInput">
+          <img class="watermark-preview" id="wmPreview" alt="水印预览">
+        </div>
+      </div>
+      <div class="control-group">
+        <label>位置</label>
+        <select id="position">
+          <option value="center">居中</option>
+          <option value="top-left">左上</option>
+          <option value="top-right" selected>右上</option>
+          <option value="bottom-left">左下</option>
+          <option value="bottom-right">右下</option>
+          <option value="tile">平铺</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label>水印大小 <span class="val" id="wmSizeDisplay">20%</span></label>
+        <input type="range" id="wmSize" min="5" max="80" value="20">
+      </div>
+      <div class="control-group">
+        <label>透明度 <span class="val" id="opacityDisplay">80%</span></label>
+        <input type="range" id="opacity" min="5" max="100" value="80">
+      </div>
+      <div class="control-group">
+        <label>边距 <span class="val" id="marginDisplay">20px</span></label>
+        <input type="range" id="margin" min="0" max="100" value="20">
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary" id="downloadBtn" disabled><span class="ico-svg" style="font-size:18px;vertical-align:middle;margin-right:4px;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span> 下载带水印图片</button>
+      </div>
+    </div>
+  </div>
+  <div class="page-footer">AI电商设计平台 · 工具箱 · 所有操作均在浏览器本地完成</div>
+</div>
+<script>
+const fileInput = document.getElementById('fileInput');
+const uploadArea = document.getElementById('uploadArea');
+const wmFileInput = document.getElementById('wmFileInput');
+const wmUpload = document.getElementById('wmUpload');
+const wmPreview = document.getElementById('wmPreview');
+const resultPreview = document.getElementById('resultPreview');
+const previewArea = document.getElementById('previewArea');
+const downloadBtn = document.getElementById('downloadBtn');
+const position = document.getElementById('position');
+const wmSize = document.getElementById('wmSize');
+const wmSizeDisplay = document.getElementById('wmSizeDisplay');
+const opacity = document.getElementById('opacity');
+const opacityDisplay = document.getElementById('opacityDisplay');
+const margin = document.getElementById('margin');
+const marginDisplay = document.getElementById('marginDisplay');
+
+let bgImage = null;
+let wmImage = null;
+let bgFile = null;
+
+uploadArea.addEventListener('dragover', e => { e.preventDefault(); uploadArea.classList.add('dragover'); });
+uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('dragover'));
+uploadArea.addEventListener('drop', e => { e.preventDefault(); uploadArea.classList.remove('dragover'); if(e.dataTransfer.files.length) loadBg(e.dataTransfer.files[0]); });
+fileInput.addEventListener('change', e => { if(e.target.files.length) loadBg(e.target.files[0]); });
+
+wmUpload.addEventListener('dragover', e => { e.preventDefault(); wmUpload.style.borderColor = 'var(--accent)'; });
+wmUpload.addEventListener('dragleave', () => wmUpload.style.borderColor = '');
+wmUpload.addEventListener('drop', e => { e.preventDefault(); if(e.dataTransfer.files.length) loadWm(e.dataTransfer.files[0]); });
+wmFileInput.addEventListener('change', e => { if(e.target.files.length) loadWm(e.target.files[0]); });
+
+function loadBg(file) {
+  bgFile = file;
+  const reader = new FileReader();
+  reader.onload = e => {
+    bgImage = new Image();
+    bgImage.onload = () => { if(wmImage) render(); };
+    bgImage.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function loadWm(file) {
+  const reader = new FileReader();
+  reader.onload = e => {
+    wmImage = new Image();
+    wmImage.onload = () => {
+      wmPreview.src = e.target.result;
+      wmPreview.style.display = 'block';
+      if(bgImage) render();
+    };
+    wmImage.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+[position, wmSize, opacity, margin].forEach(el => {
+  el.addEventListener('input', () => {
+    wmSizeDisplay.textContent = wmSize.value + '%';
+    opacityDisplay.textContent = opacity.value + '%';
+    marginDisplay.textContent = margin.value + 'px';
+    if(bgImage && wmImage) render();
+  });
+  el.addEventListener('change', () => { if(bgImage && wmImage) render(); });
+});
+
+function render() {
+  if(!bgImage || !wmImage) return;
+  
+  const canvas = document.createElement('canvas');
+  canvas.width = bgImage.naturalWidth;
+  canvas.height = bgImage.naturalHeight;
+  const ctx = canvas.getContext('2d');
+  
+  // Draw background
+  ctx.drawImage(bgImage, 0, 0);
+  
+  // Calculate watermark dimensions
+  const wmScale = parseInt(wmSize.value) / 100;
+  const marginPx = parseInt(margin.value);
+  let wmW = bgImage.naturalWidth * wmScale;
+  let wmH = wmW * (wmImage.naturalHeight / wmImage.naturalWidth);
+  if(wmH > bgImage.naturalHeight * 0.8) {
+    wmH = bgImage.naturalHeight * 0.8;
+    wmW = wmH * (wmImage.naturalWidth / wmImage.naturalHeight);
+  }
+  
+  ctx.globalAlpha = parseInt(opacity.value) / 100;
+  const pos = position.value;
+  
+  if(pos === 'tile') {
+    const tileW = Math.max(wmW, 100);
+    const tileH = Math.max(wmH, 100);
+    for(let y = 0; y < bgImage.naturalHeight; y += tileH + marginPx) {
+      for(let x = 0; x < bgImage.naturalWidth; x += tileW + marginPx) {
+        ctx.drawImage(wmImage, x, y, wmW, wmH);
+      }
+    }
+  } else {
+    let x, y;
+    switch(pos) {
+      case 'top-left': x = marginPx; y = marginPx; break;
+      case 'top-right': x = bgImage.naturalWidth - wmW - marginPx; y = marginPx; break;
+      case 'bottom-left': x = marginPx; y = bgImage.naturalHeight - wmH - marginPx; break;
+      case 'bottom-right': x = bgImage.naturalWidth - wmW - marginPx; y = bgImage.naturalHeight - wmH - marginPx; break;
+      default: x = (bgImage.naturalWidth - wmW) / 2; y = (bgImage.naturalHeight - wmH) / 2;
+    }
+    ctx.drawImage(wmImage, x, y, wmW, wmH);
+  }
+  
+  ctx.globalAlpha = 1;
+  resultPreview.src = canvas.toDataURL('image/png');
+  previewArea.classList.add('active');
+  downloadBtn.disabled = false;
+  
+  // Store canvas for download
+  window._resultCanvas = canvas;
+}
+
+downloadBtn.addEventListener('click', () => {
+  if(!window._resultCanvas) return;
+  const name = (bgFile ? bgFile.name.replace(/\.[^.]+$/, '') : 'image') + '_watermarked.png';
+  window._resultCanvas.toBlob(blob => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }, 'image/png');
+});
+</script>
+</body>
+</html>

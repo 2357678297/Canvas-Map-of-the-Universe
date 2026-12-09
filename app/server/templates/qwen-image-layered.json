@@ -1,0 +1,26 @@
+{
+  "id": "qwen-image-layered",
+  "label": "Qwen 图层分解",
+  "method": "POST",
+  "contentType": "multipart/form-data",
+  "headers": {
+    "Authorization": "Bearer {apiKey}"
+  },
+  "body": {
+    "model": "Qwen-Image-Layered",
+    "image": "{imageFile}",
+    "layers": "{layers}",
+    "num_inference_steps": "{steps}",
+    "true_cfg_scale": "{cfgScale}",
+    "negative_prompt": "{negativePrompt}",
+    "seed": "{seed}"
+  },
+  "defaults": {
+    "layers": 4,
+    "steps": 20,
+    "cfgScale": 4,
+    "negativePrompt": "",
+    "seed": 0
+  },
+  "parser": "data.images"
+}

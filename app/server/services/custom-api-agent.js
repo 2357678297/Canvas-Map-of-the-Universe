@@ -27,7 +27,7 @@ function geminiParts(content) {
   });
 }
 
-export function buildCustomAgentRequest(config, apiKey, messages, { stream = true, tools = toolDefinitions } = {}) {
+export function buildCustomAgentRequest(config, apiKey, messages, { stream = true, tools = toolDefinitions, messagesMaxTokens = 8192 } = {}) {
   const model = config.agent.model;
   const url = joinCustomApiUrl(config.baseUrl, customApiEndpointPath(config, 'agent'), { model });
   const headers = { 'Content-Type': 'application/json' };
@@ -36,7 +36,7 @@ export function buildCustomAgentRequest(config, apiKey, messages, { stream = tru
   let body;
   if (config.protocol === 'anthropic') {
     headers['x-api-key'] = apiKey; headers['anthropic-version'] = '2023-06-01';
-    body = { model, system, max_tokens: 8192, stream, messages: turns.map(message => {
+    body = { model, system, max_tokens: messagesMaxTokens, stream, messages: turns.map(message => {
       if (message.role === 'tool') return { role: 'user', content: [{ type: 'tool_result', tool_use_id: message.tool_call_id, content: textOf(message.content) }] };
       const content = anthropicContent(message.content);
       for (const call of message.tool_calls || []) content.push({ type: 'tool_use', id: call.id, name: call.function.name, input: JSON.parse(call.function.arguments || '{}') });

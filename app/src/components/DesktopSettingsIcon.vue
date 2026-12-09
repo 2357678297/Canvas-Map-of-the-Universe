@@ -2,7 +2,7 @@
 defineProps({ name: String })
 const paths = {
   channel: 'M3 6h10m4 0h4M3 12h4m4 0h10M3 18h12m4 0h2M13 4v4M7 10v4M15 16v4',
-  agent: 'M12 2v4M9 6h6m-9 4h12v9H6zM3 12v5m18-5v5M9 14h.02m5.98 0h.02M10 17h4',
+  route: 'M4 9h6v6H4zM16 3h4v4h-4zM16 17h4v4h-4zM10 12h3m0 0V5h3m-3 7v7h3',
   plugin: 'M9 3v3H5v4a2.5 2.5 0 1 0 0 5v4h4v-1a3 3 0 1 1 6 0v1h4v-4h1a3 3 0 0 0 0-6h-1V6h-4V3z',
   palette: 'M12 21a9 9 0 1 1 9-9c0 2-2 3-4 3h-2a2 2 0 0 0-2 2c1 1 1 4-1 4Zm-5-9h.02M9 7h.02M15 7h.02M18 11h.02',
   server: 'M5 3h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 10h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2Zm2-6h.02M7 17h.02',

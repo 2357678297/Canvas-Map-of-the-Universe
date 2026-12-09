@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { dataMedia, mediaId } from './assets.js';
 import { readRemoteMediaResponse } from './media-proxy.js';
 import { desktopError } from './store.js';
+import { desktopVideoProfile } from './video-profiles.js';
 
 const active = new Set(['submitting', 'processing']);
 const keyPattern = /^[A-Za-z0-9_-]{1,160}$/;
@@ -18,14 +19,22 @@ export function referenceInputs(body) {
 function videoInputs(body) {
   const direct = array(body.imageUrls);
   const references = array(body.referenceImageUrls);
-  const extras = [...new Set([...references, ...direct])];
-  return { references: extras, videoReferences: array(body.referenceVideoUrls), generatedFromReference: extras.length > 1 || body.feature === 'reference-to-video' };
+  let firstFrame = body.firstFrame || null;
+  const lastFrame = body.lastFrame || null;
+  const extras = [...new Set([...references, ...direct])].filter(item => item !== firstFrame && item !== lastFrame);
+  if (lastFrame && !firstFrame && extras.length === 1) firstFrame = extras.shift();
+  const videoReferences = array(body.referenceVideoUrls);
+  const audioReferences = array(body.referenceAudioUrls);
+  if (extras.length + Number(Boolean(firstFrame)) + Number(Boolean(lastFrame)) + videoReferences.length + audioReferences.length > 20) throw desktopError('参考素材最多 20 项');
+  return { references: extras, videoReferences, audioReferences, firstFrame, lastFrame };
 }
 
 function classify(kind, body) {
   if (kind === 'video') {
-    const { references, videoReferences, generatedFromReference } = videoInputs(body);
-    return { feature: generatedFromReference || videoReferences.length ? 'reference-to-video' : references.length ? 'image-to-video' : 'text-to-video', references, videoReferences };
+    const inputs = videoInputs(body);
+    const hasFrames = inputs.firstFrame || inputs.lastFrame;
+    const usesReferences = inputs.videoReferences.length || inputs.audioReferences.length || inputs.references.length > (hasFrames ? 0 : 1) || body.feature === 'reference-to-video';
+    return { ...inputs, feature: usesReferences ? 'reference-to-video' : hasFrames || inputs.references.length ? 'image-to-video' : 'text-to-video' };
   }
   const references = referenceInputs(body);
   const selectionInput = body.editSelection || body.selection || body.annotations;
@@ -38,16 +47,21 @@ function classify(kind, body) {
 
 function parametersFor(task, values = {}) {
   const video = task.kind === 'video';
-  const ratio = String(values.ratio || values.aspectRatio || values.aspect_ratio || task.parameters?.ratio || (video ? '16:9' : '1:1'));
-  const resolution = String(values.resolution || task.parameters?.resolution || (video ? '720p' : '1K'));
+  const isCustomVideo = video && task.selection?.source === 'custom';
+  const defaults = isCustomVideo ? desktopVideoProfile(task.selection.model).outputs : {};
+  const ratio = String(values.ratio || values.aspectRatio || values.aspect_ratio || task.parameters?.ratio || defaults.ratio?.default || (video ? '16:9' : '1:1'));
+  const rawResolution = String(values.resolution || task.parameters?.resolution || defaults.resolution?.default || (video ? '720p' : '1K'));
+  const resolution = video ? rawResolution.toLowerCase().replace(/^[24]k$/, value => value.toUpperCase()) : rawResolution;
   const count = Number(values.count ?? values.n ?? task.parameters?.count ?? 1);
-  const duration = Number(values.duration ?? task.parameters?.duration ?? 8);
+  const duration = Number(values.duration ?? task.parameters?.duration ?? defaults.duration?.default ?? 8);
   const quality = String(values.quality || task.parameters?.quality || '');
   const background = !video ? (values.background ?? task.parameters?.background) : undefined;
-  if (!/^(?:\d{1,2}:\d{1,2}|auto|adaptive)$/.test(ratio) || !/^(?:1K|2K|4K|480p|720p|1080p)$/.test(resolution)) throw desktopError('比例或分辨率无效');
+  const resolutionPattern = video ? /^(?:2K|4K|360p|480p|512p|540p|720p|768p|1080p)$/ : /^(?:1K|2K|4K|480p|720p|1080p)$/;
+  if (!/^(?:\d{1,2}:\d{1,2}|auto|adaptive)$/.test(ratio) || !resolutionPattern.test(resolution)) throw desktopError('比例或分辨率无效');
   if (!Number.isInteger(count) || count < 1 || count > 4 || (video && count !== 1)) throw desktopError('生成数量无效');
   if (video && (!Number.isInteger(duration) || duration < 1 || duration > 30)) throw desktopError('视频时长无效');
-  return { ratio, resolution, count, duration, ...(['auto', 'low', 'medium', 'high'].includes(quality) ? { quality } : {}), ...(['auto', 'opaque', 'transparent'].includes(background) ? { background } : {}) };
+  const generateAudio = values.generateAudio ?? task.parameters?.generateAudio;
+  return { ratio, resolution, count, duration, ...(video && typeof generateAudio === 'boolean' ? { generateAudio } : {}), ...(['auto', 'low', 'medium', 'high'].includes(quality) ? { quality } : {}), ...(['auto', 'opaque', 'transparent'].includes(background) ? { background } : {}) };
 }
 
 async function cloudJson(response) {
@@ -96,11 +110,10 @@ export function createTaskService({ store, assets, models, upstream, platform, r
     if (keyed && get(keyed)) return get(keyed);
     const operation = classify(kind, body);
     const route = await models.select(operation.feature, body.modelId);
-    if (route.source === 'custom' && operation.videoReferences.length) throw desktopError('当前自有视频模板仅接受图片参考');
     const platformAccount = route.source === 'platform' ? route.accountId || await account() : '';
     if (route.source === 'platform' && !platformAccount) throw desktopError('请先连接平台账号', 'PLATFORM_LOGIN_REQUIRED', 401);
     const id = keyed || randomUUID();
-    const task = { ...operation, id, kind: kind === 'edit' ? 'image' : kind, entry: kind, prompt: promptText(body.prompt), selection: route, platformAccount, status: 'confirmation_required', createdAt: Date.now(), parameters: parametersFor({ kind }, body), original: route.source === 'platform' ? body : undefined };
+    const task = { ...operation, id, kind: kind === 'edit' ? 'image' : kind, entry: kind, prompt: promptText(body.prompt), selection: route, platformAccount, status: 'confirmation_required', createdAt: Date.now(), parameters: parametersFor({ kind, selection: route }, body), original: route.source === 'platform' ? body : undefined };
     return store.once('task', keyed, id, () => store.write('task', id, task)).value || requireTask(id);
   }
   function edit(id, body) {
@@ -271,7 +284,7 @@ export function createTaskService({ store, assets, models, upstream, platform, r
       } catch (error) {
         const current = requireTask(id);
         if (stopping || !active.has(current.status)) return current;
-        const terminal = ['CUSTOM_API_GENERATION_FAILED', 'DESKTOP_VIDEO_FAILED', 'DESKTOP_PLATFORM_GENERATION'].includes(error?.code);
+        const terminal = ['CUSTOM_API_GENERATION_FAILED', 'DESKTOP_VIDEO_FAILED', 'DESKTOP_VIDEO_ID', 'DESKTOP_PLATFORM_GENERATION'].includes(error?.code);
         return terminal ? update(current, { status: 'failed', error: errorFields(error) }) : update(current, { pollError: errorFields(error).message });
       } finally { polls.delete(id); controllers.delete(id); }
     })();

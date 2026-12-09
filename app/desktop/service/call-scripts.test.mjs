@@ -16,6 +16,19 @@ const defaultIds = ['openai-images', 'openai-chat', 'openai-responses-image', 'g
 const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'skyblue' } }).png().toBuffer();
 const base64 = png.toString('base64');
 const image = `data:image/png;base64,${base64}`;
+const sample = Buffer.alloc(44 + 8000 * 2);
+sample.write('RIFF', 0);
+sample.writeUInt32LE(sample.length - 8, 4);
+sample.write('WAVEfmt ', 8);
+sample.writeUInt32LE(16, 16);
+sample.writeUInt16LE(1, 20);
+sample.writeUInt16LE(1, 22);
+sample.writeUInt32LE(8000, 24);
+sample.writeUInt32LE(16000, 28);
+sample.writeUInt16LE(2, 32);
+sample.writeUInt16LE(16, 34);
+sample.write('data', 36);
+sample.writeUInt32LE(sample.length - 44, 40);
 const secret = 'fixture-owned-group-key';
 const token = 'local-call-scripts-integration-session';
 const platform = { status: async () => ({ connected: false }) };
@@ -33,6 +46,17 @@ async function setup(t) {
     const multipart = String(req.headers['content-type']).startsWith('multipart/');
     const body = raw && !multipart ? JSON.parse(raw) : {};
     calls.push({ url: req.url, authorization: req.headers.authorization, googleKey: req.headers['x-goog-api-key'], body });
+    if (req.url === '/v1/audio/speech' || req.url === '/sample.wav') {
+      res.setHeader('content-type', 'audio/x-wav');
+      return res.end(sample);
+    }
+    if (req.url === '/v1/chat/completions' && body.audio) {
+      const content = body.model === 'chat-audio-link' ? '[试听](/sample.wav)' : '普通文字回复';
+      const message = body.model === 'chat-audio-base64' ? { audio: { data: sample.toString('base64') } }
+        : body.model === 'chat-audio-image' ? { audio: { data: base64 } } : { content };
+      res.setHeader('content-type', 'application/json');
+      return res.end(JSON.stringify({ choices: [{ message }] }));
+    }
     const result = req.url === '/v1/responses' ? { output: [{ type: 'image_generation_call', result: base64 }] }
       : req.url === '/v1/chat/completions' ? { choices: [{ message: { content: body.model === 'chat-test' ? '文本结果' : image } }] }
       : req.url.startsWith('/v1beta/models/') ? { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: base64 } }] } }] }
@@ -184,4 +208,60 @@ test('call script clones persist and execute with the chosen channel; backups re
   const restarted = await start(dir);
   await generate('custom-after-restart', model.id, {}, 'completed', restarted.request);
   assert.equal(calls.at(-1).body.prompt, '生成测试图片');
+});
+
+test('audio templates synthesize playable bytes through the configured Key group and survive script export and import', async t => {
+  const { calls, request, saveModels, service } = await setup(t);
+  const [speech, chat] = builtInCallTemplates.filter(row => row.kind === 'audio');
+  assert.deepEqual([speech.name, chat.name], ['Speech 协议音频', 'Chat Completions 协议音频']);
+  const script = {
+    ...speech, name: '音频自定义',
+    code: 'async function main(p) { return p.utils.runBuiltin({ prompt: p.prompt + "。", options: { voice: "nova" } }); }',
+  };
+  await request('/api/desktop/call-scripts/script_speech', script, 'PUT');
+  const exportDoc = await request('/api/desktop/call-scripts/export?id=script_speech');
+  const imported = await request('/api/desktop/call-scripts/import', exportDoc);
+  const importedId = imported.scripts.find(row => row.id !== 'script_speech').id;
+  const models = [
+    { id: 'speech', model: 'tts-fixture', adapter: speech.id },
+    { id: 'audio-script', model: 'tts-script-fixture', adapter: speech.id, callScriptId: importedId },
+    ...['base64', 'link', 'empty', 'image'].map(mode => ({ id: mode, model: `chat-audio-${mode}`, adapter: chat.id })),
+    { id: 'chat-text', model: 'chat-test', adapter: 'chat_completions' },
+  ];
+  const { connection } = await saveModels(models);
+  assert.deepEqual(connection.models[0].capabilities, ['text-to-audio']);
+  assert.deepEqual((await request('/api/models')).models.map(row => row.id), ['desktop:chat-text']);
+  function preview(modelId, overrides = {}, group = 'test-group') {
+    return fetch(`${service.origin}/api/desktop/connections/${group}/audio-preview`, {
+      method: 'POST', headers: { 'x-walangx-desktop-session': token, 'content-type': 'application/json' },
+      body: JSON.stringify({ modelId, text: '请朗读这句话', voice: 'alloy', ...overrides }),
+    });
+  }
+  for (const modelId of ['speech', 'audio-script', 'base64', 'link']) {
+    const result = await preview(modelId);
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get('content-type'), 'audio/wav');
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(Buffer.from(await result.arrayBuffer()), sample);
+  }
+  assert.deepEqual(calls.map(row => row.url), ['/v1/audio/speech', '/v1/audio/speech', '/v1/chat/completions', '/v1/chat/completions', '/sample.wav']);
+  assert.ok(calls.every(row => row.authorization === `Bearer ${secret}`));
+  assert.deepEqual(calls[0].body, { model: 'tts-fixture', input: '请朗读这句话', voice: 'alloy', response_format: 'wav' });
+  assert.equal(calls[1].body.input, '请朗读这句话。');
+  assert.equal(calls[1].body.voice, 'nova');
+  assert.deepEqual(calls[2].body.audio, { voice: 'alloy', format: 'wav' });
+  assert.deepEqual(calls[2].body.modalities, ['text', 'audio']);
+  assert.equal(calls[2].body.messages[0].content, '请朗读这句话');
+
+  for (const result of [await preview('speech', { text: '  ' }), await preview('speech', {}, 'other-group'), await preview('chat-text')]) {
+    assert.equal(result.status, 400);
+    await result.json();
+  }
+  assert.equal(calls.length, 5);
+  const missing = await preview('empty');
+  assert.equal(missing.status, 502);
+  assert.equal((await missing.json()).code, 'DESKTOP_AUDIO_MISSING');
+  const wrongFormat = await preview('image');
+  assert.equal(wrongFormat.status, 415);
+  assert.equal((await wrongFormat.json()).code, 'DESKTOP_MEDIA_TYPE');
 });

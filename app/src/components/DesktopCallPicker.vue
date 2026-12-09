@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { builtInCallTemplates, callKinds } from '../../shared/desktop-call-templates.js'
 import { studioRequest } from '../utils/desktopStudio.js'
 import DesktopCallScriptEditor from './DesktopCallScriptEditor.vue'
@@ -8,6 +8,7 @@ import DesktopSettingsIcon from './DesktopSettingsIcon.vue'
 const props = defineProps({ kind: String, activeId: String, modelName: String, theme: String })
 const emit = defineEmits(['select', 'close', 'changed'])
 const dialog = ref(null)
+const list = ref(null)
 const search = ref(null)
 const kind = ref(props.kind || 'image')
 const source = ref('all')
@@ -19,20 +20,24 @@ const error = ref('')
 const editorError = ref('')
 const notice = ref('')
 const sourceTabs = { all: '全部', builtin: '内置', plugin: '插件', custom: '自定义' }
+const titleFor = row => row.displayName || row.name
+const descriptionFor = row => row.displayDescription || row.description
 const visibleScripts = computed(() => {
   const keywords = query.value.trim().toLowerCase()
   return [...builtInCallTemplates, ...library.value.scripts].filter(row => (
     row.kind === kind.value
     && (source.value === 'all' || row.source === source.value)
     && (row.id === props.activeId || !library.value.hidden.includes(row.id))
-    && `${row.name}\n${row.description}`.toLowerCase().includes(keywords)
+    && [titleFor(row), descriptionFor(row), row.name, row.description].join('\n').toLowerCase().includes(keywords)
   ))
+})
+watch([kind, source, query], () => {
+  if (list.value) list.value.scrollTop = 0
 })
 const sixImageCards = computed(() => visibleScripts.value.length === 6 && visibleScripts.value.every(row => row.kind === 'image' && row.source === 'builtin'))
 const hiddenScripts = computed(() => builtInCallTemplates.filter(row => row.kind === kind.value && library.value.hidden.includes(row.id)))
 const emptyText = computed(() => {
   if (query.value.trim()) return '没有匹配的调用方式。'
-  if (kind.value === 'audio') return '当前版本还没有音频调用方式。'
   if (source.value === 'plugin') return '没有提供此类调用方式的插件。'
   if (source.value === 'custom') return '还没有此类自定义脚本。'
   return '没有可用的调用方式。'
@@ -75,9 +80,9 @@ function pick(entry) {
 function edit(entry, copy = false) {
   if (busy.value) return
   const id = copy ? `script_${crypto.randomUUID()}` : entry.id
-  const name = copy ? `${entry.name.slice(0, 114)}（自定义）` : entry.name
+  const name = copy ? `${titleFor(entry).slice(0, 114)}（自定义）` : entry.name
   editorError.value = ''
-  editing.value = { ...entry, id, name, inUse: !copy && library.value.inUse.includes(id) }
+  editing.value = { ...entry, id, name, description: descriptionFor(entry), inUse: !copy && library.value.inUse.includes(id) }
 }
 
 function add() {
@@ -106,7 +111,7 @@ function save(draft) {
 function remove(entry) {
   if (busy.value) return
   const builtin = entry.source === 'builtin'
-  if (!window.confirm(builtin ? `从选择窗隐藏「${entry.name}」？` : `删除调用脚本「${entry.name}」？`)) return
+  if (!window.confirm(builtin ? `从选择窗隐藏「${titleFor(entry)}」？` : `删除调用脚本「${titleFor(entry)}」？`)) return
   return perform(async () => {
     await studioRequest(`call-scripts/${entry.id}`, 'DELETE')
     await refresh()
@@ -179,31 +184,31 @@ onBeforeUnmount(() => { if (dialog.value?.open) dialog.value.close() })
           </div>
           <label class="call-search"><DesktopSettingsIcon name="search" /><input ref="search" v-model="query" type="search" aria-label="搜索调用方式或说明" placeholder="搜索调用方式或说明" /></label>
         </div>
-        <div class="call-list">
+        <div ref="list" class="call-list">
           <p v-if="error" class="call-error" role="alert">{{ error }}</p>
           <div v-if="visibleScripts.length" class="call-grid" :class="{ 'call-grid-image': sixImageCards }">
             <article v-for="entry in visibleScripts" :key="entry.id" class="call-card" :data-script-id="entry.id" :class="{ current: entry.id === activeId }">
-              <button type="button" class="call-card-pick" :aria-label="`使用 ${entry.name}`" :aria-pressed="entry.id === activeId" :disabled="busy" @click="pick(entry)">
+              <button type="button" class="call-card-pick" :aria-label="`使用 ${titleFor(entry)}`" :aria-pressed="entry.id === activeId" :disabled="busy" @click="pick(entry)">
                 <span class="call-card-title">
                   <img v-if="entry.icon === 'openai' || entry.icon === 'gemini'" :class="entry.icon" :src="`/model-icons/${entry.icon === 'openai' ? 'openai.png' : 'gemini.svg'}`" alt="" />
                   <DesktopSettingsIcon v-else :class="['call-brand', entry.icon]" :name="entry.icon === 'agnes' || entry.icon === 'grok' ? entry.icon : 'code'" />
-                  <span><strong>{{ entry.name }}</strong><small>{{ callKinds[entry.kind] }} · {{ sourceTabs[entry.source] }}</small></span>
+                  <span><strong>{{ titleFor(entry) }}</strong><small>{{ callKinds[entry.kind] }} · {{ sourceTabs[entry.source] }}</small></span>
                 </span>
-                <span class="call-card-description">{{ entry.description }}</span>
+                <span class="call-card-description">{{ descriptionFor(entry) }}</span>
               </button>
               <footer class="call-card-actions">
                 <span v-if="entry.id === activeId" class="call-card-current"><DesktopSettingsIcon name="check" />当前使用</span>
-                <button type="button" :disabled="busy" :aria-label="`${entry.source === 'custom' ? '修改' : '另存修改'} ${entry.name}`" @click="edit(entry, entry.source !== 'custom')"><DesktopSettingsIcon name="edit" />{{ entry.source === 'custom' ? '修改' : '另存修改' }}</button>
-                <button class="icon-button" type="button" :disabled="busy" :aria-label="`导出 ${entry.name}`" title="导出脚本" @click="exportBundle(entry.id)"><DesktopSettingsIcon name="export" /></button>
-                <button class="icon-button" type="button" :disabled="busy || entry.id === activeId || library.inUse.includes(entry.id)" :aria-label="`${entry.source === 'builtin' ? '隐藏' : '删除'} ${entry.name}`" :title="library.inUse.includes(entry.id) || entry.id === activeId ? '有模型正在使用' : entry.source === 'builtin' ? '隐藏模板' : '删除脚本'" @click="remove(entry)"><DesktopSettingsIcon name="bin" /></button>
+                <button type="button" :disabled="busy" :aria-label="`${entry.source === 'custom' ? '修改' : '另存修改'} ${titleFor(entry)}`" @click="edit(entry, entry.source !== 'custom')"><DesktopSettingsIcon name="edit" />{{ entry.source === 'custom' ? '修改' : '另存修改' }}</button>
+                <button class="icon-button" type="button" :disabled="busy" :aria-label="`导出 ${titleFor(entry)}`" title="导出脚本" @click="exportBundle(entry.id)"><DesktopSettingsIcon name="export" /></button>
+                <button class="icon-button" type="button" :disabled="busy || entry.id === activeId || library.inUse.includes(entry.id)" :aria-label="`${entry.source === 'builtin' ? '隐藏' : '删除'} ${titleFor(entry)}`" :title="library.inUse.includes(entry.id) || entry.id === activeId ? '有模型正在使用' : entry.source === 'builtin' ? '隐藏模板' : '删除脚本'" @click="remove(entry)"><DesktopSettingsIcon name="bin" /></button>
               </footer>
             </article>
           </div>
           <p v-else class="call-empty">{{ emptyText }}</p>
-          <button type="button" class="call-add" :disabled="busy || kind === 'audio'" @click="add"><DesktopSettingsIcon name="plus" />新增脚本</button>
+          <button type="button" class="call-add" :disabled="busy" @click="add"><DesktopSettingsIcon name="plus" />新增脚本</button>
           <details v-if="hiddenScripts.length && source !== 'custom' && source !== 'plugin'" class="call-restore">
             <summary>已隐藏的内置模板</summary>
-            <button v-for="entry in hiddenScripts" :key="entry.id" type="button" :disabled="busy" @click="restore(entry)">恢复 {{ entry.name }}</button>
+            <button v-for="entry in hiddenScripts" :key="entry.id" type="button" :disabled="busy" @click="restore(entry)">恢复 {{ titleFor(entry) }}</button>
           </details>
         </div>
         <footer class="call-picker-footer">

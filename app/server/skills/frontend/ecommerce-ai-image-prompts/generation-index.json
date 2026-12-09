@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "skill": "ecommerce-ai-image-prompts",
+  "baseRules": ["common.truthful-copy", "common.aigc-defects"],
+  "indexes": {
+    "mode.text_to_image": ["mode.text-to-image"],
+    "mode.image_to_image": ["mode.image-to-image"],
+    "platform.amazon": ["platform.amazon"],
+    "platform.temu": ["platform.temu"],
+    "platform.tiktok_shop": ["platform.tiktok-shop"],
+    "platform.shopee": ["platform.shopee"],
+    "platform.shopify": ["platform.shopify"],
+    "platform.taobao": ["platform.taobao"],
+    "risk.sexual_anatomy": ["risk.sexual-anatomy"]
+  },
+  "decisions": {
+    "allow": "submit",
+    "rewrite": "submit_sanitized",
+    "block": "stop_before_provider",
+    "need_input": "ask_user"
+  }
+}

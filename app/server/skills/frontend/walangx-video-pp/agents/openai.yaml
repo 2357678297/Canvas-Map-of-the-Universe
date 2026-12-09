@@ -1,0 +1,4 @@
+interface:
+  display_name: "walangx-video-pp"
+  short_description: "分析视频并输出完整脚本、分镜和影视级生成提示词"
+  default_prompt: "使用 $walangx-video-pp 分析这条视频：先给出逐镜头证据与完整脚本，再输出优化版脚本、视觉圣经和可直接执行的逐镜头 AI 视频提示词。"

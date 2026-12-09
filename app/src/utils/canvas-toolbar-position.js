@@ -49,6 +49,39 @@ export function resolveCanvasToolbarPosition({
   return { left, top, placement }
 }
 
+export function resolveCanvasToolFormPosition({ viewportWidth, viewportHeight, anchorRect, toolbarRect, formHeight }) {
+  const edge = 12
+  const gap = 16
+  const right = Math.max(edge + 1, viewportWidth - edge)
+  const bottom = Math.max(edge + 1, viewportHeight - edge)
+  const width = Math.min(300, right - edge)
+  const maxHeight = Math.max(1, Math.min(520, Math.floor(viewportHeight * 0.62), bottom - edge))
+  const height = Math.min(formHeight || maxHeight, maxHeight)
+  const clamp = (value, min, max) => Math.min(Math.max(value, min), max)
+  const top = clamp(toolbarRect.top, edge, bottom - height)
+  const rightX = Math.max(edge, Math.max(anchorRect.right, toolbarRect.right) + gap)
+  const leftX = Math.min(right - width, Math.min(anchorRect.left, toolbarRect.left) - gap - width)
+  if (rightX + width <= right) return { left: rightX, top, width, maxHeight }
+  if (leftX >= edge) return { left: leftX, top, width, maxHeight }
+
+  // A wide image can leave no room on either side. Use a scrollable slot
+  // outside the image if possible, otherwise keep at least the toolbar clear.
+  const left = clamp(toolbarRect.right - width, edge, right - width)
+  function verticalSlot(above, below) {
+    const aboveEnd = clamp(above - gap, edge, bottom)
+    const belowStart = clamp(below + gap, edge, bottom)
+    const aboveRoom = aboveEnd - edge
+    const belowRoom = bottom - belowStart
+    return belowRoom >= height || belowRoom >= aboveRoom
+      ? { top: belowStart, room: belowRoom }
+      : { top: aboveEnd - Math.min(height, aboveRoom), room: aboveRoom }
+  }
+  let slot = verticalSlot(Math.min(anchorRect.top, toolbarRect.top), Math.max(anchorRect.bottom, toolbarRect.bottom))
+  if (slot.room < Math.min(120, height)) slot = verticalSlot(toolbarRect.top, toolbarRect.bottom)
+  if (!slot.room) return { left, top, width, maxHeight }
+  return { left, top: slot.top, width, maxHeight: Math.min(maxHeight, slot.room) }
+}
+
 export function canvasWorldRectToViewportRect(worldRect, camera = {}, viewportWidth = 1, viewportHeight = 1) {
   const scale = Math.max(0.01, Number(camera?.scale) || 1)
   const x = Number(camera?.x) || 0

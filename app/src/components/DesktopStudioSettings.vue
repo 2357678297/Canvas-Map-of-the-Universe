@@ -16,7 +16,7 @@ const props = defineProps({
 const emit = defineEmits(['close', 'changed', 'project-changed', 'platform-status', 'theme', 'appearance', 'toggle-plugin', 'prompt-source', 'open-prompts'])
 
 const tabs = [
-  ['channels', '渠道', 'channel'], ['plugins', '插件', 'plugin'],
+  ['channels', '渠道', 'channel'], ['routes', '功能路由', 'route'], ['plugins', '插件', 'plugin'],
   ['appearance', '外观', 'palette'], ['platform', '对象存储', 'server'], ['system', '偏好设置', 'sliders'],
   ['prompts', '提示词来源', 'prompts'], ['storage', '本地存储', 'disk'],
 ]
@@ -27,7 +27,6 @@ const closeBehaviorOptions = [
 ]
 const featureOptions = Object.entries(desktopFeatureLabels).map(([value, label]) => ({ value, label }))
 const section = ref('channels')
-const channelPage = ref('models')
 const dialog = ref(null)
 const channelEditor = ref(null)
 const busy = ref(false)
@@ -215,15 +214,6 @@ async function selectTab(tab) {
   }
 }
 
-async function selectChannelPage(page) {
-  if (channelPage.value === page || busy.value) return
-  if (channelPage.value === 'models' && await channelEditor.value?.saveGroup() === false) return
-  if (section.value !== 'channels' || channelPage.value === page) return
-  channelPage.value = page
-  notice.value = ''
-  error.value = ''
-}
-
 async function loadPromptSources() {
   promptSources.value = (await studioRequest('prompts?pageSize=1')).sources || []
 }
@@ -309,14 +299,10 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
           </div>
         </aside>
         <section class="studio-settings-body" :class="{ 'studio-channel-page': section === 'channels' }" :aria-busy="busy" :key="'body'">
-          <div v-if="section === 'channels'" class="studio-channel-nav" role="group" aria-label="渠道配置">
-            <button type="button" :aria-pressed="channelPage === 'models'" :disabled="busy" @click="selectChannelPage('models')">渠道与模型</button>
-            <button type="button" :aria-pressed="channelPage === 'routes'" :disabled="busy" @click="selectChannelPage('routes')">功能路由</button>
-          </div>
           <p v-if="error" class="studio-feedback studio-error" role="alert">{{ error }}</p>
           <p v-else-if="notice" class="studio-feedback" role="status">{{ notice }}</p>
-          <DesktopChannelSettings v-show="section === 'channels' && channelPage === 'models'" ref="channelEditor" :busy="busy" :channels="connectionState.channels" :connections="connectionState.connections" :call-script-names="connectionState.callScriptNames" :theme="theme" @refresh="refreshModels" @group-saved="updateSavedGroup" @scripts-changed="updateScriptNames" />
-          <div v-if="section === 'channels' && channelPage === 'routes'" class="studio-route-page">
+          <DesktopChannelSettings v-show="section === 'channels'" ref="channelEditor" :busy="busy" :channels="connectionState.channels" :connections="connectionState.connections" :call-script-names="connectionState.callScriptNames" :theme="theme" @refresh="refreshModels" @group-saved="updateSavedGroup" @scripts-changed="updateScriptNames" />
+          <template v-if="section === 'routes'">
             <form aria-label="功能路由" @submit.prevent="saveRoute">
               <fieldset class="studio-fieldset">
                 <legend>功能</legend>
@@ -329,7 +315,7 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
               <fieldset class="studio-fieldset studio-checklist">
                 <legend>候选模型</legend>
                 <label v-for="row in routeOptions" :key="rowKey(row)"><input v-model="selected" type="checkbox" :value="rowKey(row)" />{{ row.label }}</label>
-                <p v-if="!routeOptions.length">请先在「渠道与模型」中添加支持此功能的模型。</p>
+                <p v-if="!routeOptions.length">请先在「渠道」中添加支持此功能的模型。</p>
               </fieldset>
               <fieldset class="studio-fieldset">
                 <legend>默认模型</legend>
@@ -341,7 +327,7 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
               </fieldset>
               <button class="studio-primary" type="submit" :disabled="busy || !routeOptions.length">保存路由</button>
             </form>
-          </div>
+          </template>
           <template v-else-if="section === 'plugins'">
             <h3>画布插件</h3>
             <p>选择显示在图片工具菜单中的本地插件。</p>
@@ -458,21 +444,6 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
 .studio-settings-body { min-width:0; min-height:0; overflow:auto; padding:22px; }
 .studio-channel-page { display:flex; flex-direction:column; padding:0; overflow:hidden; }
 .studio-channel-page > :deep(.channels-layout) { flex:1; height:auto; }
-.studio-channel-nav {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--line-soft);
-}
-.studio-channel-nav button { font-size: 13px; }
-.studio-route-page {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 18px 22px 22px;
-}
 .studio-settings ::-webkit-scrollbar { width:10px; height:10px; }
 .studio-settings ::-webkit-scrollbar-thumb { background:rgba(143,141,156,.48); border:3px solid transparent; background-clip:content-box; border-radius:999px; }
 .studio-settings-body h3 { margin:20px 0 10px; font-size:15px; font-weight:650; }

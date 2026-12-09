@@ -4,6 +4,7 @@ import { OPENAI_FIXED_IMAGE_SIZES, supportsDesktopGptImageControls } from '../..
 import { desktopError } from './store.js';
 import { desktopAdapters as ADAPTERS, desktopFeatureLabels, desktopListFormats } from '../../shared/desktop-model-config.js';
 import { createCallScriptLibrary } from './call-scripts.js';
+import { desktopVideoProfile } from './video-profiles.js';
 
 export const FEATURES = Object.keys(desktopFeatureLabels);
 export { ADAPTERS };
@@ -106,21 +107,25 @@ function customCatalog(connection, model) {
   const imageQuality = gptImageControls || ['grok-image', 'openai-responses-image'].includes(model.adapter);
   const supportedQualities = model.adapter === 'grok-image' ? ['auto', 'low', 'medium'] : ['auto', 'low', 'medium', 'high'];
   const imageOutputs = model.adapter === 'openai-images'
-    ? { ratio: { enabled: true, type: 'enum', values: ['auto', ...Object.keys(OPENAI_FIXED_IMAGE_SIZES)], default: '1:1' }, resolution: { enabled: true, type: 'enum', values: ['1K'], default: '1K' } }
-    : ['gemini-image', 'openai-responses-image'].includes(model.adapter) ? { count: { enabled: true, type: 'number', min: 1, max: 1, default: 1 } } : {};
+    ? {
+        ratio: { enabled: true, type: 'enum', values: ['auto', ...Object.keys(OPENAI_FIXED_IMAGE_SIZES)], default: '1:1' },
+        resolution: { enabled: true, type: 'enum', values: ['1K'], default: '1K' },
+        ...(gptImageControls ? { count: { enabled: true, type: 'number', min: 1, max: 4, step: 1, default: 1 } } : {}),
+      }
+    : {};
+  const videoProfile = video ? desktopVideoProfile(model) : null;
   const capabilitySpec = normalizeCapabilitySpec({ family, templateId: `generic.${family}`, operations: [...new Set(operations)], inputs: {
     referenceImages: { enabled: allowsReference, type: 'media-list', min: 0, max: allowsReference ? maxReferences : 0, roles: ['reference_image', 'edit-image'] },
     referenceVideos: { enabled: false, type: 'media-list', min: 0, max: 0 },
     mask: { enabled: enabled.includes('masked-edit'), type: 'media', mimeTypes: ['image/png'] },
-  }, ...(video ? { outputs: {
-    ratio: { enabled: true, type: 'enum', values: ['16:9', '9:16'], default: '16:9' },
-    resolution: { enabled: true, type: 'enum', values: model.adapter === 'openai-videos' ? ['720p'] : ['720p', '1080p'], default: '720p' },
-    duration: { enabled: true, type: 'number', min: 4, max: model.adapter === 'openai-videos' ? 12 : 8, options: model.adapter === 'openai-videos' ? [4, 8, 12] : [4, 6, 8], default: 8 },
-  }, controls: { generateAudio: { enabled: false, type: 'boolean', default: false } } } : { outputs: imageOutputs, ...(imageQuality ? { controls: {
+    ...videoProfile?.inputs,
+  }, ...(videoProfile ? { outputs: videoProfile.outputs, controls: videoProfile.controls } : { outputs: imageOutputs, ...(imageQuality ? { controls: {
     quality: { enabled: true, type: 'enum', values: supportedQualities, default: 'auto' },
     ...(gptImageControls ? { background: { enabled: true, type: 'enum', values: ['auto', 'transparent', 'opaque'], default: 'auto' } } : {}),
   } } : {}) }) });
-  return { id: desktop, modelId: desktop, role: video ? 'video-generate' : image ? 'generate' : family, label: model.label, name: model.label, source: 'custom', active: true, available: true, visible: true, allowed: true, tierAllowed: true, adapterId: model.adapter, protocol: connection.protocol, desktopFeatures: enabled, supportsRefs: allowsReference, supportsMask: enabled.includes('masked-edit'), maxReferenceImages: capabilitySpec.inputs.referenceImages.max, capabilities: capabilitySpec, capabilitySpec, ...(imageQuality ? { supportedQualities, defaultQuality: 'auto' } : {}) };
+  return { id: desktop, modelId: desktop, role: video ? 'video-generate' : image ? 'generate' : family, label: model.label, name: model.label, source: 'custom', active: true, available: true, visible: true, allowed: true, tierAllowed: true, adapterId: model.adapter, protocol: connection.protocol, desktopFeatures: enabled, supportsRefs: allowsReference, supportsMask: enabled.includes('masked-edit'), maxReferenceImages: capabilitySpec.inputs.referenceImages.max, capabilities: capabilitySpec, capabilitySpec,
+    ...(videoProfile?.bindings ? { desktopVideoBindings: true, publicVideoReferences: videoProfile.publicReferences } : {}),
+    ...(imageQuality ? { supportedQualities, defaultQuality: 'auto' } : {}) };
 }
 
 const functionFeatures = { 'image-edit': 'image-to-image', 'image-local-edit': 'masked-edit', 'image-compose': 'image-compose', 'media-description': 'vision', 'video-generate': 'text-to-video' };
@@ -379,6 +384,18 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
     const selected = saved?.default && filter(saved.default) ? saved.default : selection;
     return { candidates, selected, cloud };
   }
+  function bindCallScript(selection) {
+    const { model, connection } = selection;
+    const callScript = model.callScriptId ? scriptLibrary.get(model.callScriptId) : null;
+    if (model.callScriptId && !callScript) throw invalid('模型的调用脚本已丢失，请重新选择调用方式。');
+    return { ...selection, connection: { ...connection, models: undefined }, ...(callScript ? { callScript } : {}) };
+  }
+  function savedModel(connectionId, modelId) {
+    const connection = get(connectionId);
+    const model = connection?.models.find(row => row.id === modelId);
+    if (!model) throw invalid('请先保存要验证的模型。');
+    return bindCallScript({ model, connection: connectionForModel(connection, model) });
+  }
   async function select(feature, requested) {
     if (!FEATURES.includes(feature)) throw invalid('未知的功能路由');
     const { candidates, selected, cloud } = await eligible(feature);
@@ -393,13 +410,12 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
     if (option.source === 'platform') return { ...option, accountId: cloud.accountId };
     const match = modelRows().find(({ model }) => model.id === option.modelId);
     if (!match) throw invalid('自有模型已移除');
-    const callScript = match.model.callScriptId ? scriptLibrary.get(match.model.callScriptId) : null;
-    if (match.model.callScriptId && !callScript) throw invalid('模型的调用脚本已丢失，请重新选择调用方式。');
-    return { ...option, ...match, modelId: option.modelId, connection: { ...match.connection, models: undefined }, ...(callScript ? { callScript } : {}) };
+    return bindCallScript({ ...option, ...match });
   }
   async function catalog() {
     const cloud = await getPlatformCatalog();
-    const custom = modelRows().map(({ connection, model }) => customCatalog(connection, model));
+    const custom = modelRows().filter(({ model }) => ADAPTERS[model.adapter]?.kind !== 'audio')
+      .map(({ connection, model }) => customCatalog(connection, model));
     const { selected } = await eligible('text-to-image');
     const platform = (cloud.models || []).map(row => ({ ...row, source: 'platform', desktopFeatures: FEATURES.filter(feature => platformSupports(row, feature, cloud.routes)) }));
     return { ...cloud, models: [...custom, ...platform], defaultModelId: selected ? optionId(selected) : '' };
@@ -424,5 +440,5 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
     remove: id => change(() => scriptLibrary.remove(id)),
     import: document => change(() => scriptLibrary.importDocument(document)),
   };
-  return { settings, get, save, remove, saveChannel, removeChannel, exportChannels, importChannels, callScripts, saveRoute, select, catalog, functionRoutes, normalizedConnection, clearUnusedCredentials: () => change(clearUnusedCredentials) };
+  return { settings, get, save, remove, saveChannel, removeChannel, exportChannels, importChannels, callScripts, saveRoute, select, savedModel, catalog, functionRoutes, normalizedConnection, clearUnusedCredentials: () => change(clearUnusedCredentials) };
 }

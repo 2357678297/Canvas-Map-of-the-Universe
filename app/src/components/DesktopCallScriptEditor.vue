@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { builtInCallTemplates, callKinds, callScriptHelp, maxCallScriptChars } from '../../shared/desktop-call-templates.js'
+import { audioCallScriptHelp, builtInCallTemplates, callKinds, callScriptHelp, maxCallScriptChars } from '../../shared/desktop-call-templates.js'
 import DesktopSettingsIcon from './DesktopSettingsIcon.vue'
 
 const props = defineProps({ item: { type: Object, required: true }, busy: Boolean, error: String, theme: String })
@@ -57,7 +57,8 @@ function syncScroll() {
 }
 
 async function copyInstructions() {
-  const text = `${callScriptHelp}\n\n当前适用类型：${callKinds[kind.value]}\n当前调用说明：${description.value}\n\n${code.value}`
+  const help = kind.value === 'audio' ? audioCallScriptHelp : callScriptHelp
+  const text = `${help}\n\n当前适用类型：${callKinds[kind.value]}\n当前调用说明：${description.value}\n\n${code.value}`
   try {
     const temp = document.createElement('textarea')
     temp.value = text
@@ -93,7 +94,7 @@ onBeforeUnmount(() => { if (dialog.value?.open) dialog.value.close() })
           <label>脚本名称<input v-model.trim="name" required maxlength="120" :disabled="busy" autofocus /></label>
           <fieldset><legend>适用类型</legend>
             <div class="script-types">
-              <button v-for="[value, label] in editorKinds" :key="value" type="button" :aria-pressed="kind === value" :disabled="busy || value === 'audio' || (item.inUse && value !== kind)" @click="editKind(value)">{{ label }}</button>
+              <button v-for="[value, label] in editorKinds" :key="value" type="button" :aria-pressed="kind === value" :disabled="busy || (item.inUse && value !== kind)" @click="editKind(value)">{{ label }}</button>
             </div>
           </fieldset>
           <label class="script-description">说明与调用路径<textarea v-model="description" :rows="descriptionRows" :style="{ height: `${33 + (descriptionRows - 1) * 19}px` }" maxlength="1200" :disabled="busy" /></label>
