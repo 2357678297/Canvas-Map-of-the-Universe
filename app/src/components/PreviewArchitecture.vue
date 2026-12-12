@@ -20,6 +20,7 @@
         <symbol id="wc-icon-wand" viewBox="0 0 24 24"><path d="m15 4 5 5L9 20H4v-5L15 4Z"/><path d="m13 6 5 5M5 3v3M3.5 4.5h3M20 16v4M18 18h4"/></symbol>
         <symbol id="wc-icon-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 8a7 7 0 0 1 11.8-1L20 12M4 12l2.1 5a7 7 0 0 0 11.8-1"/></symbol>
         <symbol id="wc-icon-edit" viewBox="0 0 24 24"><path d="m14 5 5 5L9 20H4v-5L14 5Z"/><path d="m12 7 5 5"/></symbol>
+        <symbol id="wc-icon-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol>
         <symbol id="wc-icon-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></symbol>
         <symbol id="wc-icon-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6V3Z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></symbol>
         <symbol id="wc-icon-sliders" viewBox="0 0 24 24"><path d="M4 6h7M15 6h5M4 12h2M10 12h10M4 18h10M18 18h2"/><circle cx="13" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></symbol>
@@ -277,9 +278,9 @@
         <button v-else-if="!isDesktopStudio" class="theme-btn" type="button" @click="goHomeForAuth" style="font-size:12px;padding:0 10px" title="登录" aria-label="登录"><span class="sg-legacy-label">登录</span><svg class="sg-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.4"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></svg></button>
         </div>
     </header>
-    <DesktopStudioSettings v-if="isDesktopStudio && showStudioSettings" :project-id="activeProjectId" :theme="theme"
+    <DesktopStudioSettings v-if="isDesktopStudio && showStudioSettings" ref="studioSettings" :project-id="activeProjectId" :theme="theme"
       :app-version="desktopVersion" :app-build="desktopBuildId" :update-state="updateStateView"
-      @check-update="manualCheckUpdate" @open-release="goToUpdate"
+      @check-update="manualCheckUpdate"
       :before-sync="saveDesktopStudioProject" :canvas-plugins="desktopCanvasPlugins" :prompt-source="desktopPromptSource"
       @close="showStudioSettings = false" @changed="loadModels" @platform-status="desktopPlatformConnected = $event"
       @project-changed="refreshDesktopStudioProject" @theme="theme !== $event && toggleTheme()" @appearance="showWallpaper = true"
@@ -548,6 +549,7 @@
                   'info-menu-open': isInfoCard(c) && isInfoFieldMenuOpen(c),
                 }"
                 :data-card-id="c.id"
+                :data-workflow-kind="c.workflowKind"
                 :style="cardCanvasStyle(c)"
                 @pointerdown.stop="onCardPointerDown($event, c)"
                 @dblclick.stop="handleCanvasCardDoubleClick(c)"
@@ -837,7 +839,7 @@
                       </div>
                     </div>
 
-                    <div class="prompt-card-editor">
+                    <div class="prompt-card-editor" :tabindex="c.workflowKind === 'image_prompt' && !isPromptCardEditing(c) ? 0 : undefined" :aria-label="c.workflowKind === 'image_prompt' ? '编辑图像提示词' : undefined" @keydown.enter.self.stop.prevent="handlePromptCardEditDoubleClick(c)">
                       <div v-if="promptRichPreviewVisible(c)" class="prompt-card-rich-preview" aria-hidden="true">
                         <template v-for="(part, partIndex) in promptRichParts(c)" :key="`${c.id}-mention-part-${partIndex}`">
                           <span v-if="part.type === 'mention'" class="prompt-mention-chip">
@@ -892,7 +894,15 @@
                         <div v-else class="prompt-mention-empty">{{ isVideoPromptCard(c) ? '先连接图片或视频到此提示词卡' : '先将图片连接到此提示词卡' }}</div>
                       </div>
                     </div>
-
+                    <div v-if="c.workflowKind === 'image_prompt'" class="workflow-prompt-actions" @pointerdown.stop @dblclick.stop>
+                      <button type="button" class="workflow-settings" :title="promptCardParamsSummary(c)" aria-label="图像生成参数" aria-haspopup="dialog" :aria-expanded="activeCardId === c.id && promptParamsOpen" @click.stop="openWorkflowSettings(c, $event.currentTarget)">
+                        <svg aria-hidden="true"><use href="#wc-icon-sliders" /></svg>
+                        <span>{{ promptImageModel(c) ? modelDisplayLabel(promptCardModelId(c)) : '选择图片模型' }}</span>
+                      </button>
+                      <button type="button" class="workflow-primary" :disabled="isGen || workflowGenerating(c)" :title="workflowInputError(c) || promptCardBillingDetail(c)" @click.stop="closePromptDd(); generateFromPromptCard(c)">
+                        <svg aria-hidden="true"><use href="#wc-icon-sparkles" /></svg>{{ workflowGenerating(c) ? '生成中…' : '生成图片' }}
+                      </button>
+                    </div>
                     </template>
                   </div>
                 </template>
@@ -973,7 +983,10 @@
                         @pointerdown.stop
                         @wheel.stop
                       ></textarea>
-                      <CanvasNodeBar kind="info-fields" label="信息字段操作" class="canvas-node-bar--embedded info-fields-bar">
+                      <CanvasNodeBar v-if="legacyPatternInputs.has(c.id)" kind="workflow-convert" label="图案提取" class="canvas-node-bar--embedded info-fields-bar" @pointerdown.stop @dblclick.stop>
+                        <CanvasNodeAction icon="image" size="label" tone="primary" label="转为图生图工作流" detail="保留原说明，另建可运行的节点" @click.stop="convertPatternWorkflow(c)">转为图生图工作流</CanvasNodeAction>
+                      </CanvasNodeBar>
+                      <CanvasNodeBar v-else kind="info-fields" label="信息字段操作" class="canvas-node-bar--embedded info-fields-bar">
                         <CanvasNodeAction icon="plus" label="添加字段" detail="也可以输入 @" size="label" :aria-expanded="isInfoFieldMenuOpen(c)" @mousedown.prevent @click.stop="openInfoFieldMenu(c)">添加字段</CanvasNodeAction>
                         <span v-if="c.infoFields && c.infoFields.length" class="node-bar-count">{{ c.infoFields.length }} 项</span>
                       </CanvasNodeBar>
@@ -1001,8 +1014,32 @@
                     </div>
                     <div class="info-card-foot">
                       <span class="info-card-foot-dot"></span>
-                      <span>字段与正文会加入已连接的提示词</span>
+                      <span>{{ legacyPatternInputs.has(c.id) ? '保留原有说明卡' : '字段与正文会加入已连接的提示词' }}</span>
                     </div>
+                  </div>
+                </template>
+                <template v-else-if="c.workflowKind === 'image_input' && c._blankUpload">
+                  <div class="workflow-slot workflow-input" @dblclick.stop="openBlankCanvasUpload(c)" :aria-busy="!!c._uploading">
+                    <strong>{{ c.workflowTitle || '原图' }}</strong>
+                    <span v-if="c._uploading" role="status">正在保存原图…</span>
+                    <template v-else>
+                      <button type="button" class="workflow-primary" title="选择图片或拖入此处" @pointerdown.stop @dblclick.stop @click.stop="openBlankCanvasUpload(c)">
+                        <svg aria-hidden="true"><use href="#wc-icon-upload" /></svg>上传原图
+                      </button>
+                      <div v-if="workflowImageChoices(c).length" class="workflow-choices" @wheel.stop @pointerdown.stop @dblclick.stop>
+                        <button type="button" v-for="choice in workflowImageChoices(c)" :key="choice.key" :title="choice.name" @click.stop="useWorkflowImage(c, choice)">
+                          <img :src="choice.previewUrl" alt="" draggable="false" />{{ choice.label }}
+                        </button>
+                      </div>
+                    </template>
+                  </div>
+                </template>
+                <template v-else-if="c.workflowKind === 'image_output' && !c.url">
+                  <div class="workflow-slot workflow-output" role="status">
+                    <svg aria-hidden="true"><use href="#wc-icon-image" /></svg>
+                    <strong>{{ c.workflowTitle || '生成结果' }}</strong>
+                    <span v-if="c.error" class="workflow-error" @wheel.stop>{{ c.error }}</span>
+                    <span v-else>{{ c.loading ? '正在生成…' : '等待生成' }}</span>
                   </div>
                 </template>
                 <template v-else-if="c._blankUpload && isMediaCard(c)">
@@ -1137,8 +1174,9 @@
                  <template v-if="isPromptCard(activeCard)">
                    <template v-if="!mediaDescriptionTaskRunning(activeCard) && !mediaDescriptionTaskFailed(activeCard)">
                      <CanvasNodeAction icon="image" label="图片模式" :aria-pressed="!isVideoPromptCard(activeCard)" @click.stop="setPromptCardOutputKind(activeCard, 'image')" />
-                     <CanvasNodeAction icon="video-prompt" label="视频模式" :aria-pressed="isVideoPromptCard(activeCard)" @click.stop="setPromptCardOutputKind(activeCard, 'video')" />
+                     <CanvasNodeAction v-if="activeCard.workflowKind !== 'image_prompt'" icon="video-prompt" label="视频模式" :aria-pressed="isVideoPromptCard(activeCard)" @click.stop="setPromptCardOutputKind(activeCard, 'video')" />
                      <CanvasNodeAction
+                       v-if="activeCard.workflowKind !== 'image_prompt'"
                        icon="sliders"
                        label="生成参数"
                        class="canvas-prompt-settings-trigger"
@@ -1151,11 +1189,12 @@
                      <CanvasNodeAction icon="copy-plus" label="再开提示词卡" detail="使用相同的参考素材" @click.stop="forkMoreFromPromptCard(activeCard)" />
                    </template>
                    <CanvasNodeAction icon="trash" label="删除提示词卡" tone="danger" @click.stop="removeCard(activeCard.id)" />
-                      <span class="node-bar-separator canvas-generate-sep" aria-hidden="true"></span>
+                       <span v-if="activeCard.workflowKind !== 'image_prompt'" class="node-bar-separator canvas-generate-sep" aria-hidden="true"></span>
                     <CanvasNodeAction
                       icon="sparkles"
                       tone="primary"
-                      class="canvas-generate-action"
+                       v-if="activeCard.workflowKind !== 'image_prompt'"
+                       class="canvas-generate-action"
                       :label="isVideoPromptCard(activeCard) ? '生成视频' : '生成图片'"
                       :detail="promptCardBillingDetail(activeCard)"
                       @click.stop="closePromptDd(); generateFromPromptCard(activeCard)"
@@ -1170,7 +1209,7 @@
                    <CanvasNodeAction icon="trash" label="删除产品信息" tone="danger" @click.stop="removeCard(activeCard.id)" />
                  </template>
                  <template v-else-if="activeCard._blankUpload && isMediaCard(activeCard)">
-                   <CanvasNodeAction icon="upload" label="上传媒体" detail="上传图片或视频" tone="primary" @click.stop="openBlankCanvasUpload(activeCard)" />
+                   <CanvasNodeAction v-if="!activeCard.workflowKind" icon="upload" label="上传媒体" detail="上传图片或视频" tone="primary" @click.stop="openBlankCanvasUpload(activeCard)" />
                    <CanvasNodeAction icon="trash" label="删除媒体卡" tone="danger" @click.stop="removeCard(activeCard.id)" />
                  </template>
                  <template v-else-if="isVideoCard(activeCard)">
@@ -1199,7 +1238,7 @@
                      @click.stop="regenerateCard(activeCard)"
                    />
                    <CanvasNodeAction icon="edit" label="AI 编辑" tone="primary" :disabled="!activeCard.url || activeCard.loading" @click.stop="openCanvasAiEdit(activeCard)" />
-                   <CanvasNodeAction icon="download" label="下载" @click.stop="viewCard(activeCard)" />
+                    <CanvasNodeAction icon="eye" label="查看图片" aria-haspopup="dialog" @click.stop="viewCard(activeCard)" />
                    <CanvasNodeAction v-if="cardSegPack(activeCard).psd" icon="layout" label="下载本组 PSD" tone="primary" @click.stop="downloadSegPack(activeCard, 'psd')" />
                    <CanvasNodeAction v-if="cardSegPack(activeCard).zip" icon="file" label="下载本组 ZIP" @click.stop="downloadSegPack(activeCard, 'zip')" />
                    <CanvasNodeAction icon="upscale" label="4K超分" :disabled="activeCard.loading" @click.stop="upscaleCard(activeCard)" />
@@ -1580,21 +1619,10 @@
       </Teleport>
 
       <Teleport to="body">
-        <div v-if="updatePromptOpen && updateNotice" class="update-notice" data-update-notice="forced">
-          <section class="update-notice-panel" role="dialog" aria-modal="true" aria-labelledby="update-notice-title" aria-describedby="update-notice-desc">
-            <p class="update-notice-kicker">发现新版本</p>
-            <h2 id="update-notice-title">{{ updateNotice.title || `浪浪创意工作台 ${updateNotice.latest}` }}</h2>
-            <p id="update-notice-desc" class="update-notice-desc">
-              当前 <b>v{{ desktopVersion }}</b> → 最新 <b>v{{ updateNotice.latest }}</b>。更新后可继续打开本机项目与对话。
-            </p>
-            <p v-if="updateNotice.notes" class="update-notice-notes">{{ updateNotice.notes.split('\n').filter(line => line.trim()).slice(0, 6).join('\n') }}</p>
-            <div class="update-notice-actions">
-              <button type="button" class="update-notice-primary" data-update-action="download" @click="goToUpdate">前往下载</button>
-              <button type="button" class="update-notice-secondary" data-update-action="later" @click="postponeUpdate">稍后处理</button>
-            </div>
-            <p class="update-notice-foot">关闭不会免掉提醒：下次打开工作台仍会再次提示。</p>
-          </section>
-        </div>
+        <DesktopUpdateDialog v-if="updatePromptOpen && updateNotice" :notice="updateNotice" :theme="theme"
+          :version="desktopVersion" :state="installerView" :pending="updateCommandPending"
+          @download="runUpdateCommand('download')" @pause="runUpdateCommand('pause')"
+          @install="requestInstall" @cancel-wait="cancelInstallWait" @later="postponeUpdate" @manual="goToUpdate" />
       </Teleport>
       <!-- help is 浪浪 overlay (showGlobalAssistant), not a page -->
       <Teleport to="body">
@@ -1947,7 +1975,8 @@
                 <span aria-hidden="true">↳</span><input v-model="item.text" aria-label="编辑待发送消息" /><small v-if="item.files.length">{{ item.files.length }} 个附件</small><button type="button" aria-label="移除待发送消息" @click="removeQueuedChat(item.id)">×</button>
               </div>
             </div>
-            <LalangComposerShell class="ci-wrap agent-composer-shell deeix-composer-shell" :class="{ 'has-toolbar-actions': assistantComposerMode === 'agent' }">
+            <LalangComposerShell class="ci-wrap agent-composer-shell deeix-composer-shell" :class="{ 'has-toolbar-actions': assistantComposerMode === 'agent' }"
+              @paste.capture="onAssistantPaste">
               <template v-if="assistantComposerMode === 'agent'">
                 <LalangMentionComposer
                   ref="assistantMentionComposerRef"
@@ -2669,12 +2698,16 @@
         :show-select-info="!!(viewerChatSource && viewerSelBoxStyle)"
         :region-text="viewerSelRegionText"
         :prompt="viewerSelPrompt"
+        :local-folder="isDesktopStudio && !isPlatformSignedIn"
+        :folder-opening="viewerFolder.opening"
+        :folder-error="viewerFolder.error"
         @update:prompt="viewerSelPrompt = $event"
         @clear="clearViewerSelection"
         @fill="fillComposerFromViewerSelection"
         @step-zoom="stepViewerZoom"
         @set-zoom="setViewerZoom"
         @toggle-select="toggleViewerSelect"
+        @open-folder="openViewerLocalFolder"
         @download="downloadCurView"
       />
     </div>
@@ -2811,6 +2844,7 @@ import LalangTaskCard from './lalang-cards/TaskCard.vue'
 import AccountActionCard from './lalang-cards/AccountActionCard.vue'
 import UserCustomApiCard from './lalang-cards/UserCustomApiCard.vue'
 import DesktopStudioSettings from './DesktopStudioSettings.vue'
+import DesktopUpdateDialog from './DesktopUpdateDialog.vue'
 import StudioCreationHome from './StudioCreationHome.vue'
 import { desktopAudioFeature } from '../../shared/desktop-model-config.js'
 import DesktopMediaImportDialog from './DesktopMediaImportDialog.vue'
@@ -2825,7 +2859,7 @@ import LalangVideoAnalysisCard from './lalang-cards/VideoAnalysisCard.vue'
 import LalangAssistantMessage from './lalang-cards/AssistantMessage.vue'
 import ExecutionSteps from './lalang-cards/ExecutionSteps.vue'
 import { setExecutionStep, settleExecutionSteps } from '../utils/chat-workflow.js'
-import { normalizeTaskWorkflow, ecommerceTaskWorkflow } from '../../shared/task-workflow.js'
+import { normalizeTaskWorkflow, ecommerceTaskWorkflow, patternTaskWorkflow, workflowLink } from '../../shared/task-workflow.js'
 import LalangComposerActions from './lalang-cards/ComposerActions.vue'
 import LalangViewerChrome from './lalang-cards/ViewerChrome.vue'
 import LalangVideoScriptCard from './lalang-cards/VideoScriptCard.vue'
@@ -2856,7 +2890,7 @@ import { useCanvasImportTool } from '../composables/useCanvasImportTool.js'
 import { useChatVideoAnalysis, VIDEO_ANALYSIS_STAGE_LABELS } from '../composables/useChatVideoAnalysis.js'
 import { createLalangChatRun, isLalangReplyActive, restoreLalangChatMessages, chatAccountOperationText, applyChatAccountBalanceEvent, canDisplayChatBalanceMessage, buildChatAccountSafeContext } from '../utils/lalang-chat-run.js'
 import { useLalangChatScroll } from '../composables/useLalangChatScroll.js'
-import { fetchLatestRelease, readSnooze, writeSnooze, clearSnooze, updateRemindIntervalMs } from '../utils/updateNotice.js'
+import { fetchLatestRelease, readSnooze, writeSnooze, clearSnooze, updateRemindIntervalMs, updatePhaseLabel } from '../utils/updateNotice.js'
 import { fitMessagesToContext } from '../../shared/context-budget.js'
 import RechargePlansPreview from './RechargePlansPreview.vue'
 import PaymentQrCode from './PaymentQrCode.vue'
@@ -3153,6 +3187,7 @@ const redeemBusy = ref(false)
 const redeemMessage = ref('')
 const redeemState = ref('idle')
 const showStudioSettings = ref(false)
+const studioSettings = ref(null)
 const desktopPluginPreference = 'walangx_desktop_hidden_tools'
 const desktopPromptPreference = 'walangx_desktop_prompt_source'
 const configurableDesktopTools = CANVAS_TOOL_DEFS.filter(tool => !tool.multiSource)
@@ -3189,10 +3224,19 @@ const updateNotice = ref(null)
 const updatePromptOpen = ref(false)
 const updateChecking = ref(false)
 const updateStatusText = ref('')
+const installerState = shallowRef({ phase: 'idle' })
+const updateCommandPending = ref(false)
+const installError = ref('')
+const installWait = ref('')
+const installerView = computed(() => {
+  const state = installerState.value.version === updateNotice.value?.latest ? installerState.value : { phase: 'idle' }
+  const waiting = installWait.value && state.phase === 'ready'
+  return { ...state, phase: waiting ? 'waiting' : state.phase, waitReason: installWait.value, error: state.error || installError.value }
+})
 let updateReminderTimer = null
 const updateStateView = computed(() => ({
   checking: updateChecking.value,
-  text: updateStatusText.value,
+  text: updateNotice.value && installerView.value.phase !== 'idle' ? updatePhaseLabel(installerView.value) : updateStatusText.value,
   latest: updateNotice.value?.latest || '',
 }))
 const desktopVersionTitle = ref('')
@@ -3268,6 +3312,7 @@ const entering = ref(true), enterDone = ref(false)
 const showViewer = ref(false), viewerImg = ref(''), viewerZoom = ref(100), viewerX = ref(0), viewerY = ref(0), isDragging = ref(false)
 const viewerOverlayRef = ref(null)
 const viewerLibraryOrigin = ref('')
+const viewerFolder = ref({ assetId: '', opening: false, error: '' })
 let viewerLibraryReturnFocus = null
 function onViewerKeydown(event) {
   if (!showViewer.value || event.key !== 'Escape') return
@@ -7212,6 +7257,8 @@ async function downloadPickedImages() {
 
 async function generateFromPickedPromptCards() {
   const list = pickedPromptCards()
+  if (list.some(card => !checkWorkflowInput(card))) return
+  if (list.length === 1 && list[0].workflowKind === 'image_prompt') return generateFromPromptCard(list[0])
   if (!list.length) {
     warnMsg.value = '请先框选或 Shift 点选提示词卡'
     modalMode.value = 'warn'
@@ -7247,8 +7294,9 @@ async function generateFromPickedPromptCards() {
   try {
     for (const card of list) {
       try {
-        await generateFromPromptCard(card)
-        ok++
+        const result = await generateFromPromptCard(card)
+        if (card.workflowKind === 'image_prompt' && !result?.createdCards?.some(item => !item.error && (item.url || item._taskId))) fail++
+        else ok++
       } catch (e) {
         fail++
         console.warn('[batch-gen]', card?.id, e)
@@ -7258,7 +7306,7 @@ async function generateFromPickedPromptCards() {
     batchGenGrid.value = null
   }
   // Keep the user's current camera after batch generation; fitting is explicit via the canvas HUD.
-  hoverTip.value = '批量完成 · 成功 ' + ok + (fail ? (' · 失败 ' + fail) : '')
+  hoverTip.value = '批量提交 ' + ok + (fail ? (' · 未提交 ' + fail) : '')
   setTimeout(() => { if (String(hoverTip.value || '').startsWith('批量')) hoverTip.value = '' }, 2200)
 }
 function isCanvasKeyboardEditableTarget(target) {
@@ -7288,7 +7336,7 @@ function onCanvasKeydown(e) {
       return
     }
   }
-  if (e.code === 'Space' && !e.repeat && !editable && !e.target?.closest?.('.canvas-node-bar button, .canvas-node-action')) {
+  if (e.code === 'Space' && !e.repeat && !editable && !e.target?.closest?.('.canvas-node-bar button, .canvas-node-action, [data-workflow-kind] button')) {
     const t = e.target
     if (t && (t.tagName === 'BUTTON' || t.closest?.('button'))) {
       e.preventDefault()
@@ -7536,6 +7584,10 @@ function normalizeStoredCanvasCards(list) {
   return storedCards.map((card) => {
       const resumeVideoTask = isRecoverableVideoGenerationCard(card)
       const loaded = normalizeCanvasNodeMetadata({ ...card, loading: resumeVideoTask, error: card.error || '' })
+      if (loaded.workflowKind === 'image_output' && !loaded.url && loaded._taskId && !loaded.error) {
+        loaded.loading = readStoredArray('pending_gen_tasks').some(item => item.taskId === loaded._taskId && item.cardId === loaded.id)
+        loaded._blankUpload = !loaded.loading
+      }
       const storedVideoDuration = normalizeMediaDuration(loaded._duration)
       if (storedVideoDuration) loaded._duration = storedVideoDuration
       else delete loaded._duration
@@ -8429,6 +8481,38 @@ async function saveDesktopStudioProject() {
 }
 
 let stopDesktopLiveUpdates
+let scheduleInstallerRestart
+let installTicket = 0
+let installTimer
+function cancelInstallWait() {
+  installTicket++
+  clearTimeout(installTimer)
+  installWait.value = ''
+}
+async function requestInstall() {
+  if (desktopRestarting.value || updateCommandPending.value || installerView.value.phase !== 'ready') return
+  installError.value = ''
+  if (showStudioSettings.value) {
+    if (!await studioSettings.value?.canClose()) {
+      installError.value = '请先处理设置中的改动。'
+      return
+    }
+    showStudioSettings.value = false
+    await nextTick()
+  }
+  scheduleInstallerRestart?.(++installTicket)
+}
+async function runUpdateCommand(command) {
+  if (updateCommandPending.value || !updateNotice.value) return
+  updateCommandPending.value = true
+  installError.value = ''
+  try {
+    const bridge = window.walangxDesktop
+    const result = command === 'pause' ? await bridge.pauseUpdate() : await bridge.downloadUpdate(updateNotice.value.latest)
+    if (result?.ok === false) installError.value = result.error
+  } catch { installError.value = '更新操作失败，请重试。' }
+  finally { updateCommandPending.value = false }
+}
 function startDesktopLiveUpdates() {
   const bridge = window.walangxDesktop
   if (!isDesktopStudio || !bridge?.onLiveUpdate || !bridge.markWorkbenchReady) return
@@ -8439,6 +8523,7 @@ function startDesktopLiveUpdates() {
   const activityEvents = ['pointerdown', 'keydown', 'input', 'compositionstart', 'compositionend']
   const activePointers = new Set()
   const recordInput = event => {
+    if (event.target?.closest?.('.update-notice')) return
     if (event.type === 'pointerdown') activePointers.add(event.pointerId)
     lastInput = performance.now()
   }
@@ -8455,7 +8540,7 @@ function startDesktopLiveUpdates() {
     if (studioCreationHome.value?.hasDraft || chatTxt.value.trim() || attachFiles.value.length || assistantEditSelection.value) return 'draft'
     if ((canvasPointer && activePointers.has(canvasPointer.id)) || promptLabelEditingId.value ||
         (showModal.value && modalMode.value === 'ai-edit') ||
-        document.querySelector('dialog[open]') || showWallpaper.value || projectCreateOpen.value ||
+        document.querySelector('dialog[open]:not(.update-notice)') || showWallpaper.value || projectCreateOpen.value ||
         performance.now() - lastInput < 2_500) return 'editing'
     return ''
   }
@@ -8472,7 +8557,29 @@ function startDesktopLiveUpdates() {
     }
     await bridge.deferLiveUpdate(id, reason)
   }
-  const unsubscribe = bridge.onLiveUpdate(async id => {
+  async function applyWhenSaved(id, ticket) {
+    const installing = ticket !== undefined
+    const stale = () => disposed || (installing && ticket !== installTicket)
+    function wait(reason) {
+      if (stale()) return
+      if (!installing) return defer(id, reason)
+      const message = {
+        draft: '有未发送的草稿，请先发送或清空后再重启。',
+        'canvas-save': '画布保存未完成，请检查项目后重试。',
+        'chat-save': '对话保存失败，请重试。',
+        'unsaved-media': '有素材尚未保存，请先处理对应节点。',
+        'apply-error': '更新未完成，请重试。',
+      }[reason]
+      if (message) {
+        cancelInstallWait()
+        installError.value = message
+        updatePromptOpen.value = true
+        return
+      }
+      installWait.value = reason === 'editing' ? '编辑结束后将自动重启。' : '任务结束后将自动重启。'
+      installTimer = setTimeout(() => { if (!stale()) void applyWhenSaved(id, ticket) }, 2000)
+    }
+    if (stale()) return
     if (updating || disposed || desktopRestarting.value) return
     updating = true
     let locked = false
@@ -8480,26 +8587,37 @@ function startDesktopLiveUpdates() {
     let phase = 'canvas-save'
     try {
       let reason = blocked()
-      if (reason) { await defer(id, reason); return }
-      if (!await flushCanvasProjectSave()) { await defer(id, 'canvas-save'); return }
-      if (unresolvedCanvasMediaCards().length) { await defer(id, 'unsaved-media'); return }
+      if (reason) { await wait(reason); return }
+      if (!await flushCanvasProjectSave()) { await wait('canvas-save'); return }
+      if (unresolvedCanvasMediaCards().length) { await wait('unsaved-media'); return }
       phase = 'chat-save'
-      if (!await persistChatMessages()) { await defer(id, 'chat-save'); return }
+      if (!await persistChatMessages()) { await wait('chat-save'); return }
       phase = 'apply-error'
       await nextTick()
-      if (disposed) return
+      if (stale()) return
       reason = blocked()
-      if (reason || projectDirty.value) { await defer(id, reason || 'canvas-save'); return }
+      if (reason || projectDirty.value || chatPersistTimer) { await wait(reason || 'busy'); return }
       // No new input may start between checking the saved document and closing the window.
       document.body.inert = true
       locked = true
       desktopRestarting.value = true
-      const update = await bridge.applyLiveUpdate(id)
+      if (installing) {
+        installWait.value = ''
+        updateCommandPending.value = true
+      }
+      const update = installing ? await bridge.installUpdate(id) : await bridge.applyLiveUpdate(id)
       accepted = update?.ok === true
+      if (installing && !accepted) {
+        if (update?.waiting) await wait('busy')
+        else {
+          installError.value = update?.error || '安装失败，请重试。'
+          updatePromptOpen.value = true
+        }
+      }
       if (update?.invalid) window.$toast?.('新构建未通过校验，工作台继续使用当前版本。', 'error', 5000)
     } catch (error) {
       console.warn('[studio-update] deferred at', phase, error?.name || 'Error')
-      if (!disposed) await defer(id, phase).catch(() => {})
+      if (!stale()) await Promise.resolve(wait(phase)).catch(() => {})
     } finally {
       if (!accepted) {
         if (locked) {
@@ -8507,18 +8625,35 @@ function startDesktopLiveUpdates() {
           desktopRestarting.value = false
         }
         updating = false
+        if (installing) updateCommandPending.value = false
       }
     }
-  })
+  }
+  const unsubscribe = bridge.onLiveUpdate(id => applyWhenSaved(id))
+  scheduleInstallerRestart = ticket => {
+    installWait.value = '正在保存画布和对话。'
+    void applyWhenSaved(updateNotice.value.latest, ticket)
+  }
+  const updateEvent = state => {
+    if (disposed) return
+    installerState.value = state
+    if (!updatePromptOpen.value && ['failed', 'ready'].includes(state.phase)) {
+      window.$toast?.(state.error || '更新已就绪，点击顶栏版本号重启更新。', state.error ? 'error' : 'info', 5000)
+    }
+  }
+  const unsubscribeInstaller = bridge.onUpdateState?.(updateEvent)
   stopDesktopLiveUpdates = () => {
     disposed = true
+    cancelInstallWait()
+    scheduleInstallerRestart = null
+    unsubscribeInstaller?.()
     for (const name of activityEvents) document.removeEventListener(name, recordInput, true)
     window.removeEventListener('pointerup', releasePointer, true)
     window.removeEventListener('pointercancel', releasePointer, true)
     window.removeEventListener('blur', releaseAllPointers)
     unsubscribe()
   }
-  void bridge.markWorkbenchReady().then(({ buildId, version }) => {
+  void bridge.markWorkbenchReady().then(({ buildId, version, restored }) => {
     if (disposed) return
     if (buildId) document.documentElement.dataset.studioBuild = buildId
     if (version) {
@@ -8526,6 +8661,8 @@ function startDesktopLiveUpdates() {
       desktopBuildId.value = String(buildId || '')
       desktopVersionText.value = `v${version}`
       desktopVersionTitle.value = `桌面版本 v${version}${buildId ? ` · 构建 ${buildId.slice(0, 12)}` : ''}`
+      if (restored) window.$toast?.('更新未完成，已恢复原版本。', 'error', 6000)
+      void bridge.updateState?.().then(updateEvent).catch(() => {})
       startUpdateReminder()
     }
   }).catch(() => {})
@@ -8548,7 +8685,8 @@ function applyUpdateResult(result) {
     clearSnooze()
     return false
   }
-  updateNotice.value = { latest: result.latest, url: result.url, title: result.title, notes: result.notes }
+  if (updateNotice.value?.latest !== result.latest) installError.value = ''
+  updateNotice.value = result
   if (readSnooze() !== result.latest) updatePromptOpen.value = true
   return true
 }
@@ -8593,6 +8731,7 @@ function snoozeUpdate() {
 function postponeUpdate() {
   // 二次确认：允许本窗口继续使用，但离开后重开仍会提醒。
   if (!updateNotice.value) return
+  if (installerView.value.phase !== 'idle') { snoozeUpdate(); return }
   if (!window.confirm(`本次先继续使用 v${desktopVersion.value}？下次打开工作台会再次提醒更新到 v${updateNotice.value.latest}。`)) return
   snoozeUpdate()
 }
@@ -8936,7 +9075,7 @@ const renderedCanvasLinks = computed(() => {
   return out
 })
 function inboundImageLinks(cardId) {
-  return inboundLinks(canvasLinks.value, cardId).filter((link) => isUsableImageCard(findCardById(link.from)))
+  return inboundLinks(canvasLinks.value, cardId).filter((link) => link.kind !== 'workflow' && link.role !== 'workflow_dependency' && isUsableImageCard(findCardById(link.from)))
 }
 function inboundVideoLinks(cardId) {
   return inboundLinks(canvasLinks.value, cardId).filter((link) => {
@@ -9048,6 +9187,7 @@ function commitCanvasLink(fromId, toId, opts = {}) {
   const infoLink = isInfoCard(fromCard)
   const videoLink = isVideoCard(fromCard)
   const promptOutputLink = isPromptCard(fromCard)
+    && toCard?.workflowKind !== 'image_input'
     && Boolean(toCard?._blankUpload)
     && isMediaCard(toCard)
     && mediaCardType(toCard) !== 'video'
@@ -9626,6 +9766,7 @@ const promptDdKey = ref('')
 const promptRatioOptions = ['auto', '1:1', '16:9', '9:16', '4:3', '3:4']
 let promptDurationPointer = null
 function promptCardModels(card) {
+  if (card?.workflowKind === 'image_prompt') return workflowModels(card.requiredImages > 0 || inboundImageCountOf(card.id) > 0)
   return isVideoPromptCard(card) ? videoGenerateModels.value : modelsForPromptCard(card, models.value)
 }
 function promptVideoModel(card) {
@@ -9705,6 +9846,7 @@ function togglePromptDd(cardId, field, anchor = null) {
 }
 function promptCardModelId(c) {
   const pool = promptCardModels(c)
+  if (c?.workflowKind === 'image_prompt') return c.modelId || pool[0]?.id || ''
   return (c && c.modelId) || (isVideoPromptCard(c) ? '' : selectedModel.value) || (pool[0] && pool[0].id) || ''
 }
 function promptImageModel(c) {
@@ -9755,6 +9897,7 @@ function promptImageSettings(c) {
     qualities: model ? promptCardQualityOptions(c) : Object.keys(IMAGE_QUALITY_LABELS),
     transparent: c.imageBackground === 'transparent' && promptImageBackgroundOptions(model).includes('transparent'),
     canTransparent: promptImageBackgroundOptions(model).includes('transparent'),
+    promptTransparency: model?.backgroundMode === 'prompt',
     acceptSvg: c.imageAcceptSvg === true,
     svgLayers: c.imageSvgLayers === true,
     count: normalizeImageCount(c.cnt, cnt.value),
@@ -9943,22 +10086,19 @@ function onPromptLabelKeydown(card, event) {
   finishPromptLabelEdit(card, { cancel: event.key === 'Escape' })
   nextTick(() => head?.querySelector('.prompt-card-label-display')?.focus({ preventScroll: true }))
 }
-function createPromptCardAt(wx, wy, seed = {}) {
-  // 提示词节点走 prompt 上限，禁止误占图片 50 张额度
-  if (!enforceCanvasLimit(1, { kind: 'prompt' })) return null
+function buildPromptCard(wx, wy, seed = {}) {
   const videoPrompt = seed.outputKind === 'video'
   const videoModelId = videoPrompt ? (seed.deferModelSelection ? '' : (seed.modelId || videoGenerateModels.value[0]?.id || '')) : ''
   const videoModel = videoPrompt ? (videoGenerateModels.value.find((item) => item.id === videoModelId) || {}) : {}
-  const imageModelId = videoPrompt ? '' : (seed.modelId || selectedModel.value || (availModels.value[0] && availModels.value[0].id) || '')
+  const imageModelId = videoPrompt || seed.deferModelSelection ? '' : (seed.modelId || selectedModel.value || (availModels.value[0] && availModels.value[0].id) || '')
   const imageModel = videoPrompt ? {} : (models.value.find((item) => item.id === imageModelId) || {})
   const ratioVal = seed.ratio || (videoPrompt ? '16:9' : (ratio.value || 'auto'))
   const size = promptCardSize(ratioVal)
   const abs = !!(seed.absolutePos && Number.isFinite(Number(seed.cx)) && Number.isFinite(Number(seed.cy)))
   const shellW = abs && Number(seed.cw) > 0 ? Number(seed.cw) : size.w
   const shellH = abs && Number(seed.ch) > 0 ? Number(seed.ch) : size.h
-  const historyBefore = captureCanvasHistoryState()
   const cardCount = videoPrompt ? '1' : normalizeImageCount(seed.cnt, cnt.value)
-  const card = {
+  return {
     id: seed.id || ('prm_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9)),
     kind: 'prompt',
     outputKind: videoPrompt ? 'video' : 'image',
@@ -9993,6 +10133,11 @@ function createPromptCardAt(wx, wy, seed = {}) {
       },
     }),
   }
+}
+function createPromptCardAt(wx, wy, seed = {}) {
+  if (!enforceCanvasLimit(1, { kind: 'prompt' })) return null
+  const historyBefore = captureCanvasHistoryState()
+  const card = buildPromptCard(wx, wy, seed)
   cards.value = compactCanvasCards([card, ...cards.value], { persist: false })
   recordCanvasHistory('创建提示词节点', historyBefore, captureCanvasHistoryState(), { kind: 'prompt-create', cardId: card.id })
   activePromptCardId.value = card.id
@@ -12072,6 +12217,7 @@ function applyPromptPlanFromChatMessage(msg, evt) {
 }
 async function generateFromPromptCard(card, generationOptions = {}) {
   if (!card || !isPromptCard(card)) return
+  if (!checkWorkflowInput(card, generationOptions.modelId)) return
   if (isVideoPromptCard(card)) {
     await generateVideoFromPromptCard(card)
     return
@@ -13509,6 +13655,7 @@ async function submitAssistantComposer() {
     text: assistantComposerText.value.trim() || (attachFiles.value.some(item => isChatVideoAttachment(item) || isVideoFile(item.file)) ? '请分析这段视频并输出逐镜脚本' : '请分析这些附件'),
     accountOperationText: assistantComposerText.value.trim(),
     files: attachFiles.value.slice(),
+    workflowSelection: activePage.value === 'workspace' ? { projectId: activeProjectId.value, images: selectedWorkflowImages() } : null,
     mentions: assistantMentionBindings.value.map(item => ({ ...item })),
     skillId: selectedAssistantSkillId.value,
     context: currentAssistantContext(),
@@ -16591,6 +16738,37 @@ async function handleAttach(e) {
   }
 }
 
+// 在富文本编辑器解析 HTML 前接收图片；纯文字保留编辑器原生粘贴和选区行为。
+function onAssistantPaste(event) {
+  const data = event.clipboardData
+  if (!data || event.defaultPrevented || isGen.value) return
+  const images = Array.from(data.files || []).filter(isImageFile)
+  // files 与 items 通常是同一批内容，只有前者缺图时才读取后者。
+  if (!images.length) {
+    for (const item of Array.from(data.items || [])) {
+      if (item.kind !== 'file') continue
+      const file = item.getAsFile?.()
+      if (isImageFile(file)) images.push(file)
+    }
+  }
+  if (!images.length) return
+  event.preventDefault()
+  event.stopPropagation()
+
+  const supported = []
+  let warning = ''
+  for (const file of images) {
+    const type = canvasMediaMime(file)
+    if (!CHAT_ATTACH_IMAGE_MIME_TYPES.has(type)) warning = '仅支持 PNG、JPG、WebP 和 GIF 图片'
+    else if (!file.size) warning = '剪贴板图片为空，请重新复制'
+    else if (file.size > CHAT_ATTACH_MAX_IMAGE_BYTES) warning = '单张图片最大 48 MB'
+    else supported.push(file.type ? file : new File([file], file.name, { type }))
+  }
+  const added = addAttachFiles(supported)
+  if (added.length < supported.length) warning = '每条消息最多添加 5 个附件'
+  if (warning) window.$toast?.(warning, 'info')
+}
+
 function onAssistantDragEnter() {
   assistantDragDepth += 1
   assistantDragOver.value = true
@@ -16882,7 +17060,8 @@ function workflowTaskLabel(status) {
 }
 
 function isKnownWorkflowRequest(message) {
-  return Boolean(ecommerceTaskWorkflow(String(message?.accountOperationText || message?.c || '')))
+  const text = String(message?.accountOperationText || message?.c || '')
+  return Boolean(patternTaskWorkflow(text) || ecommerceTaskWorkflow(text))
 }
 
 function messageWorkflowId(message) {
@@ -16896,12 +17075,17 @@ function hasMessageWorkflow(message) {
 function messageWorkflowNodes(message) {
   const id = messageWorkflowId(message)
   if (!id) return []
+  const converted = cards.value.filter(card => card.groupId === `${id}_image`)
+  if (converted.length) return converted
   const taskIds = new Set((message.customApiTasks || []).map(task => `${id}_media_${task.id}`))
   return cards.value.filter(card => card.groupId === id || taskIds.has(card.groupId))
 }
 
 function locateMessageWorkflow(message) {
-  const nodes = messageWorkflowNodes(message)
+  revealWorkflowNodes(messageWorkflowNodes(message))
+}
+
+function revealWorkflowNodes(nodes) {
   if (!nodes.length) return
   if (activePage.value !== 'workspace') switchPage('workspace')
   nextTick(() => {
@@ -16909,23 +17093,156 @@ function locateMessageWorkflow(message) {
     const viewport = canvasViewport.value?.getBoundingClientRect()
     if (!bounds || !viewport?.width || !viewport?.height) return
     const panel = document.querySelector('.ga-panel:not(.ga-fullscreen)')?.getBoundingClientRect()
-    const left = panel && panel.right > viewport.left ? Math.min(viewport.width * .65, panel.right - viewport.left + 28) : 0
+    const left = panel && panel.right > viewport.left ? Math.min(viewport.width * .65, panel.right - viewport.left + 80) : 0
     const width = viewport.width - left
     const scale = Math.max(.1, Math.min(1, (width - 64) / bounds.w, (viewport.height - 112) / bounds.h))
     setCanvasRuntimeCamera({ scale, x: left + (width - bounds.w * scale) / 2 - bounds.x * scale, y: (viewport.height - bounds.h * scale) / 2 - bounds.y * scale }, { commit: true })
   })
 }
 
-function installMessageWorkflow(message, input, { groupId = messageWorkflowId(message), reveal = true, executionStep = true } = {}) {
+function selectedWorkflowImages() {
+  const ids = canvasPickIds.value.length ? canvasPickIds.value : (activeCardId.value ? [activeCardId.value] : [])
+  if (selectedCanvasGroup.value) return []
+  return ids.map(findCardById).filter(isUsableImageCard).map(card => ({
+    assetId: extractStoredImageId(card), name: card._filename || '画布图片',
+  }))
+}
+
+function workflowImageChoices(card) {
+  const stored = Array.isArray(card.workflowChoices) ? card.workflowChoices : []
+  const choices = stored.map((image, index) => ({
+    ...image, key: image.assetId, label: `使用${cnImgLabel(index)}`, previewUrl: canvasStoredAssetFields({ id: image.assetId }).previewUrl,
+  }))
+  for (const image of chatImageAttachmentView.value) {
+    choices.push({ ...image, key: image.attachmentId, label: `使用${stored.length ? '草稿' : ''}${image.displayLabel}`, previewUrl: image.previewUrl || image.url })
+  }
+  if (!choices.length) for (const image of selectedWorkflowImages()) {
+    choices.push({ ...image, key: image.assetId, label: '使用选中图', previewUrl: canvasStoredAssetFields({ id: image.assetId }).previewUrl })
+  }
+  return choices
+}
+
+function useWorkflowImage(card, image) {
+  if (!card?._blankUpload || card._uploading || findCardById(card.id) !== card || card.workflowKind !== 'image_input') return
+  if (image.file) return importCanvasMediaFiles([image.file], 0, 0, card.id)
+  if (!/^[a-zA-Z0-9_-]{1,160}$/.test(image.assetId || '')) return
+  const before = captureCanvasHistoryState()
+  Object.assign(card, workflowImageFields(image))
+  refreshCanvasGroupWorkflow(card.groupId)
+  recordCanvasHistory('接入工作流原图', before, captureCanvasHistoryState())
+  scheduleCanvasProjectSave()
+}
+
+function openWorkflowSettings(card, anchor) {
+  setCanvasPick([card.id])
+  showCardToolbar(card.id)
+  togglePromptDd(card.id, 'params', anchor)
+}
+
+function workflowGenerating(card) {
+  return cards.value.some(c => c.loading && c.provenance?.promptNodeId === card.id)
+}
+
+function workflowInputError(card, modelId) {
+  if (card?.workflowKind !== 'image_prompt') return ''
+  if (workflowGenerating(card)) return '图片正在生成，请等待结果。'
+  const valid = imageSourceIdsForPrompt(card.id)
+  const missing = inboundLinks(canvasLinks.value, card.id).some(link => {
+    const source = findCardById(link.from)
+    return source?.workflowKind === 'image_input' && (!isUsableImageCard(source) || source._imageBroken)
+  })
+  if (missing || valid.length < card.requiredImages) return '请先上传原图，或将图片连接到提示词节点。'
+  const selectedId = modelId || promptCardModelId(card)
+  const model = promptCardModels(card).find(item => item.id === selectedId)
+  if (!model) return `请在生成参数中选择可用的${valid.length ? '图生图' : '文生图'}模型。`
+  if (model.maxReferenceImages && valid.length > model.maxReferenceImages) return `此模型最多支持 ${model.maxReferenceImages} 张参考图。`
+  return ''
+}
+
+function checkWorkflowInput(card, modelId) {
+  const error = workflowInputError(card, modelId)
+  if (!error) return true
+  warnMsg.value = error
+  modalMode.value = 'warn'
+  showModal.value = true
+  return false
+}
+
+function workflowImageFields(image) {
+  const assetId = String(image.assetId)
+  return {
+    ...canvasStoredAssetFields({ id: assetId }), assetId, _imageId: assetId, _userBound: true,
+    _source: 'workflow-reference', _filename: image.name || '原图', _blankUpload: false, workflowChoices: [],
+  }
+}
+
+function workflowModels(needsImage) {
+  if (!isDesktopStudio) return availModels.value.filter(m => !needsImage || m.supportsRefs !== false)
+  const feature = needsImage ? 'image-to-image' : 'text-to-image'
+  const candidates = studioCreationModels.value.image.filter(m => m.desktopFeatures.includes(feature) && m.available !== false)
+  const route = studioCreationSettings.value?.routes?.[feature]?.default
+  const preferred = route ? (route.source === 'custom' ? `desktop:${route.modelId}` : route.modelId)
+    : needsImage ? aiEditFunctionRoutes.value['image-edit']?.modelId : selectedModel.value
+  const index = candidates.findIndex(m => m.id === preferred)
+  if (index > 0) candidates.unshift(candidates.splice(index, 1)[0])
+  return candidates
+}
+
+const legacyPatternInputs = computed(() => {
+  const entries = new Map()
+  for (const card of cards.value) {
+    if (isInfoCard(card) && card.workflowStage && !card.workflowKind && /^task_/.test(card.groupId) && !String(card.groupId).includes('_media_') && !card.workflowTaskStatus) {
+      if (!entries.has(card.groupId)) entries.set(card.groupId, [])
+      entries.get(card.groupId).push(card)
+    }
+  }
+  const result = new Map()
+  for (const [id, list] of entries) {
+    const source = chatMsgs.value.find(m => m.role === 'user' && `task_${m.id}` === id)
+    const text = source?.accountOperationText || source?.c || ''
+    const description = list.map(card => `${card.infoTitle} ${card.infoText}`).join(' ')
+    const plan = patternTaskWorkflow(text) || (/手机壳|去壳化/.test(description) && /图案|印花/.test(description) && patternTaskWorkflow('手机壳图案提取工作流'))
+    if (!plan) continue
+    const first = list.find(c => !inboundLinks(canvasLinks.value, c.id).some(l => list.some(other => other.id === l.from))) || list[0]
+    result.set(first.id, { plan, source })
+  }
+  return result
+})
+
+function convertPatternWorkflow(card) {
+  const legacy = legacyPatternInputs.value.get(card.id)
+  if (!legacy) return
+  closeInfoFieldMenu()
+  const message = chatMsgs.value.find(m => m.role === 'assistant' && messageWorkflowId(m) === card.groupId)
+  try {
+    installMessageWorkflow(message, legacy.plan, { groupId: `${card.groupId}_image`, executionStep: !!message,
+      images: legacy.source?.files?.filter(isChatImageAttachment) || [] })
+    if (message) void persistChatMessages()
+  } catch (error) { window.$toast?.(error.message, 'error') }
+}
+
+function installMessageWorkflow(message, input, { groupId = messageWorkflowId(message), reveal = true, executionStep = true, images = [], selected = [] } = {}) {
   const workflow = normalizeTaskWorkflow(input)
   if (!workflow || !groupId) throw new Error('工作流节点或依赖关系无效。')
-  if (cards.value.some(card => card.groupId === groupId)) {
+  const existing = cards.value.filter(card => card.groupId === groupId)
+  if (existing.length) {
     if (executionStep) setExecutionStep(message, 'plan', 'completed', '这条消息已有画布节点。')
-    if (reveal) locateMessageWorkflow(message)
-    return
+    if (reveal) revealWorkflowNodes(existing)
+    return existing
   }
   if (!activeProjectId.value || projectBusy.value || projectHydrating) throw new Error('请等待画布加载完成后再编排。')
-  if (!enforceCanvasLimit(workflow.nodes.length, { kind: 'info' })) throw new Error('画布信息节点数量已达上限。')
+  const inputs = workflow.nodes.filter(n => n.kind === 'image_input')
+  const mediaCount = inputs.length + workflow.nodes.filter(n => n.kind === 'image_output').length
+  const promptCount = workflow.nodes.filter(n => n.kind === 'image_prompt').length
+  const infoCount = workflow.nodes.length - mediaCount - promptCount
+  if ((infoCount && !enforceCanvasLimit(infoCount, { kind: 'info' })) ||
+      (promptCount && !enforceCanvasLimit(promptCount, { kind: 'prompt' })) ||
+      (mediaCount && (!enforceCanvasLimit(mediaCount, { kind: 'image' }) || !enforceCanvasLimit(mediaCount, { kind: 'media' })))) {
+    throw new Error(warnMsg.value || '画布节点已达上限。')
+  }
+  const sources = (images.length ? images : selected).filter(file => /^[a-zA-Z0-9_-]{1,160}$/.test(file?.assetId || ''))
+    .map(({ assetId, name }) => ({ assetId, name }))
+  const byId = new Map(workflow.nodes.map(node => [node.id, node]))
   const linkCount = workflow.nodes.reduce((sum, node) => sum + node.dependsOn.length, 0)
   if (canvasLinks.value.length + linkCount > CANVAS_MAX_LINKS) throw new Error('画布连线数量已达上限，请先整理现有连线。')
   const previous = captureCanvasHistoryState()
@@ -16940,16 +17257,37 @@ function installMessageWorkflow(message, input, { groupId = messageWorkflowId(me
   const nodes = workflow.nodes.map(node => {
     const row = rows.get(node.level) || 0
     rows.set(node.level, row + 1)
+    const cx = x + node.level * 448
+    const cy = y + (row + (maxRows - levels.get(node.level)) / 2) * 384
+    const base = { id: idFor(node.id), groupId, workflowStage: node.id, workflowKind: node.kind, cx, cy }
+    if (node.kind === 'image_input' || node.kind === 'image_output') {
+      const isInput = node.kind === 'image_input'
+      const source = isInput && sources.length <= inputs.length ? sources[inputs.indexOf(node)] : null
+      return {
+        ...base, kind: 'media', mediaType: 'image', workflowTitle: node.title, _blankUpload: true, _fitContain: true,
+        cw: 288, ch: 300, _manualSize: true, o: seq++, r: '1:1', sp: 7, url: '', loading: false, error: '',
+        ...(source ? workflowImageFields(source) : isInput && sources.length > inputs.length ? { workflowChoices: sources } : {}),
+      }
+    }
+    if (node.kind === 'image_prompt') {
+      const requiredImages = node.dependsOn.filter(id => byId.get(id).kind === 'image_input').length
+      const model = workflowModels(requiredImages > 0)[0]
+      return { ...buildPromptCard(null, null, {
+        id: base.id, absolutePos: true, cx, cy, cw: 360, ch: 300, promptLabel: node.title, promptText: node.action,
+        modelId: model?.id, deferModelSelection: !model, ratio: 'auto', cnt: '1',
+      }), ...base, requiredImages, _manualSize: true }
+    }
     return {
-      id: idFor(node.id), groupId, kind: 'info', workflowStage: node.id, infoTitle: node.title, infoFields: [],
+      ...base, kind: 'info', infoTitle: node.title, infoFields: [],
       infoText: `目的：${node.goal}\n\n过程：${node.action}\n\n产出：${node.output}`,
-      cx: x + node.level * 432, cy: y + (row + (maxRows - levels.get(node.level)) / 2) * 272,
-      cw: 328, ch: 224, o: seq++, r: '4:3', sp: 7, url: '', loading: false, error: '',
+      cw: 328, ch: 300, o: seq++, r: '4:3', sp: 7, url: '', loading: false, error: '',
     }
   })
   let links = canvasLinks.value
   for (const node of workflow.nodes) for (const from of node.dependsOn) {
-    links = addCanvasLink(links, idFor(from), idFor(node.id), { kind: 'workflow', role: 'workflow_dependency' }).links
+    const result = addCanvasLink(links, idFor(from), idFor(node.id), workflowLink(byId.get(from), node))
+    if (result.error) throw new Error('工作流连线创建失败。')
+    links = result.links
   }
   cards.value = [...nodes, ...cards.value]
   canvasLinks.value = links
@@ -16957,8 +17295,9 @@ function installMessageWorkflow(message, input, { groupId = messageWorkflowId(me
   refreshCanvasGroupWorkflow(groupId)
   recordCanvasHistory('编排任务工作流', previous, captureCanvasHistoryState())
   scheduleCanvasProjectSave()
-  if (executionStep) setExecutionStep(message, 'plan', 'completed', `${workflow.title} · ${nodes.length} 个节点 · ${linkCount} 条依赖 · 尚未提交素材生成`)
-  if (reveal) locateMessageWorkflow(message)
+  if (executionStep) setExecutionStep(message, 'plan', 'completed', `${workflow.title} · ${nodes.length} 个节点 · ${linkCount} 条${promptCount ? '连线' : '依赖'} · 编排时未提交生成`)
+  if (reveal) revealWorkflowNodes(nodes)
+  return nodes
 }
 
 function syncCanvasMediaWorkflow(message, task, previous) {
@@ -17010,17 +17349,30 @@ function syncCanvasMediaWorkflow(message, task, previous) {
   if (previous?.status !== task.status) refreshCanvasGroupWorkflow(groupId)
 }
 
+function workflowReply(nodes) {
+  const source = nodes.find(node => node.workflowKind === 'image_input')
+  if (!source) return '已把任务目的、过程和产出编排到画布。'
+  const action = source._blankUpload ? (source.workflowChoices?.length ? '请在原图节点选一张图片' : '请在左侧节点上传原图') : '原图已接入'
+  return `${action}，核对中间的提示词后点「生成图片」。结果会显示在右侧。`
+}
+
 function organizeExistingMessage(source) {
-  const workflow = ecommerceTaskWorkflow(String(source?.accountOperationText || source?.c || ''))
+  const text = String(source?.accountOperationText || source?.c || '')
+  const workflow = patternTaskWorkflow(text) || ecommerceTaskWorkflow(text)
   if (!workflow || activePage.value !== 'workspace' || !activeProjectId.value) return
   ensureChatMessageIdentity(source)
   const previous = chatMsgs.value.find(message => message.parentMessageId === source.id && hasMessageWorkflow(message))
-  if (previous) { locateMessageWorkflow(previous); return }
+  if (previous) {
+    const legacy = messageWorkflowNodes(previous).find(c => legacyPatternInputs.value.has(c.id))
+    if (legacy) convertPatternWorkflow(legacy)
+    else locateMessageWorkflow(previous)
+    return
+  }
   const entry = assistantMsg('已把任务目的、过程和产出拆成可编辑节点。', 'affirm', { id: createChatRequestId(), parentMessageId: source.id })
   chatMsgs.value.push(entry)
   const message = chatMsgs.value.at(-1)
   message.status = 'completed'
-  try { installMessageWorkflow(message, workflow) }
+  try { message.c = workflowReply(installMessageWorkflow(message, workflow, { images: source.files?.filter(isChatImageAttachment) || [], selected: selectedWorkflowImages() })) }
   catch (error) { message.status = 'error'; message.c = ''; setExecutionStep(message, 'plan', 'failed', error.message) }
   refreshChatSummary()
   chatScroll.follow()
@@ -17060,7 +17412,10 @@ function applyLalangStreamEvent(p, message) {
     }
   }
   if (isDesktopStudio && p._workflow && message.workflowProjectId && message.workflowProjectId === activeProjectId.value) {
-    try { installMessageWorkflow(message, p._workflow, { reveal: activePage.value === 'workspace' }) }
+    try {
+      const source = chatMsgs.value.find(item => item.role === 'user' && item.id === message.parentMessageId)
+      installMessageWorkflow(message, p._workflow, { reveal: activePage.value === 'workspace', images: source?.files?.filter(isChatImageAttachment) || [], selected: message.workflowSelection || [] })
+    }
     catch (error) { setExecutionStep(message, 'plan', 'failed', error.message) }
   }
   if (p._skill) message.skill = p._skill
@@ -17137,23 +17492,11 @@ async function doChat(msg, options = {}) {
     setExecutionStep(assistantChatMessage, 'canvas', 'completed', `${canvasAgentScopeLabel.value} · 当前画布有 ${cards.value.length} 个节点`)
     assistantChatMessage.workflowProjectId = workflowProjectId
   }
-  const localWorkflow = onCanvas ? ecommerceTaskWorkflow(text) : null
-  if (localWorkflow && !requestedActionId && !resumedVideoAnalysis && !currentFiles.length) {
-    try {
-      installMessageWorkflow(assistantChatMessage, localWorkflow)
-      assistantChatMessage.c = '已把任务目的、过程和产出编排到画布。'
-      assistantChatMessage.status = 'completed'
-    } catch (error) {
-      setExecutionStep(assistantChatMessage, 'plan', 'failed', error.message)
-      assistantChatMessage.status = 'error'
-      assistantChatMessage.error = error.message
-    } finally {
-      chatBusy.value = false
-      refreshChatSummary()
-      chatScroll.toBottom()
-      if (queuedChatSubmissions.value.length && !chatDisposed) nextTick(dispatchQueuedChat)
-    }
-    return assistantChatMessage.status === 'completed'
+  const localWorkflow = onCanvas && !requestedActionId && !resumedVideoAnalysis && !currentVideoFile
+    ? (currentFiles.every(isChatImageAttachment) && patternTaskWorkflow(text)) || (!currentFiles.length && ecommerceTaskWorkflow(text)) : null
+  if (onCanvas && /工作流|任务编排|workflow/i.test(text) && !currentFiles.length) {
+    const snapshot = submission?.workflowSelection
+    assistantChatMessage.workflowSelection = snapshot ? (snapshot.projectId === workflowProjectId ? snapshot.images : []) : selectedWorkflowImages()
   }
   if (currentFiles.length) setExecutionStep(assistantChatMessage, 'input', 'running', `${currentFiles.length} 个附件`)
   else if (!onCanvas) setExecutionStep(assistantChatMessage, 'input', 'completed', '文字消息')
@@ -17258,6 +17601,22 @@ async function doChat(msg, options = {}) {
     }
     if (resumedVideoAnalysis && (!videoMedia || !videoAnalysisReference)) throw new Error('视频分析恢复信息不完整，请重新分析')
     if (currentFiles.length) setExecutionStep(assistantChatMessage, 'input', 'completed', `${currentFiles.length} 个附件已处理`)
+    if (localWorkflow) {
+      run.assertActive()
+      if (workflowProjectId !== activeProjectId.value || (submission?.workflowSelection && submission.workflowSelection.projectId !== workflowProjectId)) throw new Error('项目已切换，请回到原画布重新编排。')
+      setExecutionStep(assistantChatMessage, 'plan', 'running', '正在连接画布节点')
+      const nodes = installMessageWorkflow(assistantChatMessage, localWorkflow, {
+        images: imgs.length ? imgs : (userChatMessage.files || []).filter(isChatImageAttachment),
+        selected: assistantChatMessage.workflowSelection || [], reveal: activePage.value === 'workspace',
+      })
+      assistantChatMessage.c = workflowReply(nodes)
+      assistantChatMessage.expr = 'affirm'
+      run.completeLocal()
+      for (const file of currentFiles) if (file.url?.startsWith('blob:') && !attachFiles.value.includes(file)) URL.revokeObjectURL(file.url)
+      refreshChatSummary()
+      chatSucceeded = true
+      return true
+    }
     // 如果有文本文件内容，追加到消息
     if (extraText) {
       userChatMessage.c = text + extraText
@@ -17405,6 +17764,12 @@ async function gen(opts = {}) {
   const controlCard = reuseCard || (controlId ? findCardById(controlId) : null)
   const isOperationControl = isSeedreamOperationCard(controlCard)
   const isPromptControl = isPromptCard(controlCard)
+  if (opts.promptCardId && !controlCard) return
+  const workflowPrompt = isPromptControl && controlCard.workflowKind === 'image_prompt'
+  if (workflowPrompt) {
+    if (!checkWorkflowInput(controlCard, opts.modelId)) return
+    if (!controlCard.modelId) controlCard.modelId = promptCardModelId(controlCard)
+  }
   const hasImageSettings = isPromptControl && !isVideoPromptCard(controlCard) && !opts._skipControlSync
   if (controlCard && (isPromptControl || isOperationControl) && !opts._skipControlSync) {
     const refIds = imageSourceIdsForPrompt(controlCard.id)
@@ -17457,14 +17822,16 @@ async function gen(opts = {}) {
   isGen.value = true
   try {
   // 从画布选择解析参考图（可为空 = 文生图）
-  const wbRefs = await resolveWorkbenchRefPayload()
-  const extraReferenceImages = Array.isArray(opts.extraReferenceImages) ? opts.extraReferenceImages.filter(Boolean) : []
+  const linkedOnly = workflowPrompt ? imageSourceIdsForPrompt(controlCard.id).map((id, index) => ({ id, label: cnImgLabel(index) })) : undefined
+  const wbRefs = await resolveWorkbenchRefPayload(linkedOnly)
+  if (workflowPrompt && (findCardById(controlId) !== controlCard || !checkWorkflowInput(controlCard, opts.modelId))) return
+  const extraReferenceImages = !workflowPrompt && Array.isArray(opts.extraReferenceImages) ? opts.extraReferenceImages.filter(Boolean) : []
   const modelReferenceImages = extraReferenceImages.filter((item) => String(item?.type || 'reference').toLowerCase() !== 'layout')
   if (modelReferenceImages.length) {
     wbRefs.referenceImages = [...wbRefs.referenceImages, ...modelReferenceImages].slice(0, 10)
     wbRefs.images = [...wbRefs.images, ...modelReferenceImages.map((item) => item.base64 || item.url || item)].slice(0, 10)
   }
-  if (tab.value === 'image' && workbenchPickList.value.length && !wbRefs.images.length) {
+  if (workflowPrompt ? wbRefs.referenceImages.length !== linkedOnly.length : (tab.value === 'image' && workbenchPickList.value.length && !wbRefs.images.length)) {
     // 用户选了参考但读取失败，才报错；未选参考则继续文生图
     isGen.value = false
     modalMode.value = 'warn'
@@ -17491,7 +17858,7 @@ async function gen(opts = {}) {
 
   // ═══ 参考图：优先画布选择（图一/图二…），兼容旧 refs/prods ═══
   let uploadedIds = null
-  const useWorkbench = wbRefs.images.length > 0
+  const useWorkbench = workflowPrompt || wbRefs.images.length > 0
   if (tab.value !== 'edit' && useWorkbench) {
     const imgs = wbRefs.referenceImages.filter(x => x.base64).map((x) => ({ base64: x.base64, name: x.name, type: x.type || 'reference' }))
     if (imgs.length) {
@@ -17603,8 +17970,11 @@ async function gen(opts = {}) {
     }
   }
   const downstreamBlankCards = controlCard && isPromptControl
-    ? downstreamBlankMediaCards(cards.value, canvasLinks.value, controlCard.id, (card) => card?._blankUpload && isMediaCard(card) && mediaCardType(card) !== 'video')
+    ? downstreamBlankMediaCards(cards.value, canvasLinks.value, controlCard.id, (card) =>
+        card.workflowKind !== 'image_input' && !card.loading && !card.url && isMediaCard(card) && mediaCardType(card) !== 'video'
+        && (card._blankUpload || card.workflowKind === 'image_output'))
     : []
+  if (!isMediaReuseControl && !enforceCanvasLimit(Math.max(0, count - downstreamBlankCards.length))) return
   const reusedBlankCardIds = new Set()
   if (isMediaReuseControl) {
     const generation = buildGenerationPlaceholder()
@@ -17644,7 +18014,6 @@ async function gen(opts = {}) {
   const newResultCards = isMediaReuseControl
     ? []
     : createdCards.filter((card) => !reusedBlankCardIds.has(String(card?.id)))
-  if (!isMediaReuseControl && !enforceCanvasLimit(newResultCards.length)) { isGen.value = false; return }
   const genSourceIds = generationSourceIds
   // New results are positioned normally; downstream blank media cards remain
   // exactly where the workflow author placed them.
@@ -17997,7 +18366,9 @@ async function onCanvasDrop(e) {
   canvasDropDepth = 0
   canvasDropActive.value = false
   const fileList = e.dataTransfer?.files
-  await importCanvasMediaFiles(fileList, e.clientX, e.clientY)
+  const target = findCardById(e.target?.closest?.('[data-card-id]')?.dataset.cardId)
+  const slot = target?.workflowKind === 'image_input' && target._blankUpload ? target.id : null
+  await importCanvasMediaFiles(fileList, e.clientX, e.clientY, slot)
 }
 
 async function importCanvasMediaFiles(fileList, clientX, clientY, targetCardId = null) {
@@ -18019,6 +18390,10 @@ async function importCanvasMediaFiles(fileList, clientX, clientY, targetCardId =
     ))
     : null
   const targetType = targetCard ? mediaCardType(targetCard) : ''
+  if (targetCardId && (!targetCard || targetCard.workflowKind === 'image_output')) return
+  const workflowTarget = targetCard?.workflowKind === 'image_input'
+  if (workflowTarget && targetCard._blankUpload && targetCard._uploading) return
+  const originalSlot = workflowTarget ? cloneCanvasHistoryValue(targetCard) : null
   const targetSupported = targetCard && targetType
     ? supported.filter(file => isVideoFile(file) === (targetType === 'video'))
     : supported
@@ -18030,6 +18405,7 @@ async function importCanvasMediaFiles(fileList, clientX, clientY, targetCardId =
   }
   const selectedFiles = targetCard ? targetSupported.slice(0, 1) : supported
   const preparedFiles = await prepareUploadFiles(selectedFiles, { mediaOnly: true })
+  if (workflowTarget && (findCardById(targetCardId) !== targetCard || (targetCard._blankUpload && targetCard._uploading))) return
   if (!preparedFiles.length) return
   const files = preparedFiles
     .filter((file) => file.size <= (isVideoFile(file) ? 24 * 1024 * 1024 : CANVAS_IMAGE_MAX_SOURCE_BYTES))
@@ -18154,6 +18530,7 @@ async function importCanvasMediaFiles(fileList, clientX, clientY, targetCardId =
       upload = null
       const idx = cards.value.findIndex(x => x.id === card.id)
       if (idx !== -1) {
+        if (workflowTarget && cards.value[idx]._objectUrl !== card._objectUrl) return
         if (cards.value[idx]._objectUrl) URL.revokeObjectURL(cards.value[idx]._objectUrl)
         const completedType = canvasMediaType(item) || detectedType
         const unifiedMedia = isMediaCard(cards.value[idx])
@@ -18197,7 +18574,15 @@ async function importCanvasMediaFiles(fileList, clientX, clientY, targetCardId =
             publicUrl: `/api/canvas/images/${encodeURIComponent(item.id)}`,
           },
         }
-        cards.value[idx] = next
+        if (workflowTarget) {
+          next.workflowChoices = []
+          const before = captureCanvasHistoryState()
+          before.cards[idx] = { ...originalSlot, _blankUpload: true, _uploading: false, loading: false, url: '', _objectUrl: '', error: '', _uploadError: '' }
+          before.pendingMedia = before.pendingMedia.filter(entry => String(entry.id) !== String(card.id))
+          cards.value[idx] = next
+          refreshCanvasGroupWorkflow(next.groupId)
+          recordCanvasHistory('上传工作流原图', before, { ...captureCanvasHistoryState(), pendingMedia: before.pendingMedia })
+        } else cards.value[idx] = next
         await forgetCanvasPendingMedia(card.id)
         scheduleSaveCardLayout(next)
         if (video) refreshVideoPreview(next)
@@ -18215,6 +18600,7 @@ async function importCanvasMediaFiles(fileList, clientX, clientY, targetCardId =
       const idx = cards.value.findIndex(x => x.id === card.id)
       if (idx !== -1) {
         const cur = cards.value[idx]
+        if (workflowTarget && cur._objectUrl !== card._objectUrl) return
         const message = (err && err.message) || '上传失败'
         if (targetCard && String(cur.id) === String(targetCard.id)) {
           cards.value[idx] = { ...cur, loading: false, _uploading: false, error: message, _uploadError: message, _blankUpload: false }
@@ -18748,7 +19134,9 @@ const viewerStyle = computed(() => ({
 function viewCard(c) {
   if (!c.url) return
   resetViewerState()
-  viewerImg.value = canvasOriginalSource(c); viewerZoom.value = 100; viewerX.value = 0; viewerY.value = 0; showViewer.value = true
+  const original = canvasOriginalSource(c)
+  viewerFolder.value.assetId = String(c.assetId || extractStoredImageId(original) || extractStoredImageId(c) || '')
+  viewerImg.value = original; viewerZoom.value = 100; viewerX.value = 0; viewerY.value = 0; showViewer.value = true
 }
 /** 打开聊天生成结果大图（复用 viewer 缩放/拖拽/下载 + 局部编辑框选） */
 function openChatGenResult(result) {
@@ -18777,6 +19165,7 @@ function openChatAttachmentViewer(file) {
   viewerImg.value = url; viewerZoom.value = 100; viewerX.value = 0; viewerY.value = 0; showViewer.value = true
 }
 function resetViewerState() {
+  viewerFolder.value = { assetId: '', opening: false, error: '' }
   viewerLibraryOrigin.value = ''
   viewerLibraryReturnFocus = null
   viewerSelectMode.value = false
@@ -19039,6 +19428,25 @@ function closeViewer(options = {}) {
   endViewerSelect()
   resetViewerState()
   nextTick(() => { if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true }) })
+}
+async function openViewerLocalFolder() {
+  const folder = viewerFolder.value
+  if (!isDesktopStudio || isPlatformSignedIn.value || folder.opening) return
+  const assetId = folder.assetId || viewerChatSource.value?.assetId
+  if (!assetId) {
+    folder.error = '这张图片尚未保存到本机。'
+    return
+  }
+  folder.opening = true
+  folder.error = ''
+  try {
+    const result = await window.walangxDesktop.openStorageFolder('image', assetId)
+    if (!result?.ok) folder.error = result?.error || '打开本地目录失败，请重试。'
+  } catch {
+    folder.error = '打开本地目录失败，请重试。'
+  } finally {
+    folder.opening = false
+  }
 }
 async function downloadCurView() {
   const url = viewerImg.value
@@ -21466,6 +21874,7 @@ function stopPolling() {
 let pollRetries = {}
 function applyGenerationOutputToCard(card, item0) {
   const rawUrl = item0.url || item0
+  if (card.workflowKind === 'image_output') { card._blankUpload = false; card.error = '' }
   if (typeof item0 === 'object') Object.assign(card, canvasStoredAssetFields(item0, rawUrl))
   card.url = proxyImgUrl(item0.previewUrl || rawUrl)
   card.loading = false
@@ -22777,12 +23186,13 @@ function createBlankCanvasMediaCard(worldX, worldY) {
 }
 
 function openBlankCanvasUpload(card) {
-  if (!card?._blankUpload) return
+  if (!card?._blankUpload || card._uploading || card.workflowKind === 'image_output') return
   pendingCanvasNodeTargetId = card.id
   pendingCanvasNodeImageOrigin = null
-  canvasNodeInputAccept.value = 'image/*,video/mp4,video/webm,video/ogg'
+  canvasNodeInputAccept.value = card.workflowKind === 'image_input' ? 'image/*' : 'image/*,video/mp4,video/webm,video/ogg'
   const input = canvasNodeImageInput.value
   if (!input) return
+  input.accept = canvasNodeInputAccept.value
   input.value = ''
   input.click()
 }
@@ -22825,7 +23235,9 @@ async function onCanvasPaste(e) {
   if (!files.length && !text.trim()) return
   e.preventDefault()
   canvasContextMenu.value = null
-  if (files.length) await importCanvasMediaFiles(files, origin.clientX, origin.clientY)
+  const target = findCardById(e.target?.closest?.('[data-card-id]')?.dataset.cardId) || activeCard.value
+  const slot = target?.workflowKind === 'image_input' && target._blankUpload ? target.id : null
+  if (files.length) await importCanvasMediaFiles(files, origin.clientX, origin.clientY, slot)
   else pasteTextAtCanvas(text, origin)
 }
 function resetCanvasViewportScroll(viewport = canvasViewport.value) {
@@ -23144,8 +23556,7 @@ function syncEditImgFromWorkbench() {
   const first = workbenchPickList.value[0]
   editImg.value = first?.url || ''
 }
-async function resolveWorkbenchRefPayload() {
-  const list = workbenchPickList.value
+async function resolveWorkbenchRefPayload(list = workbenchPickList.value) {
   const referenceImages = []
   const images = []
   for (let i = 0; i < list.length; i++) {
@@ -23705,22 +24116,6 @@ window.addEventListener('click', closeWallpaperPop)
 .studio-creation-stream{display:flex;gap:10px;align-items:center;color:var(--ui-muted,var(--td));font-size:13px}
 .studio-creation-stream button{border:1px solid var(--ui-border,var(--be));border-radius:8px;padding:6px 10px;color:inherit;background:transparent;cursor:pointer}
 .studio-creation-error-code{margin-inline-start:6px;padding:1px 6px;border-radius:5px;background:color-mix(in srgb,currentColor 12%,transparent);font:600 10.5px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.update-notice{position:fixed;inset:0;z-index:10060;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.62);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
-.update-notice-panel{width:min(520px,100%);box-sizing:border-box;padding:26px 26px 20px;border-radius:20px;border:1px solid rgba(255,255,255,.12);background:#1b1d22;color:#f3f5f8;box-shadow:0 28px 70px rgba(0,0,0,.55);font-family:system-ui,sans-serif}
-.light .update-notice-panel{background:#fff;color:#172033;border-color:rgba(15,23,42,.12);box-shadow:0 24px 60px rgba(15,23,42,.25)}
-.update-notice-kicker{margin:0 0 6px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#8ab4ff}
-.light .update-notice-kicker{color:#1d4ed8}
-.update-notice-panel h2{margin:0 0 10px;font-size:20px;line-height:1.4;font-weight:650}
-.update-notice-desc{margin:0 0 12px;font-size:13.5px;line-height:1.7;opacity:.86}
-.update-notice-notes{margin:0 0 16px;padding:12px 14px;border-radius:12px;background:rgba(128,128,128,.14);font-size:12.5px;line-height:1.7;white-space:pre-wrap;max-height:168px;overflow:auto}
-.light .update-notice-notes{background:rgba(15,23,42,.05)}
-.update-notice-actions{display:flex;gap:10px;flex-wrap:wrap}
-.update-notice-primary,.update-notice-secondary{border-radius:10px;font-size:14px;padding:10px 18px;cursor:pointer;font:inherit;font-weight:600}
-.update-notice-primary{border:0;background:#3b82f6;color:#fff}
-.update-notice-primary:hover{background:#2f74e6}
-.update-notice-secondary{border:1px solid rgba(255,255,255,.18);background:transparent;color:inherit;font-weight:500}
-.light .update-notice-secondary{border-color:rgba(15,23,42,.16)}
-.update-notice-foot{margin:14px 0 0;font-size:11.5px;line-height:1.6;opacity:.55}
 .topbar-version{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;color:inherit;font:inherit;font-size:12px;cursor:default;padding:2px 4px;border-radius:6px}
 .topbar-version{cursor:pointer}
 .topbar-version:hover{background:rgba(128,128,128,.14)}

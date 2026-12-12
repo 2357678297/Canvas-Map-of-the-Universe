@@ -72,9 +72,9 @@
     <div class="image-settings-line image-settings-background">
       <div class="image-settings-background-copy">
         <span class="image-settings-label">透明背景</span>
-        <span :id="`${id}-transparency`">开启后生成无背景的透明图像（仅部分模型可用）</span>
+        <span :id="`${id}-transparency`">{{ !settings.canTransparent ? '当前模型未开放透明背景' : settings.promptTransparency ? '通过提示词请求透明 PNG，效果取决于渠道' : '开启后请求带透明通道的 PNG' }}</span>
       </div>
-      <button type="button" class="image-settings-switch canvas-settings-switch" role="switch" aria-label="透明背景" :aria-describedby="`${id}-transparency`" :aria-checked="settings.transparent" :disabled="!settings.canTransparent" :title="settings.canTransparent ? undefined : '当前模型不支持透明背景'" @click="emit('change', 'imageBackground', settings.transparent ? 'auto' : 'transparent')"><i aria-hidden="true"/></button>
+      <button type="button" class="image-settings-switch canvas-settings-switch" role="switch" aria-label="透明背景" :aria-describedby="`${id}-transparency`" :aria-checked="settings.transparent" :disabled="!settings.canTransparent" :title="settings.canTransparent ? undefined : '当前模型未开放透明背景'" @click="emit('change', 'imageBackground', settings.transparent ? 'auto' : 'transparent')"><i aria-hidden="true"/></button>
     </div>
 
     <div class="image-settings-line image-settings-background">
@@ -181,7 +181,8 @@ useCanvasAnchoredPanel(panel, () => props.anchor, () => props.viewport)
 <style scoped>
 .canvas-image-settings {
   position: fixed;
-  z-index: 9000;
+  /* Above the workspace dock (10001), below the editor modal (10012). */
+  z-index: 10002;
   box-sizing: border-box;
   width: min(520px, var(--canvas-panel-max-width, calc(100vw - 24px)));
   max-height: var(--canvas-panel-max-height, calc(100vh - 24px));
@@ -217,6 +218,10 @@ useCanvasAnchoredPanel(panel, () => props.anchor, () => props.viewport)
 .canvas-image-settings button, .canvas-image-settings input { font-family: inherit; }
 .canvas-image-settings button { cursor: pointer; }
 .canvas-image-settings button:disabled { cursor: default; }
+.image-settings-switch[aria-label="透明背景"] { min-width: 40px; min-height: 28px; justify-content: flex-end; }
+.image-settings-switch[aria-label="透明背景"]::before { inset: 0; }
+.image-settings-switch[aria-label="透明背景"]:disabled { opacity: .48; cursor: not-allowed; }
+.image-settings-switch[aria-label="透明背景"][aria-checked="true"] { --canvas-settings-on: var(--ui-action, #2563eb); }
 .image-settings-chip {
   display: grid;
   place-content: center;

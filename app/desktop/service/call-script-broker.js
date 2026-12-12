@@ -1,4 +1,5 @@
 import { joinCustomApiUrl } from '../../shared/user-custom-api.js';
+import { desktopGptImageProfile, STANDARD_IMAGE_QUALITIES } from '../../shared/image-size-presets.js';
 import { limitedResponse, parseCustomMediaResult } from '../../server/services/custom-api-media.js';
 import { runCallScript } from './call-script-runtime.js';
 import { desktopError } from './store.js';
@@ -71,14 +72,15 @@ export function scriptPrompt(value, fallback) {
   return value;
 }
 
-export function scriptOptions(input, base, kind) {
+export function scriptOptions(input, base, kind, model) {
   if (input == null) return base;
   if (typeof input !== 'object' || Array.isArray(input)) throw invalid('脚本的 options 必须是对象。');
   const { ratio = base.ratio, resolution = base.resolution, duration = base.duration, count = base.count, quality = base.quality, background = base.background, generateAudio = base.generateAudio } = input;
+  const qualities = desktopGptImageProfile(model)?.qualities ?? STANDARD_IMAGE_QUALITIES;
   if (typeof ratio !== 'string' || !/^(?:\d{1,2}:\d{1,2}|auto|adaptive)$/.test(ratio)
       || typeof resolution !== 'string' || !(kind === 'video' ? /^(?:2K|4K|360p|480p|512p|540p|720p|768p|1080p)$/ : /^(?:1K|2K|4K|480p|720p|1080p)$/).test(resolution)
       || !Number.isInteger(count) || count < 1 || count > 4 || (kind === 'video' && (count !== 1 || !Number.isInteger(duration) || duration < 1 || duration > 30))
-      || (quality && !['auto', 'low', 'medium', 'high'].includes(quality)) || (background && !['auto', 'opaque', 'transparent'].includes(background))) {
+      || (quality && !qualities.includes(quality)) || (background && !['auto', 'opaque', 'transparent'].includes(background))) {
     throw invalid('脚本提供的生成参数无效。');
   }
   return { ratio, resolution, duration, count, quality, background, ...(kind === 'video' && typeof generateAudio === 'boolean' ? { generateAudio } : {}) };

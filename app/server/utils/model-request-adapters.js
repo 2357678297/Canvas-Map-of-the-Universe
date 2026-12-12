@@ -1,5 +1,5 @@
 import { effectiveCapabilities } from "../../shared/model-capability-schema.js";
-import { resolveImageOutputFields, withPromptHints } from "../../shared/image-output-fields.js";
+import { geminiImageBackground, resolveImageOutputFields, withPromptHints } from "../../shared/image-output-fields.js";
 import { renderProtocolRequest } from '../services/protocol-template-engine.js';
 
 const COMMON_RATIOS = new Set([
@@ -258,9 +258,9 @@ export function buildGenerationRequestForModel(modelId, canonical = {}, upstream
 
   if (adapter.protocol === 'gemini-images') {
     if (Number(canonical.n ?? canonical.count ?? 1) !== 1) throw new Error('Gemini 原生图片每次请求仅支持一张图片');
-    // Gemini 协议没有 background 字段：透明背景与 SVG 只能通过提示词与 responseModalities 表达。
+    const backgroundConfig = geminiImageBackground(model, canonical.background);
     const output = resolveImageOutputFields('gemini-images', {
-      background: canonical.background,
+      background: backgroundConfig.background ? 'auto' : canonical.background,
       acceptSvg: canonical.acceptSvg === true,
     });
     const finalPrompt = withPromptHints(prompt, output.promptHints);
@@ -272,7 +272,7 @@ export function buildGenerationRequestForModel(modelId, canonical = {}, upstream
       return { inlineData: { mimeType: match[1], data: match[2] } };
     })];
     const contents = [{ role: 'user', parts }];
-    const imageConfig = { ...(ratio !== 'auto' ? { aspectRatio: ratio } : {}), imageSize: resolution };
+    const imageConfig = { ...(ratio !== 'auto' ? { aspectRatio: ratio } : {}), imageSize: resolution, ...backgroundConfig };
     const generationConfig = { responseModalities: output.fields.responseModalities || ['TEXT', 'IMAGE'], imageConfig };
     const template = upstream.requestTemplate || {};
     const rendered = renderProtocolRequest({

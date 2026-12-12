@@ -25,14 +25,53 @@ export const OPENAI_FIXED_IMAGE_SIZES = Object.freeze({
   '3:1': '1536x512',
 })
 
-/** 'auto' 原样返回；未知比例退回 auto，避免把 undefined 发给上游。 */
-export function imageSizeForRatio(ratio) {
-  const value = String(ratio || '').trim()
-  if (!value || value === 'auto') return 'auto'
-  return OPENAI_FIXED_IMAGE_SIZES[value] || 'auto'
+export const STANDARD_IMAGE_QUALITIES = Object.freeze(['auto', 'low', 'medium', 'high'])
+const extendedQualities = Object.freeze([...STANDARD_IMAGE_QUALITIES, 'xhigh', 'max'])
+const nativeSizes = Object.freeze(['1K'])
+const flexibleSizes = Object.freeze(['1K', '2K', '4K'])
+
+// Official Images model families and their shared generation/edit parameters:
+// https://github.com/openai/openai-node/blob/main/src/resources/images.ts
+// This lookup is for capabilities only. Never replace the channel's model string.
+const profiles = [
+  ['gpt-image-2.6', STANDARD_IMAGE_QUALITIES, nativeSizes],
+  ['gpt-image-2.5', extendedQualities, flexibleSizes],
+  ['gpt-image-2', STANDARD_IMAGE_QUALITIES, flexibleSizes],
+  ['gpt-image-1.5', STANDARD_IMAGE_QUALITIES, nativeSizes],
+  ['gpt-image-1-mini', STANDARD_IMAGE_QUALITIES, nativeSizes],
+  ['gpt-image-1', STANDARD_IMAGE_QUALITIES, nativeSizes],
+  ['chatgpt-image-latest', STANDARD_IMAGE_QUALITIES, nativeSizes],
+].map(([prefix, qualities, resolutions]) => Object.freeze({ prefix, qualities, resolutions }))
+
+export function gptImageProfileForName(value) {
+  // Channel aliases only affect lookup. The original name goes on the wire.
+  const name = String(value || '').trim().toLowerCase()
+    .replace(/^openai\//, '')
+    .replace(/^gpt(?:[-_ ]?image)?[-_ ]?(?=2\.5(?:$|[-_:@/#\s]|\.(?!\d)))/, 'gpt-image-')
+  // A delimiter starts a channel suffix, but .<digit> continues a version.
+  return profiles.find(({ prefix }) => name.startsWith(prefix) && /^(?:$|[-_:@/#\s]|\.(?!\d))/.test(name.slice(prefix.length))) || null
 }
 
-// Only these models declare the GPT Image 1 quality and transparency contract.
+export function desktopGptImageProfile(model) {
+  return model?.adapter === 'openai-images' ? gptImageProfileForName(model.model) : null
+}
+
 export function supportsDesktopGptImageControls(model) {
-  return model?.adapter === 'openai-images' && ['gpt-image-1', 'gpt-image-1-mini', 'gpt-image-1.5'].includes(String(model.model || '').toLowerCase())
+  return Boolean(desktopGptImageProfile(model))
+}
+
+/** The Images API has a single size field, not independent ratio/resolution fields. */
+export function imageSizeForRatio(ratio, resolution = '1K') {
+  const value = String(ratio || 'auto').trim()
+  if (resolution === '1K') return Object.hasOwn(OPENAI_FIXED_IMAGE_SIZES, value) ? OPENAI_FIXED_IMAGE_SIZES[value] : 'auto'
+  if (!flexibleSizes.includes(resolution)) return null
+  const preset = value === 'auto' ? '1:1' : value
+  if (!IMAGE_RATIO_CHOICES.includes(preset)) return null
+  const [w, h] = preset.split(':').map(Number)
+  // Keep the exact ratio on a 16 px grid, within both the long-edge and area caps.
+  const gcd = (a, b) => b ? gcd(b, a % b) : a
+  const unit = 16 / gcd(w, h)
+  const edge = resolution === '2K' ? 2048 : 3840
+  const scale = Math.floor(Math.min(edge / Math.max(w, h), Math.sqrt(3840 * 2160 / (w * h))) / unit)
+  return `${Math.round(w * unit * scale)}x${Math.round(h * unit * scale)}`
 }

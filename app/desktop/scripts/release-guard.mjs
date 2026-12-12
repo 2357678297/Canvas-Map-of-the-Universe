@@ -24,7 +24,6 @@ const offline = args.has('--offline')
 const json = args.has('--json')
 const assetNames = version => [
   `WalangxStudio-Setup-${version}-x64.exe`,
-  `WalangxStudio-Portable-${version}-x64.exe`,
   `WalangxStudio-Source-${version}.zip`,
   'SHA256SUMS.txt',
 ]
@@ -119,11 +118,11 @@ try {
       const lines = text.trim().split(/\r?\n/).filter(Boolean)
       const named = new Set(lines.map(line => line.split(/\s{2,}/)[1]))
       const lacking = covered.filter(name => !named.has(name))
-      const textOk = lines.length > 0 && !lacking.length && lines.every(line => /^[a-f0-9]{64}\s{2}\S+$/.test(line))
+      const textOk = !lacking.length && covered.every(name => lines.includes(`${digestOf(name).slice(7)}  ${name}`))
       record(true, 'release.checksums', lines.length
-        ? `${lines.length} 行校验和与资产摘要一致${textOk ? '' : '（文本与摘要不符，需人工确认）'}`
+        ? `${covered.length} 项资产${textOk ? '校验和匹配' : '校验和不符'}`
         : `${covered.length} 个资产摘要齐全（下载不可达，未核对文本）`)
-      if (lines.length) record(textOk, 'release.checksums.text', textOk ? '文本内容与资产摘要一致' : `校验和文件缺少 ${lacking.join('、') || '内容格式异常'}`)
+      if (lines.length) record(textOk, 'release.checksums.text', textOk ? '文本内容与资产摘要一致' : `校验和缺失或不符：${lacking.join('、') || '请核对文件摘要'}`)
     } else {
       record(false, 'release.checksums', computed ? '资产摘要重复' : '资产缺少 sha256 摘要')
     }

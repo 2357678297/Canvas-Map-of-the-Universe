@@ -162,6 +162,7 @@ export function createLalangChatRun({ message, isCurrent = () => true, ownerUser
     get stopped() { return stopRequested },
     assertActive,
     waitFor,
+    completeLocal() { assertActive(); finish('completed') },
     setActivity(label) {
       if (writable()) { message.activity = label; onChange?.() }
     },

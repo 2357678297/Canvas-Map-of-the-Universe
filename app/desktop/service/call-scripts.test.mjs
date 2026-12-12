@@ -160,6 +160,45 @@ test('all new image template capabilities are enabled and the extra adapters use
   assert.deepEqual(calls[5].body.images, [{ type: 'image_url', url: image }, { type: 'image_url', url: image }]);
 });
 
+test('transparent backgrounds follow the image model and adapter, and switch off without leaking to other requests', async t => {
+  const { calls, saveModels, generate, request } = await setup(t);
+  const definitions = [
+    ['banana', 'nano-banana-3', 'gemini-image'], ['banana-alt', 'gemini-nano-banana-3-c', 'gemini-image'],
+    ['previous', 'nano-banana-2', 'gemini-image'], ['near', 'nano-banana-30', 'gemini-image'],
+    ['gpt', 'gpt-image-2.5-c', 'openai-images'], ['short', 'gpt2.5-c', 'openai-images'],
+    ['images', 'banana3-cn', 'openai-images'], ['chat', 'nano-banana-3', 'openai-chat'],
+    ['responses', 'gpt-image-2.5-c', 'openai-responses-image'], ['agnes', 'nano-banana-3', 'agnes-image'],
+  ];
+  await saveModels(definitions.map(([id, model, adapter]) => ({ id, model, adapter, label: `Display ${id}` })));
+  const catalog = (await request('/api/models')).models;
+  for (const [id] of definitions) {
+    const entry = catalog.find(item => item.id === `desktop:${id}`);
+    assert.equal(entry.capabilities.controls.background.values.includes('transparent'), !['previous', 'near'].includes(id), id);
+  }
+  for (const [id, model, adapter] of definitions) {
+    await generate(`alpha-${id}`, id, { background: 'transparent', ...(adapter === 'gemini-image' ? { resolution: '4K', referenceImages: [image] } : {}) });
+    const { body, url } = calls.at(-1);
+    if (adapter === 'gemini-image') {
+      assert.equal(url, `/v1beta/models/${model}:generateContent`);
+      assert.equal(body.generationConfig.imageConfig.background, id.startsWith('banana') ? 'TRANSPARENT' : undefined);
+      assert.equal(body.generationConfig.imageConfig.imageSize, '4K');
+      assert.equal(body.contents[0].parts[1].inlineData.data, base64);
+      assert.equal(body.background, undefined);
+    } else {
+      assert.equal(body.model, model);
+      if (id === 'chat') assert.match(body.messages[0].content[0].text, /透明背景 PNG/);
+      else {
+        const fields = id === 'responses' ? body.tools[0] : body;
+        assert.equal(fields.background, 'transparent');
+        assert.equal(fields.output_format, 'png');
+      }
+    }
+    if (['previous', 'near'].includes(id)) continue;
+    await generate(`normal-${id}`, id, { background: 'auto' });
+    assert.doesNotMatch(JSON.stringify(calls.at(-1).body), /transparent|透明背景|output_format/i);
+  }
+});
+
 test('call script clones persist and execute with the chosen channel; backups remap references and never copy its key by default', async t => {
   const { request, calls, saveModels, generate, service, start, dir } = await setup(t);
   const path = '/api/desktop/call-scripts';

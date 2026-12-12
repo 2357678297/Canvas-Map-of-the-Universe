@@ -7,10 +7,11 @@ import { fileURLToPath } from 'node:url'
 import { createStudioHandler, isStudioUrl, ONBOARDING_URL, STUDIO_SCHEME, WORKBENCH_URL } from './host.mjs'
 import { createDesktopUsage } from './usage.mjs'
 import { LIVE_EDITOR_REASONS, LIVE_UPDATE_DELAY, liveReleaseFor } from './live-release.mjs'
+import { createInstallerUpdate, latestEndpoint, releaseInfo, repository as UPDATE_REPOSITORY } from './installer-update.mjs'
+import { installedApp, prepareHandoff } from './installer-handoff.mjs'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const runtimeDir = join(root, 'runtime')
-const portableLauncher = app.isPackaged ? process.env.PORTABLE_EXECUTABLE_FILE : undefined
 const sessionToken = randomBytes(32).toString('hex')
 const platformHosts = new Set(['walangx.cn', 'www.walangx.cn', 'desktop.walangx.cn', 'pay.walangx.cn'])
 const usageIntervalMs = 60 * 1000
@@ -176,40 +177,85 @@ function scheduleWindowStateSave() {
   windowStateTimer.unref?.()
 }
 
-const UPDATE_REPOSITORY = '2357678297/Canvas-Map-of-the-Universe'
-const updateEndpoint = String(process.env.WALANGX_UPDATE_ENDPOINT || `https://api.github.com/repos/${UPDATE_REPOSITORY}/releases/latest`).trim()
-const updateCache = { at: 0, value: null }
+const installation = installedApp({
+  packaged: app.isPackaged && process.platform === 'win32' && process.arch === 'x64',
+  release: configuration.release, live: liveRelease, executable: process.execPath,
+  version: app.getVersion(), localAppData: process.env.LOCALAPPDATA,
+})
+const updateEndpoint = app.isPackaged ? latestEndpoint : String(process.env.WALANGX_UPDATE_ENDPOINT || latestEndpoint).trim()
+const updateCache = { at: 0, value: null, installer: null }
 const UPDATE_CACHE_MS = 30 * 60 * 1000
+const updateDirectory = join(dataDir, 'setup-updates')
+let finishInstall
+let preparingInstall = false
+const updater = createInstallerUpdate({
+  directory: updateDirectory,
+  notify(state) {
+    if (window && !window.isDestroyed() && !window.webContents.isDestroyed() &&
+        window.webContents.mainFrame?.url.split(/[?#]/, 1)[0] === WORKBENCH_URL) {
+      window.webContents.send('studio:update-state', state)
+    }
+  },
+})
 
-/**
- * 读取最新正式版本。只回应版本号与链接，不下载任何东西；
- * 网络不可用、被限流或返回异常时安静失败，绝不阻塞启动。
- */
+let checkingRelease
 async function checkUpdate(force = false) {
+  if (checkingRelease) return checkingRelease
+  if (updateCache.value && !['idle', 'paused', 'failed'].includes(updater.state.phase)) return updateCache.value
+  checkingRelease = readLatestRelease(force).finally(() => { checkingRelease = null })
+  return checkingRelease
+}
+
+async function readLatestRelease(force) {
   const now = Date.now()
   if (!force && updateCache.value && now - updateCache.at < UPDATE_CACHE_MS) return updateCache.value
   try {
     const response = await fetch(updateEndpoint, {
       headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'walangx-studio-update-check' },
+      redirect: 'error',
       signal: AbortSignal.timeout(8000),
     })
     if (!response.ok) return { ok: false, error: `HTTP ${response.status}` }
     const release = await response.json()
-    const version = String(release.tag_name || '').replace(/^v/i, '')
-    if (!/^\d+\.\d+\.\d+$/.test(version)) return { ok: false, error: '版本号格式未知' }
-    const value = {
-      ok: true,
-      version,
-      title: String(release.name || `浪浪创意工作台 ${version}`).slice(0, 200),
-      url: String(release.html_url || `https://github.com/${UPDATE_REPOSITORY}/releases/tag/v${version}`),
-      publishedAt: String(release.published_at || ''),
-      notes: String(release.body || '').slice(0, 4000),
-    }
+    const { notice: value, installer } = releaseInfo(release, app.getVersion(), !!installation && updateEndpoint === latestEndpoint)
+    updateCache.installer = installer
     updateCache.at = now
     updateCache.value = value
     return value
   } catch (error) {
     return { ok: false, error: error?.name === 'TimeoutError' ? '检查超时' : (error?.message || '检查失败') }
+  }
+}
+
+async function installUpdate(version) {
+  const asset = updateCache.installer
+  if (!installation || !asset || asset.version !== version || updater.state.phase !== 'ready' ||
+      preparingInstall || restartRequested || quitInProgress || !workbenchService) return { ok: false, error: '安装包尚未就绪。' }
+  if (storageOperationActive || workbenchService.liveUpdateBlockReason()) return { ok: false, waiting: true }
+  preparingInstall = true
+  let held = false
+  try {
+    const installer = await updater.prepare(asset)
+    if (!installer) return { ok: false, error: '安装前校验失败，请重新下载。' }
+    if (storageOperationActive || quitInProgress || restartRequested || workbenchService.holdForLiveRestart()) {
+      return { ok: false, waiting: true }
+    }
+    held = true
+    const start = await prepareHandoff({ installation, helper: join(runtimeDir, 'StudioUpdate.exe'), installer, asset, directory: updateDirectory })
+    const grant = await start()
+    if (quitInProgress || restartRequested) return { ok: false, error: '工作台正在退出。' }
+    finishInstall = grant
+    allowClose = true
+    setImmediate(() => app.quit())
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: error.code ? '准备安装失败，请检查磁盘空间或手动安装。' : error.message }
+  } finally {
+    if (!finishInstall) {
+      if (held) workbenchService.releaseRestartHold()
+      updater.restore()
+      preparingInstall = false
+    }
   }
 }
 
@@ -313,13 +359,7 @@ function relaunchStudio() {
     app.relaunch({ execPath: liveRelease.launcher, args: [] })
     return
   }
-  if (!portableLauncher) {
-    app.relaunch()
-    return
-  }
-  // 外层启动器会清理本次解包目录，重启从便携程序所在目录重新解包。
-  process.chdir(dirname(portableLauncher))
-  app.relaunch({ execPath: portableLauncher, args: process.argv.slice(1) })
+  app.relaunch({ args: process.argv.slice(1).filter(arg => !['--updated', '--update-restored'].includes(arg)) })
 }
 
 function requestRestart() {
@@ -330,7 +370,7 @@ function requestRestart() {
 
 function storageCommand(callback) {
   return async (...args) => {
-    if (!workbenchService || !usage.hasAccepted() || restartRequested || quitInProgress) return { ok: false, error: '工作台暂不可用。' }
+    if (!workbenchService || !usage.hasAccepted() || restartRequested || quitInProgress || preparingInstall) return { ok: false, error: '工作台暂不可用。' }
     if (storageOperationActive) return { ok: false, error: '正在处理另一项储存操作。' }
     storageOperationActive = true
     try {
@@ -467,6 +507,18 @@ function registerIpc() {
     await shell.openExternal('https://github.com/2357678297/Canvas-Map-of-the-Universe')
   }, WORKBENCH_URL)
   register('check-update', force => checkUpdate(force === true), WORKBENCH_URL)
+  register('update-state', () => updater.state, WORKBENCH_URL)
+  register('download-update', async version => {
+    if (checkingRelease) await checkingRelease
+    const asset = updateCache.installer
+    if (!asset || version !== asset.version || !installation || quitInProgress || restartRequested || preparingInstall) {
+      return { ok: false, error: '安装包信息已变化，请重新检查更新。' }
+    }
+    if (!updater.start(asset)) return { ok: false, error: '更新任务正在进行。' }
+    return { ok: true }
+  }, WORKBENCH_URL)
+  register('pause-update', async () => { await updater.pause(); return updater.state }, WORKBENCH_URL)
+  register('install-update', installUpdate, WORKBENCH_URL)
   register('copy-text', text => {
     if (typeof text !== 'string' || !text.trim() || text.length > 20_000) return { ok: false }
     clipboard.writeText(text)
@@ -486,7 +538,7 @@ function registerIpc() {
   register('exit', () => { app.quit() }, ONBOARDING_URL)
   register('live-workbench-ready', () => {
     const version = app.getVersion()
-    if (!liveRelease) return { buildId: '', version }
+    if (!liveRelease) return { buildId: '', version, installed: !!installation, restored: process.argv.includes('--update-restored') }
     liveRendererReady = true
     liveRelease.report('ready')
     setImmediate(checkLiveRelease)
@@ -517,7 +569,8 @@ function registerIpc() {
   register('restart', () => {
     if (restartRequested) return { ok: true }
     if (quitInProgress) return { ok: false, error: '程序正在退出。' }
-    if ((liveRelease && !existsSync(liveRelease.launcher)) || (portableLauncher && !existsSync(portableLauncher))) {
+    if (preparingInstall) return { ok: false, error: '正在准备安装更新。' }
+    if (liveRelease && !existsSync(liveRelease.launcher)) {
       return { ok: false, error: '找不到工作台启动文件，请先恢复该文件。' }
     }
     return requestRestart()
@@ -550,9 +603,15 @@ function registerIpc() {
     storage.choose(kind)
     return storageSnapshot(storage, studioSession)
   }), WORKBENCH_URL)
-  register('open-storage-folder', storageCommand(async (storage, _studioSession, kind) => {
+  register('open-storage-folder', storageCommand(async (storage, _studioSession, kind, assetId) => {
+    if (assetId !== undefined) {
+      if (kind !== 'image') return { ok: false, error: '请选择图片。' }
+      const original = await storage.prepareImageFile(assetId, app.getPath('pictures'))
+      shell.showItemInFolder(original)
+      return {}
+    }
     const failure = await shell.openPath(storage.reveal(kind))
-    return failure ? { ok: false, error: '无法打开目录，请检查磁盘是否可用。' } : {}
+    return failure ? { ok: false, error: '打开目录失败，请检查磁盘是否可用。' } : {}
   }), WORKBENCH_URL)
   register('clear-local-cache', storageCommand(async (storage, studioSession) => {
     await storage.clearCovers()
@@ -659,13 +718,18 @@ if (primaryInstance) {
     liveWatcher?.close()
     void (async () => {
       try {
+        await updater.pause()
         if (startup) await startup.catch(() => {})
-        await workbenchService?.close()
-      } finally {
-        try { await usage.close() } finally {
-          shuttingDown = true
-          try { if (restartRequested) relaunchStudio() } finally { app.quit() }
+        try { await workbenchService?.close() } finally { await usage.close() }
+        if (finishInstall) await finishInstall()
+      } catch {
+        if (finishInstall) {
+          dialog.showErrorBox('更新已暂停', '工作台未正常完成保存，保留原版本。请重新打开后再试。')
+          restartRequested = true
         }
+      } finally {
+        shuttingDown = true
+        try { if (restartRequested) relaunchStudio() } finally { app.quit() }
       }
     })().catch(() => {})
   })

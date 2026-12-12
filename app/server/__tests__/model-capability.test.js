@@ -467,6 +467,18 @@ describe("model capability contract", () => {
     expect(request.body.n).toBe(2)
   })
 
+  it('passes the Banana 3 native background only for an explicit selection', () => {
+    const upstream = { endpoint: 'https://example.test', model: 'nano-banana-3-c', apiKey: 'key' }
+    const build = background => buildGenerationRequestForModel('google.gemini-image', {
+      prompt: 'logo', resolution: '4K', ratio: '3:4', background,
+    }, upstream).body
+    const output = build('transparent')
+    expect(output.generationConfig.imageConfig).toEqual({ aspectRatio: '3:4', imageSize: '4K', background: 'TRANSPARENT' })
+    expect(output.contents[0].parts[0].text).toBe('logo')
+    expect(build('auto').generationConfig.imageConfig).not.toHaveProperty('background')
+    expect(build('opaque').generationConfig.imageConfig.background).toBe('OPAQUE')
+  })
+
   it("does not expose image controls from a text model", () => {
     const text = effectiveCapabilities({ id: 'chat-model', role: 'text' })
     expect(text.family).toBe('text')

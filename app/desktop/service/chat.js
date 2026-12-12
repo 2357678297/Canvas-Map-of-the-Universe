@@ -6,14 +6,15 @@ import { normalizeTaskWorkflow } from '../../shared/task-workflow.js';
 
 const workflowTool = {
   name: 'plan_canvas_workflow',
-  description: '创建可编辑的画布任务节点和依赖。仅在用户明确要求编排工作流时使用，不执行素材生成。',
+  description: '仅在明确要求编排时使用，不执行生成。按交付目标精简步骤。图生图用 image_input → image_prompt → image_output，文生图用 image_prompt → image_output。每个提示词只配一个输出，多个独立分支可复用原图。不要将补画、放大或衍生图当成默认步骤。其他说明用 info。',
   parameters: { type: 'object', required: ['title', 'nodes'], properties: {
     title: { type: 'string' },
     nodes: { type: 'array', minItems: 2, maxItems: 12, items: {
-      type: 'object', required: ['id', 'title', 'goal', 'action', 'output', 'dependsOn'],
+      type: 'object', required: ['id', 'kind', 'title', 'goal', 'action', 'output', 'dependsOn'],
       properties: {
         id: { type: 'string', description: '短英文标识，整组唯一' }, title: { type: 'string' }, goal: { type: 'string' },
-        action: { type: 'string' }, output: { type: 'string' },
+        kind: { type: 'string', enum: ['info', 'image_input', 'image_prompt', 'image_output'] },
+        action: { type: 'string', description: 'image_prompt 填可直接用于图像模型的提示词，可依赖原图及信息卡；image_input 无依赖；image_output 只依赖对应的提示词。' }, output: { type: 'string' },
         dependsOn: { type: 'array', items: { type: 'string' }, description: '依赖的节点 ID，必须在本节点之前出现；并行分支可依赖同一节点' },
       },
     } },

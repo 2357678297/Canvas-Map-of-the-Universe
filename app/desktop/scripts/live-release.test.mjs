@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
@@ -15,7 +15,7 @@ const b = 'b'.repeat(64)
 const pointer = id => id + '\n'
 
 async function fixture(t) {
-  const root = await mkdtemp(join(tmpdir(), 'studio-live-test-'))
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'studio-live-test-'))
   t.after(() => rm(root, { force: true, recursive: true }))
   await writeFile(join(root, 'Launcher.exe'), 'fixture')
   const versions = join(root, 'versions')

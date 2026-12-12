@@ -25,7 +25,7 @@ export function resolveRemoteMediaUrl(value, baseUrl) {
   }
 }
 
-function formatFromBytes(bytes) {
+export function formatFromBytes(bytes) {
   const prefix = bytes.toString('hex', 0, 12);
   if (prefix.startsWith('89504e470d0a1a0a')) return 'image/png';
   if (prefix.startsWith('ffd8ff')) return 'image/jpeg';

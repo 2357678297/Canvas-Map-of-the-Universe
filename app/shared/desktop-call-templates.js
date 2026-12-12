@@ -21,6 +21,7 @@ const scriptHelp = (audio = false) => `/**
  * @param {object} params.options 当前比例、分辨率、质量和数量等
  * @param {string} [params.options.ratio] 图片或视频比例，例如 16:9 或 auto
  * @param {string} [params.options.resolution] 分辨率，例如 1K 或 720p
+ * @param {'auto'|'transparent'|'opaque'} [params.options.background] 背景模式
  * @param {number} [params.options.count] 生成数量
  * @param {number} [params.options.duration] 视频秒数
  * @param {object} params.utils 受限的工作台调用工具
@@ -39,7 +40,7 @@ export const audioCallScriptHelp = scriptHelp(true);
 
 const delegateCode = (note, help) => `${help}\n\nasync function main(params) {\n  const { prompt, utils } = params;\n  // ${note}\n  return await utils.runBuiltin({ prompt });\n}\n`;
 
-const geminiCode = `${callScriptHelp}\n\nasync function main(params) {\n  const { model, prompt, images, options, utils } = params;\n  if (options.count !== 1) throw new Error('Gemini 图片模板每次生成一张。');\n  const parts = [\n    { text: prompt },\n    ...images.map((image) => {\n      const [header, data] = image.split(',');\n      return { inlineData: { mimeType: header.slice(5, -7), data } };\n    }),\n  ];\n  const imageConfig = { imageSize: options.resolution };\n  if (options.ratio !== 'auto') imageConfig.aspectRatio = options.ratio;\n  const result = await utils.request({\n    method: 'POST',\n    path: '/v1beta/models/' + encodeURIComponent(model) + ':generateContent',\n    body: {\n      contents: [{ role: 'user', parts }],\n      generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig },\n    },\n  });\n  return (result.candidates || []).flatMap(({ content }) =>\n    (content?.parts || []).filter(({ inlineData }) => inlineData?.data)\n      .map(({ inlineData }) => 'data:' + inlineData.mimeType + ';base64,' + inlineData.data),\n  );\n}\n`;
+const geminiCode = `${callScriptHelp}\n\nasync function main(params) {\n  const { model, prompt, images, options, utils } = params;\n  if (options.count !== 1) throw new Error('Gemini 图片模板每次生成一张。');\n  const parts = [\n    { text: prompt },\n    ...images.map((image) => {\n      const [header, data] = image.split(',');\n      return { inlineData: { mimeType: header.slice(5, -7), data } };\n    }),\n  ];\n  const imageConfig = { imageSize: options.resolution };\n  if (options.ratio !== 'auto') imageConfig.aspectRatio = options.ratio;\n  if (options.background === 'transparent') imageConfig.background = 'TRANSPARENT';\n  const result = await utils.request({\n    method: 'POST',\n    path: '/v1beta/models/' + encodeURIComponent(model) + ':generateContent',\n    body: {\n      contents: [{ role: 'user', parts }],\n      generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig },\n    },\n  });\n  return (result.candidates || []).flatMap(({ content }) =>\n    (content?.parts || []).filter(({ inlineData }) => inlineData?.data)\n      .map(({ inlineData }) => 'data:' + inlineData.mimeType + ';base64,' + inlineData.data),\n  );\n}\n`;
 
 const template = (id, icon, description, note, { code, name, ...display } = {}) => ({
   id, baseAdapter: id, icon, kind: desktopAdapters[id].kind, source: 'builtin',

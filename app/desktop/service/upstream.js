@@ -5,8 +5,8 @@ import { buildCustomMediaRequest, limitedResponse, parseCustomMediaResult } from
 import { normalizeEditMask } from '../../server/utils/ai-edit-mask.js';
 import { buildEditSelectionMaskForSource, normalizeEditSelection, EDIT_SELECTION_CONTRACT } from '../../server/utils/edit-selection.js';
 import { joinCustomApiUrl } from '../../shared/user-custom-api.js';
-import { IMAGE_RATIO_CHOICES, OPENAI_FIXED_IMAGE_SIZES, imageSizeForRatio, supportsDesktopGptImageControls } from '../../shared/image-size-presets.js';
-import { resolveImageOutputFields, withPromptHints } from '../../shared/image-output-fields.js';
+import { imageSizeForRatio, desktopGptImageProfile } from '../../shared/image-size-presets.js';
+import { imageBackgroundMode, resolveImageOutputFields, withPromptHints } from '../../shared/image-output-fields.js';
 import { LOOPBACK } from './models.js';
 import { dataMedia, mediaId } from './assets.js';
 import { downloadRemoteMedia, resolveRemoteMediaUrl } from './media-proxy.js';
@@ -198,7 +198,7 @@ export function createUpstream({ assets, credentials, store }) {
       native: async (overrides, requestSignal) => {
         nativeResult = await generateBuiltin({ ...task,
           prompt: scriptPrompt(overrides?.prompt, prompt),
-          parameters: scriptOptions(overrides?.options, parameters, kind),
+          parameters: scriptOptions(overrides?.options, parameters, kind, selection.model),
         }, requestSignal, imageUrls);
         const { authorize, ...result } = nativeResult;
         return result;
@@ -241,17 +241,19 @@ export function createUpstream({ assets, credentials, store }) {
       return { status: 'processing', upstreamTaskId: payload.name, urls: [] };
     }
     if (model.adapter === 'openai-images') {
-      const size = imageSizeForRatio(parameters.ratio);
-      if (!size || parameters.resolution !== '1K') throw desktopError('OpenAI Images 模板支持 1K 及 1:1、3:2、2:3 或自动比例');
+      const profile = desktopGptImageProfile(model);
+      const resolutions = profile?.resolutions ?? ['1K'];
+      if (!resolutions.includes(parameters.resolution)) throw desktopError(`该 Images 模型可用分辨率：${resolutions.join('、')}`);
+      const size = imageSizeForRatio(parameters.ratio, parameters.resolution);
+      if (!size) throw desktopError('请选择当前模型支持的宽高比和分辨率');
       const multipart = imageUrls.length > 0;
       const url = joinCustomApiUrl(config.baseUrl, multipart ? config.image.editPath : config.image.generationPath);
       const headers = key ? { Authorization: `Bearer ${key}` } : {};
       // 透明背景与 SVG 按协议落到不同字段：OpenAI 走 background / output_format。
       const output = resolveImageOutputFields('openai-images', { background: parameters.background, acceptSvg: parameters.acceptSvg === true });
       const fields = { model: model.model, prompt: withPromptHints(prompt, output.promptHints), size, n: parameters.count, ...(parameters.quality ? { quality: parameters.quality } : {}) };
-      if (supportsDesktopGptImageControls(model) && ['opaque', 'transparent'].includes(parameters.background)) {
-        fields.background = parameters.background;
-        if (parameters.background === 'transparent') fields.output_format = 'png';
+      if (imageBackgroundMode(model.adapter, model.model) === 'images' && ['opaque', 'transparent'].includes(parameters.background)) {
+        Object.assign(fields, output.fields);
       }
       if (parameters.acceptSvg === true) fields.output_format = 'png';
       let body;

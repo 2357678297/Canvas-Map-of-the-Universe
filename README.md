@@ -2,7 +2,7 @@
 
 适用于 Windows 10/11 x64。桌面版包含 Vue 工作台和仅在本机回环地址运行的服务。可按功能选平台模型、自带 Key 或本机模型服务。项目默认保存在本机，可按项目开启云同步。
 
-Windows x64 安装包、便携版、源码 ZIP 和 SHA-256 校验值见 [GitHub Releases](https://github.com/2357678297/Canvas-Map-of-the-Universe/releases)。
+Windows x64 安装包、源码 ZIP 和 SHA-256 校验值见 [GitHub Releases](https://github.com/2357678297/Canvas-Map-of-the-Universe/releases)。
 
 ### 从源码构建
 

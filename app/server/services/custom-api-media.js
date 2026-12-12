@@ -1,4 +1,5 @@
 import { customApiEndpointPath, joinCustomApiUrl } from '../../shared/user-custom-api.js';
+import { geminiImageBackground, imageBackgroundMode, resolveImageOutputFields, withPromptHints } from '../../shared/image-output-fields.js';
 import { customApiRequest, customApiUpstreamError } from './custom-api-http.js';
 import { customApiError } from './user-custom-api-service.js';
 export const customMediaHeaders = (config, key, gemini = false) => gemini ? { 'x-goog-api-key': key } : { Authorization: 'Bearer ' + key };
@@ -18,10 +19,24 @@ export function buildCustomMediaRequest(task, key) {
   const url=joinCustomApiUrl(config.baseUrl,customApiEndpointPath(config,task.kind,edit?'edit':''),{model:binding.model});
   const headers=customMediaHeaders(config,key,binding.endpointMode==='gemini-image'); let body;
   if (task.kind==='image') {
-    if (binding.endpointMode==='openai-chat') body={model:binding.model,messages:[{role:'user',content:[{type:'text',text:task.prompt},...p.imageUrls.map(url=>({type:'image_url',image_url:{url}}))]}],stream:false,aspect_ratio:p.ratio,resolution:p.resolution,n:p.count};
-    else if (binding.endpointMode==='gemini-image') {
+    if (binding.endpointMode==='openai-chat') {
+      // Chat image bridges have no standard background parameter. Preserve the original draft.
+      const hints = imageBackgroundMode(binding.endpointMode, binding.model) === 'prompt'
+        ? resolveImageOutputFields('gemini-images', { background: p.background }).promptHints : [];
+      const content = [{ type: 'text', text: withPromptHints(task.prompt, hints) }, ...p.imageUrls.map(url => ({ type: 'image_url', image_url: { url } }))];
+      body = { model: binding.model, messages: [{ role: 'user', content }], stream: false, aspect_ratio: p.ratio, resolution: p.resolution, n: p.count };
+    } else if (binding.endpointMode==='gemini-image') {
       if (p.count!==1) throw customApiError('Gemini 图片模板每次生成一张，请把数量改为 1');
-      body={contents:[{role:'user',parts:[{text:task.prompt},...p.imageUrls.map(url=>{const m=url.match(/^data:([^;]+);base64,(.+)$/s);if(!m)throw customApiError('参考图必须先上传');return {inlineData:{mimeType:m[1],data:m[2]}};})]}],generationConfig:{responseModalities:['TEXT','IMAGE'],imageConfig:{...(p.ratio !== 'auto' ? {aspectRatio:p.ratio} : {}),imageSize:p.resolution}}};
+      const imageConfig = {
+        ...(p.ratio !== 'auto' ? { aspectRatio: p.ratio } : {}), imageSize: p.resolution,
+        ...geminiImageBackground(binding.model, p.background),
+      };
+      const parts = [{ text: task.prompt }, ...p.imageUrls.map(url => {
+        const m = url.match(/^data:([^;]+);base64,(.+)$/s);
+        if (!m) throw customApiError('参考图必须先上传');
+        return { inlineData: { mimeType: m[1], data: m[2] } };
+      })];
+      body = { contents: [{ role: 'user', parts }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig } };
     } else if (edit&&binding.endpointMode==='openai-images') {
       body=new FormData(); body.set('model',binding.model);body.set('prompt',task.prompt);body.set('n',String(p.count));body.set('size',dimensions(p.ratio,p.resolution));
       p.imageUrls.forEach((url,i)=>body.append('image[]',imageBlob(url),`reference-${i}.png`));

@@ -1,7 +1,5 @@
 /**
- * 桌面更新提醒：只比较版本号，不下载、不安装。
- * 由主进程读取 GitHub 最新正式版（可被 WALANGX_UPDATE_ENDPOINT 覆盖，便于离线验收），
- * 渲染层只负责「比当前新就提醒」。
+ * 主进程保管安装包及校验信息。界面只使用版本号和显示数据。
  */
 
 const SNOOZE_KEY = 'studio.update.snoozed'
@@ -54,9 +52,29 @@ export async function fetchLatestRelease(currentVersion, { force = false } = {})
       url: String(result.url || ''),
       title: String(result.title || ''),
       notes: String(result.notes || ''),
+      installed: result.installed === true,
+      size: Number(result.size) || 0,
       newer: isNewerVersion(result.version, currentVersion),
     }
   } catch (error) {
     return { ok: false, error: error?.message || '检查更新失败' }
   }
+}
+
+export function updateBytes(value) {
+  if (!value) return '0 MB'
+  return value < 1024 * 1024 ? `${Math.max(1, Math.round(value / 1024))} KB` : `${(value / 1024 ** 2).toFixed(1)} MB`
+}
+
+export function updateRemaining(seconds) {
+  if (!(seconds > 0)) return ''
+  if (seconds < 60) return `约 ${seconds} 秒`
+  const min = Math.ceil(seconds / 60)
+  return min < 60 ? `约 ${min} 分钟` : `约 ${Math.floor(min / 60)} 小时 ${min % 60} 分钟`
+}
+
+export function updatePhaseLabel(state) {
+  return ({ connecting: '正在连接', downloading: '正在下载', retrying: `正在重连（${state.attempt}/3）`,
+    verifying: '正在校验安装包', ready: '校验通过', paused: '已暂停', failed: '下载未完成',
+    waiting: '等待重启', installing: '正在准备安装' })[state.phase] || '发现新版本'
 }

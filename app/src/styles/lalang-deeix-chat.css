@@ -12,7 +12,7 @@
   max-width: var(--assistant-user-bubble-max);
   overflow-wrap: anywhere;
 }
-.global-assistant .ga-panel .lalang-thread .lc-user { border: 0; background: color-mix(in srgb, var(--ui-muted) 12%, var(--ui-surface)); border-radius: 18px; padding: 10px 16px; font-size: 12px; }
+.global-assistant .ga-panel .lalang-thread .lc-user { border: 0; background: color-mix(in srgb, var(--canvas-ui-text-soft) 12%, var(--canvas-ui-surface)); color: var(--canvas-ui-text); border-radius: 18px; padding: 10px 16px; font-size: 12px; }
 .global-assistant .ga-panel .deeix-assistant-message .cm-md { font-size: 13px; line-height: 1.75; color: var(--ui-text); }
 .global-assistant .ga-panel .deeix-assistant-message .cm-md-p { margin-bottom: 12px; }
 .global-assistant.light .ga-panel .custom-api-task {

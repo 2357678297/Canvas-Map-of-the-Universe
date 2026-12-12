@@ -1,0 +1,106 @@
+<script setup>
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { updateBytes, updatePhaseLabel, updateRemaining } from '../utils/updateNotice.js'
+import DesktopSettingsIcon from './DesktopSettingsIcon.vue'
+
+const props = defineProps({ notice: Object, state: Object, version: String, theme: String, pending: Boolean })
+defineEmits(['download', 'pause', 'install', 'later', 'manual', 'cancel-wait'])
+const modal = ref(null)
+const phase = computed(() => props.state.phase)
+const busy = computed(() => ['connecting', 'downloading', 'retrying'].includes(phase.value))
+const total = computed(() => props.state.total || props.notice.size)
+const percent = computed(() => total.value ? Math.min(100, Math.floor((props.state.received || 0) * 100 / total.value)) : 0)
+const notes = computed(() => props.notice.notes.split(/\r?\n/).map(line => line.trim().replace(/^#{1,6}\s+/, '').replace(/^[-*]\s+/, '')).filter(line => line && line !== '本次更新'))
+const label = computed(() => updatePhaseLabel(props.state))
+const showProgress = computed(() => total.value && !['idle', 'ready', 'installing', 'waiting'].includes(phase.value))
+onMounted(() => modal.value.showModal())
+watch(phase, () => {
+  if (modal.value && !modal.value.contains(document.activeElement)) modal.value.querySelector('button:not(:disabled)')?.focus()
+}, { flush: 'post' })
+onBeforeUnmount(() => modal.value?.close())
+</script>
+
+<template>
+  <dialog ref="modal" class="update-notice" :class="theme" data-update-notice="forced" :data-phase="phase"
+    aria-labelledby="update-notice-title" aria-describedby="update-notice-desc" @cancel.prevent @keydown.stop>
+    <section class="update-notice-panel">
+      <header>
+        <h2 id="update-notice-title">{{ phase === 'idle' ? '发现新版本' : '工作台更新' }}</h2>
+        <p id="update-notice-desc">v{{ version }} → v{{ notice.latest }}<template v-if="total"> · Windows x64<template v-if="!showProgress"> · {{ updateBytes(total) }}</template></template></p>
+      </header>
+      <ul v-if="notes.length" class="update-notice-notes" tabindex="0" aria-label="更新内容">
+        <li v-for="(line, i) in notes" :key="i">{{ line }}</li>
+      </ul>
+      <div v-if="phase !== 'idle' || state.error || !notice.size" class="status-block">
+        <div class="status-line">
+          <strong role="status">{{ phase === 'idle' && !notice.size ? (notice.installed ? '暂未取得可校验的安装包' : '此入口未使用 Windows 安装版') : label }}</strong>
+          <span v-if="showProgress">{{ percent }}%</span>
+        </div>
+        <progress v-if="showProgress" aria-label="安装包下载进度" :max="total" :value="state.received || 0" />
+        <div v-if="showProgress" class="metrics">
+          <span>{{ updateBytes(state.received) }} / {{ updateBytes(total) }}</span>
+          <span v-if="state.speed">{{ updateBytes(state.speed) }}/s</span>
+          <span v-if="state.eta">{{ updateRemaining(state.eta) }}</span>
+        </div>
+        <p v-if="state.error" class="problem" role="alert">{{ state.error }}</p>
+        <p v-else-if="state.waitReason">{{ state.waitReason }}</p>
+        <p v-else-if="phase === 'ready'">重启前将保存画布和对话，等待生成任务完成。</p>
+      </div>
+      <div class="update-notice-actions">
+        <button v-if="busy" type="button" class="primary" @click="$emit('later')" data-update-action="background">后台下载</button>
+        <button v-if="busy" type="button" class="icon-only" aria-label="暂停下载" title="暂停下载" data-update-action="pause" :disabled="pending" @click="$emit('pause')"><DesktopSettingsIcon name="pause" /></button>
+        <button v-else-if="phase === 'waiting'" type="button" data-update-action="cancel-wait" @click="$emit('cancel-wait')">取消重启</button>
+        <button v-else-if="phase === 'ready'" type="button" class="primary" :disabled="pending" data-update-action="install" @click="$emit('install')">
+          <DesktopSettingsIcon name="refresh" />重启更新
+        </button>
+        <button v-else-if="notice.size && ['idle', 'paused', 'failed'].includes(phase)" type="button" class="primary" data-update-action="download" :disabled="pending" @click="$emit('download')">
+          <DesktopSettingsIcon name="download" />{{ phase === 'paused' ? '继续下载' : phase === 'failed' ? '重试下载' : '立即更新' }}
+        </button>
+        <button v-if="!notice.size || (state.error && !state.waitReason && phase !== 'installing')" type="button" :class="{primary: !notice.size}" data-update-action="manual" :disabled="pending" @click="$emit('manual')">手动下载</button>
+        <button v-if="!busy && phase !== 'installing'" type="button" data-update-action="later" @click="$emit('later')">{{ phase === 'waiting' ? '收起' : '稍后处理' }}</button>
+      </div>
+    </section>
+  </dialog>
+</template>
+
+<style scoped>
+.update-notice {
+  --base: #1b1d22; --ink: #f5f6f9; --sub: #d2d6df; --danger: #ffbab5;
+  --action: var(--ui-action, #2456ce); --focus: #9ac2ff; --mask: 1; --blur: none;
+  --wash: color-mix(in srgb, var(--ink) 10%, transparent);
+  margin: auto; padding: 0; border: 0; color: var(--ink); background: color-mix(in srgb, var(--base) calc(100% * var(--mask)), transparent);
+  width: min(500px, calc(100vw - 48px)); max-height: calc(100dvh - 48px); box-sizing: border-box;
+  border-radius: 28px; overflow: auto; box-shadow: 0 20px 60px #0003; font: 14px/1.55 system-ui,sans-serif;
+  backdrop-filter: var(--blur); letter-spacing: 0;
+}
+.update-notice.light { --base: #fff; --ink: #151b26; --sub: #364050; --danger: #981c1c; --focus: #1246be; }
+.update-notice::backdrop { background: var(--wb-scrim, rgba(4,6,10,.55)); }
+@supports (backdrop-filter: blur(10px)) {
+  html.theme-glass:not([data-studio-glass-level="实色"]) .update-notice {
+    --mask: var(--studio-reading-glass-mask, .84); --blur: blur(max(12px, var(--studio-glass-blur, 20px)));
+  }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .update-notice { --mask: 1 !important; --blur: none !important; }
+}
+.update-notice-panel { padding: 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; overflow-wrap: anywhere; }
+header, .status-block { display: grid; gap: 8px; min-width: 0; }
+h2, p, ul { margin: 0; letter-spacing: 0; color: inherit; }
+h2 { font-size: 20px; line-height: 1.4; font-weight: 650; }
+p, .metrics { font-size: 13px; color: var(--sub); }
+ul { list-style: none; padding: 0; max-height: min(28dvh, 180px); overflow: auto; }
+li + li { margin-top: 8px; }
+.status-line, .metrics, .update-notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.status-line, .metrics { font-variant-numeric: tabular-nums; justify-content: space-between; }
+.problem { color: var(--danger); }
+progress { appearance: none; width: 100%; height: 8px; border: none; }
+progress::-webkit-progress-bar { background: var(--wash); border-radius: 8px; }
+progress::-webkit-progress-value { background: var(--focus); border-radius: 8px; }
+button { display: inline-flex; justify-content: center; align-items: center; gap: 8px; min-height: 44px; padding: 0 20px; border-radius: 24px; border: none; background: var(--wash); color: inherit; font: inherit; cursor: pointer; }
+button.icon-only { width: 44px; padding: 0; }
+button.primary { background: color-mix(in srgb, var(--action) 78%, #000); color: #fff; font-weight: 600; }
+button:hover:not(:disabled) { filter: brightness(.91); }
+button:disabled { opacity: .6; cursor: wait; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 480px) { .update-notice-panel { padding: 16px; gap: 16px; } }
+</style>

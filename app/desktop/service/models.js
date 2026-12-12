@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { effectiveCapabilities, normalizeCapabilitySpec } from '../../shared/model-capability-schema.js';
-import { IMAGE_RATIO_CHOICES, OPENAI_FIXED_IMAGE_SIZES, supportsDesktopGptImageControls } from '../../shared/image-size-presets.js';
+import { IMAGE_RATIO_CHOICES, STANDARD_IMAGE_QUALITIES, desktopGptImageProfile } from '../../shared/image-size-presets.js';
+import { imageBackgroundMode } from '../../shared/image-output-fields.js';
 import { desktopError } from './store.js';
 import { desktopAdapters as ADAPTERS, desktopFeatureLabels, desktopListFormats } from '../../shared/desktop-model-config.js';
 import { createCallScriptLibrary } from './call-scripts.js';
@@ -103,14 +104,15 @@ function customCatalog(connection, model) {
   const allowsReference = enabled.includes('image-to-image') || enabled.includes('image-compose') || enabled.includes('masked-edit') || enabled.includes('image-to-video') || enabled.includes('reference-to-video') || enabled.includes('vision');
   const desktop = optionId({ source: 'custom', modelId: model.id });
   const maxReferences = video ? (enabled.includes('reference-to-video') ? 3 : 1) : model.adapter === 'grok-image' ? 5 : 8;
-  const gptImageControls = supportsDesktopGptImageControls(model);
-  const imageQuality = gptImageControls || ['grok-image', 'openai-responses-image'].includes(model.adapter);
-  const supportedQualities = model.adapter === 'grok-image' ? ['auto', 'low', 'medium'] : ['auto', 'low', 'medium', 'high'];
+  const gptImage = desktopGptImageProfile(model);
+  const backgroundMode = image && imageBackgroundMode(model.adapter, model.model);
+  const imageQuality = !!gptImage || ['grok-image', 'openai-responses-image'].includes(model.adapter);
+  const supportedQualities = gptImage?.qualities ?? (model.adapter === 'grok-image' ? ['auto', 'low', 'medium'] : STANDARD_IMAGE_QUALITIES);
   const imageOutputs = model.adapter === 'openai-images'
     ? {
         ratio: { enabled: true, type: 'enum', values: ['auto', ...IMAGE_RATIO_CHOICES], default: '1:1' },
-        resolution: { enabled: true, type: 'enum', values: ['1K'], default: '1K' },
-        ...(gptImageControls ? { count: { enabled: true, type: 'number', min: 1, max: 4, step: 1, default: 1 } } : {}),
+        resolution: { enabled: true, type: 'enum', values: gptImage?.resolutions ?? ['1K'], default: '1K' },
+        ...(gptImage ? { count: { enabled: true, type: 'number', min: 1, max: 4, step: 1, default: 1 } } : {}),
       }
     : {};
   const videoProfile = video ? desktopVideoProfile(model) : null;
@@ -119,11 +121,12 @@ function customCatalog(connection, model) {
     referenceVideos: { enabled: false, type: 'media-list', min: 0, max: 0 },
     mask: { enabled: enabled.includes('masked-edit'), type: 'media', mimeTypes: ['image/png'] },
     ...videoProfile?.inputs,
-  }, ...(videoProfile ? { outputs: videoProfile.outputs, controls: videoProfile.controls } : { outputs: imageOutputs, ...(imageQuality ? { controls: {
-    quality: { enabled: true, type: 'enum', values: supportedQualities, default: 'auto' },
-    ...(gptImageControls ? { background: { enabled: true, type: 'enum', values: ['auto', 'transparent', 'opaque'], default: 'auto' } } : {}),
-  } } : {}) }) });
+  }, outputs: videoProfile?.outputs ?? imageOutputs, controls: videoProfile?.controls ?? {
+    ...(imageQuality ? { quality: { enabled: true, type: 'enum', values: supportedQualities, default: 'auto' } } : {}),
+    ...(backgroundMode ? { background: { enabled: true, type: 'enum', values: ['auto', 'transparent', 'opaque'], default: 'auto' } } : {}),
+  } });
   return { id: desktop, modelId: desktop, role: video ? 'video-generate' : image ? 'generate' : family, label: model.label, name: model.label, source: 'custom', active: true, available: true, visible: true, allowed: true, tierAllowed: true, adapterId: model.adapter, protocol: connection.protocol, desktopFeatures: enabled, supportsRefs: allowsReference, supportsMask: enabled.includes('masked-edit'), maxReferenceImages: capabilitySpec.inputs.referenceImages.max, capabilities: capabilitySpec, capabilitySpec,
+    ...(backgroundMode ? { backgroundMode } : {}),
     ...(videoProfile?.bindings ? { desktopVideoBindings: true, publicVideoReferences: videoProfile.publicReferences } : {}),
     ...(imageQuality ? { supportedQualities, defaultQuality: 'auto' } : {}) };
 }

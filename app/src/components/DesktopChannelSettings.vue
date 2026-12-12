@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { desktopAdapters, desktopModelFeatureLabels, desktopListFormats } from '../../shared/desktop-model-config.js'
 import { builtInCallTemplates, callKinds as kinds } from '../../shared/desktop-call-templates.js'
 import { MODEL_CATALOG } from '../data/modelCatalog.js'
+import { gptImageProfileForName } from '../../shared/image-size-presets.js'
 import { studioRequest } from '../utils/desktopStudio.js'
 import CustomSelect from './CustomSelect.vue'
 import DesktopCallPicker from './DesktopCallPicker.vue'
@@ -313,7 +314,7 @@ function suggestAdapter(name) {
   const found = MODEL_CATALOG.find(row => row.id === name)
   const kind = found?.categories.find(item => item === 'image' || item === 'video') || (
     /(?:^|[-_/])(sora|veo|seedance|kling|video|wan)(?:[-_/\d]|$)/i.test(name) ? 'video'
-      : /(?:image|dall-e|imagen|seedream|seededit|banana|flux)/i.test(name) ? 'image' : 'text'
+      : gptImageProfileForName(name) || /(?:image|dall-e|imagen|seedream|seededit|banana|flux)/i.test(name) ? 'image' : 'text'
   )
   return adapterFor(kind, groupForm.protocol)
 }

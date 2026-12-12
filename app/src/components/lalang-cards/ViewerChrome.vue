@@ -15,8 +15,10 @@
       </div>
       <div class="lc-viewer-actions" role="group" aria-label="操作">
         <button v-if="chatSource" type="button" :class="{ on: selectMode }" @click="$emit('toggle-select')">{{ selectMode ? '退出框选' : '框选工具' }}</button>
-        <button type="button" @click="$emit('download')">下载原图</button>
+        <button v-if="localFolder" type="button" :disabled="folderOpening" @click="$emit('open-folder')">打开本地保存目录</button>
+        <button v-else type="button" @click="$emit('download')">下载原图</button>
       </div>
+      <p v-if="localFolder && folderError" class="lc-viewer-error" role="alert">{{ folderError }}</p>
     </div>
   </div>
 </template>
@@ -30,8 +32,11 @@ export default {
     showSelectInfo: { type: Boolean, default: false },
     regionText: { type: String, default: '' },
     prompt: { type: String, default: '' },
+    localFolder: { type: Boolean, default: false },
+    folderOpening: { type: Boolean, default: false },
+    folderError: { type: String, default: '' },
   },
-  emits: ['update:prompt', 'clear', 'fill', 'step-zoom', 'set-zoom', 'toggle-select', 'download'],
+  emits: ['update:prompt', 'clear', 'fill', 'step-zoom', 'set-zoom', 'toggle-select', 'open-folder', 'download'],
   data() {
     return { presets: [10, 25, 50, 75, 100, 150, 200] }
   },
@@ -53,6 +58,8 @@ export default {
 .lc-viewer-zooms span{min-width:0;color:rgba(255,255,255,.65);font-size:12px;font-variant-numeric:tabular-nums;text-align:center;white-space:nowrap}
 .lc-viewer-actions{display:flex;align-items:center;justify-content:center;gap:6px}
 .lc-viewer-actions button{padding:0 14px}
+.lc-viewer-actions button:disabled{opacity:.65;cursor:wait}
+.lc-viewer-error{margin:0;color:#fff;font-size:12px;line-height:1.5;text-align:center;overflow-wrap:anywhere}
 .lc-viewer-chrome :focus-visible{outline:2px solid var(--ui-focus,#8AB4FF);outline-offset:2px}
 @media (max-width:440px){
   .lc-viewer-zooms{gap:2px}

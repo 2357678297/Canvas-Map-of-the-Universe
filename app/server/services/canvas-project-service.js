@@ -74,7 +74,7 @@ function normalizeNode(node) {
   return normalizeCanvasNodeMetadata(cleaned);
 }
 
-const LINK_ROLE_VALUES = new Set(["reference_image", "reference_video", "first_frame", "last_frame", "character", "style", "shot_script", "reference_audio", "product_info", "edit_source", "result_source", "result_output", "import-input", "import-result"]);
+const LINK_ROLE_VALUES = new Set(["reference_image", "reference_video", "first_frame", "last_frame", "character", "style", "shot_script", "reference_audio", "product_info", "workflow_dependency", "edit_source", "result_source", "result_output", "import-input", "import-result"]);
 const LEGACY_LINK_ROLES = { info: "product_info", "edit-source": "edit_source", "seedream-ref": "edit_source", "video-ref": "reference_video", result: "result_source", "result-output": "result_output", "import-input": "import-input", "import-result": "import-result" };
 
 function normalizeProjectLink(link) {
@@ -87,7 +87,7 @@ function normalizeProjectLink(link) {
     from: link.from,
     to: link.to,
     kind,
-    role: LINK_ROLE_VALUES.has(requestedRole) ? requestedRole : (LEGACY_LINK_ROLES[kind] || "reference_image"),
+    role: kind === "workflow" ? "workflow_dependency" : LINK_ROLE_VALUES.has(requestedRole) ? requestedRole : (LEGACY_LINK_ROLES[kind] || "reference_image"),
     order: Number.isFinite(Number(link.order)) ? Number(link.order) : 0,
   };
 }

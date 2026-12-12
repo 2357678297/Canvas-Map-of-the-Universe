@@ -1,5 +1,6 @@
 import { copyFile, lstat, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
+import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build as bundleService } from 'esbuild'
@@ -92,6 +93,11 @@ await bundleService({
   banner: { js: "import { createRequire as requireFrom } from 'node:module'; const require = requireFrom(import.meta.url);" },
 })
 await writeFile(join(runtimeDir, 'release-config.json'), JSON.stringify(config, null, 2), 'utf8')
+if (isRelease && process.platform === 'win32') {
+  const compiler = join(process.env.WINDIR, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
+  execFileSync(compiler, ['/nologo', '/target:winexe', '/platform:x64', '/codepage:65001', '/reference:System.Windows.Forms.dll',
+    `/out:${join(runtimeDir, 'StudioUpdate.exe')}`, join(root, 'scripts', 'StudioUpdate.cs')], { stdio: 'inherit', windowsHide: true })
+}
 // 托盘图标：与 exe 图标同源，打包后从 asar 读取
 await copyFile(join(root, 'build', 'icon.png'), join(runtimeDir, 'icon.png'))
 // 提示词库：与站上同源的本机副本，随包分发，离线可用

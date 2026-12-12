@@ -49,6 +49,7 @@ const LEGACY_LINK_ROLE = Object.freeze({
 })
 
 export function normalizeCanvasLinkRole(role, kind = 'ref') {
+  if (kind === 'workflow') return 'workflow_dependency'
   const value = String(role || '').trim()
   if (CANVAS_LINK_ROLE_VALUES.has(value)) return value
   return LEGACY_LINK_ROLE[String(kind || 'ref')] || 'reference_image'

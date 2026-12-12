@@ -3,10 +3,34 @@
  *
  * 同一个「透明背景 / 接受 SVG」意图，在不同上游协议里落在不同的 JSON 位置：
  * - openai-images：顶层 `background`、`output_format`
- * - gemini-images：没有对应字段，只能通过提示词与 `generationConfig` 表达
+ * - gemini-images：Banana 3 使用 `generationConfig.imageConfig.background`，旧版保留提示词兼容
  *
  * 这里只描述"该发什么"，具体请求体的拼装仍由各自 adapter 完成。
  */
+
+import { gptImageProfileForName } from './image-size-presets.js'
+
+// Only inspect the upstream model name. Display labels and local route IDs are arbitrary.
+export function isBanana3ImageModel(name) {
+  return /^(?:google\/)?(?:gemini[-_. ]?)?(?:nano[-_. ]?)?banana[-_. ]?3(?=$|[-_:@/#\s]|\.(?!\d))/i.test(String(name || '').trim())
+}
+
+export function imageBackgroundMode(adapter, model) {
+  const banana = isBanana3ImageModel(model)
+  if (!banana && !gptImageProfileForName(model)) return ''
+  if (adapter === 'gemini-image') return banana ? 'gemini' : ''
+  if (adapter === 'openai-images' || adapter === 'agnes-image') return 'images'
+  if (adapter === 'openai-responses-image') return 'responses'
+  if (adapter === 'openai-chat') return 'prompt'
+  return ''
+}
+
+// Gemini Developer API expects an uppercase enum in generationConfig.imageConfig.
+// Leave the MIME type unset so a transparent result is returned as PNG.
+export function geminiImageBackground(model, background) {
+  return isBanana3ImageModel(model) && ['transparent', 'opaque'].includes(background)
+    ? { background: background.toUpperCase() } : {}
+}
 
 const OPENAI_IMAGES = Object.freeze({
   background: Object.freeze({

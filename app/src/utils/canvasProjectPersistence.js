@@ -49,6 +49,8 @@ function sanitizeNode(node) {
   const cleaned = cleanValue(node)
   if (!cleaned || typeof cleaned !== 'object') return null
   const assetId = stableAssetId(cleaned)
+  // A running or failed workflow output is still part of the graph before it has bytes.
+  if (cleaned.workflowKind === 'image_output' && !assetId && !cleaned.url) cleaned._blankUpload = true
   const pendingUploadNode = cleaned._blankUpload === true
   const detectedMediaType = canvasMediaType(cleaned)
   const legacyBlankMedia = pendingUploadNode && ['image', 'video'].includes(String(cleaned.kind || cleaned.type || '').toLowerCase())

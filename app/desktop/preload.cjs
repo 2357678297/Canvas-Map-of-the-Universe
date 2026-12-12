@@ -12,6 +12,16 @@ contextBridge.exposeInMainWorld('walangxDesktop', Object.freeze({
   openExternal: url => invoke('open-external', url),
   openProjectRepository: () => invoke('open-project-repository'),
   checkUpdate: force => invoke('check-update', force === true),
+  downloadUpdate: version => invoke('download-update', version),
+  pauseUpdate: () => invoke('pause-update'),
+  updateState: () => invoke('update-state'),
+  installUpdate: version => invoke('install-update', version),
+  onUpdateState: callback => {
+    if (typeof callback !== 'function') return () => {}
+    const listener = (_event, state) => callback(state)
+    ipcRenderer.on('studio:update-state', listener)
+    return () => ipcRenderer.removeListener('studio:update-state', listener)
+  },
   openUpdatePage: url => invoke('open-update-page', url),
   copyText: text => invoke('copy-text', text),
   exit: () => invoke('exit'),
@@ -34,6 +44,6 @@ contextBridge.exposeInMainWorld('walangxDesktop', Object.freeze({
   getStorage: () => invoke('get-storage'),
   chooseStorageFolder: kind => invoke('choose-storage-folder', kind),
   resetStorageFolder: kind => invoke('reset-storage-folder', kind),
-  openStorageFolder: kind => invoke('open-storage-folder', kind),
+  openStorageFolder: (kind, assetId) => invoke('open-storage-folder', kind, assetId),
   clearLocalCache: () => invoke('clear-local-cache'),
 }))

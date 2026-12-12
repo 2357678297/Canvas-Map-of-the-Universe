@@ -37,7 +37,7 @@ const props = defineProps({
   appBuild: { type: String, default: '' },
   updateState: { type: Object, default: () => ({ checking: false, text: '', latest: '' }) },
 })
-const emit = defineEmits(['close', 'changed', 'project-changed', 'platform-status', 'theme', 'appearance', 'toggle-plugin', 'prompt-source', 'open-prompts', 'check-update', 'open-release'])
+const emit = defineEmits(['close', 'changed', 'project-changed', 'platform-status', 'theme', 'appearance', 'toggle-plugin', 'prompt-source', 'open-prompts', 'check-update'])
 
 const tabs = [
   ['channels', '渠道', 'channel'], ['routes', '功能路由', 'route'], ['plugins', '插件', 'plugin'],
@@ -310,6 +310,8 @@ async function close() {
   if (await canClose()) emit('close')
 }
 
+defineExpose({ canClose })
+
 async function openWorkspaceSetting(target) {
   if (!await canClose()) return
   emit('close')
@@ -409,14 +411,14 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
               <fieldset class="studio-fieldset">
                 <legend>当前版本</legend>
                 <p>工作台 <b>{{ appVersion || '未知' }}</b><template v-if="appBuild"> · 构建 <code>{{ appBuild.slice(0, 12) }}</code></template></p>
-                <p>更新只替换本机程序文件，项目、素材与对话都保留。</p>
+                <p>{{ appBuild ? '本机发布通道' : 'Windows x64 安装版' }}</p>
                 <p v-if="updateState.latest">最新正式版 <b>{{ updateState.latest }}</b></p>
               </fieldset>
               <div class="studio-update-actions">
                 <button class="studio-primary" type="submit" :disabled="updateState.checking" data-settings-action="check-update">
-                  {{ updateState.checking ? '正在检查…' : '检查更新' }}
+                  <DesktopSettingsIcon :name="updateState.latest ? 'download' : 'refresh'" />
+                  {{ updateState.checking ? '正在检查…' : updateState.latest ? '查看更新' : '检查更新' }}
                 </button>
-                <button class="studio-update-secondary" v-if="updateState.latest" type="button" data-settings-action="open-release" @click="emit('open-release')">打开下载页</button>
                 <span class="studio-update-status" role="status" data-settings-status="update">{{ updateState.text }}</span>
               </div>
             </form>
@@ -740,14 +742,9 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
 .studio-param-add input { flex:1 1 auto; min-width:0; padding:5px 9px; border:1px solid var(--studio-line, rgba(128,128,128,.28)); border-radius:8px; background:transparent; color:inherit; font:inherit; font-size:12px; }
 .studio-param-add button, .studio-param-reset { padding:4px 10px; border:1px solid var(--studio-line, rgba(128,128,128,.28)); border-radius:8px; background:transparent; color:inherit; font:inherit; font-size:12px; cursor:pointer; }
 .studio-param-hint { margin:0; font-size:11.5px; color:var(--ui-muted); }
-.studio-update-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:14px; }
-.studio-update-actions .studio-primary { justify-self:start; }
-.studio-update-secondary {
-  padding:8px 14px; border-radius:8px; font:inherit; font-size:13px; cursor:pointer;
-  border:1px solid var(--studio-line, rgba(128,128,128,.32)); background:transparent; color:inherit;
-}
-.studio-update-secondary:hover { background:rgba(128,128,128,.12); }
-.studio-update-status { font-size:12.5px; opacity:.72; min-height:18px; }
+.studio-update-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.studio-update-actions .studio-primary { display:inline-flex;align-items:center;gap:8px;min-height:44px;border-radius:24px;padding:0 20px; }
+.studio-update-status { font-size:13px; color:var(--muted); }
 /* ── 设置面板统一规范 ─────────────────────────────
    内容铺满面板可用宽度：网格类分组按容器自适应列数，线性表单另设可读上限。 */
 .studio-settings-body { --studio-measure: 100%; }

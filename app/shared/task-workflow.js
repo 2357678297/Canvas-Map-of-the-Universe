@@ -1,4 +1,5 @@
 const ENTRY_LIMIT = 12
+const nodeKinds = new Set(['info', 'image_input', 'image_prompt', 'image_output'])
 const clean = (value, size) => typeof value === 'string' ? value.trim().slice(0, size) : ''
 
 export function normalizeTaskWorkflow(input) {
@@ -16,11 +17,41 @@ export function normalizeTaskWorkflow(input) {
     const output = clean(entry.output, 240)
     const deps = entry.dependsOn
     if (!/^[a-z][a-z0-9_-]*$/i.test(id) || levels.has(id) || !title || !goal || !action || !output || !Array.isArray(deps) || deps.length > 6 || new Set(deps).size !== deps.length || deps.some(dep => !levels.has(dep))) return null
+    const kind = entry.kind ?? 'info'
+    if (!nodeKinds.has(kind)) return null
+    const parents = deps.map(dep => nodes.find(node => node.id === dep))
+    if (kind === 'image_input' && deps.length) return null
+    if (kind === 'image_output' && (parents.length !== 1 || parents[0].kind !== 'image_prompt')) return null
+    if (kind === 'image_prompt' && !parents.every(parent => ['image_input', 'info'].includes(parent.kind))) return null
     const level = deps.length ? 1 + Math.max(...deps.map(dep => levels.get(dep))) : 0
     levels.set(id, level)
-    nodes.push({ id, title, goal, action, output, dependsOn: deps.slice(), level })
+    nodes.push({ id, kind, title, goal, action, output, dependsOn: deps.slice(), level })
+  }
+  for (const node of nodes) {
+    if (node.kind === 'image_input' && !nodes.some(child => child.kind === 'image_prompt' && child.dependsOn.includes(node.id))) return null
+    if (node.kind === 'image_prompt' && nodes.filter(child => child.kind === 'image_output' && child.dependsOn.includes(node.id)).length !== 1) return null
   }
   return { title, nodes }
+}
+
+export function workflowLink(source, target) {
+  if (target.kind === 'image_output') return { kind: 'result-output', role: 'result_output' }
+  if (target.kind === 'image_prompt') return source.kind === 'info'
+    ? { kind: 'info', role: 'product_info' } : { kind: 'ref', role: 'reference_image' }
+  return { kind: 'workflow', role: 'workflow_dependency' }
+}
+
+export function patternTaskWorkflow(text) {
+  if (!/工作流|任务编排|workflow/i.test(text) || !/提取|抽取|还原|抠出|分离|剥离|扒出|展开|拉平|extract/i.test(text) || !/图案|印花|花纹|纹样|图样|花型|贴图|pattern/i.test(text)) return null
+  if (/不要(?:创建|生成|编排)?工作流|只(?:要|写)文案|视频工作流/.test(text)) return null
+  const phone = /手机壳|手机套|保护壳|phone\s*case/i.test(text)
+  const subject = phone ? '手机壳背面' : '物品表面'
+  const action = `提取参考图中${subject}的可见图案，校正透视并平铺为正视的二维图稿。保留原有配色、文字、线条、比例和相对位置。去除${phone ? '壳体、边框、镜头组件' : '载体轮廓'}、背景、反光和阴影。遮挡处留空，不臆造细节，不添加其他元素。`
+  return normalizeTaskWorkflow({ title: phone ? '手机壳背面图案提取' : '图案提取', nodes: [
+    { id: 'source', kind: 'image_input', title: '原图', goal: '指定图案来源', action: '输入原图', output: '参考图', dependsOn: [] },
+    { id: 'extract', kind: 'image_prompt', title: '图案提取', goal: '提取平面图案', action, output: '平面图稿', dependsOn: ['source'] },
+    { id: 'result', kind: 'image_output', title: '提取结果', goal: '核对图案', action: '接收生成图片', output: '结果图片', dependsOn: ['extract'] },
+  ] })
 }
 
 export function ecommerceTaskWorkflow(text) {

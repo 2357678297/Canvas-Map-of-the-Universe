@@ -318,6 +318,60 @@ test('image settings preserve native pixel size and send transparency only for s
   }
 });
 
+test('Images uses the model prefix for parameter support but sends the exact channel name for generation and edits', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'walangx-image-prefix-'));
+  const received = [];
+  const provider = createServer(async (req, res) => {
+    const buffers = [];
+    for await (const chunk of req) buffers.push(chunk);
+    const body = Buffer.concat(buffers);
+    if (req.url === '/v1/images/edits') {
+      const form = await new Response(body, { headers: { 'Content-Type': req.headers['content-type'] } }).formData();
+      received.push({ path: req.url, model: form.get('model'), quality: form.get('quality'), size: form.get('size'), hasImage: body.includes(png) });
+    } else {
+      const { model, quality, size } = JSON.parse(body);
+      received.push({ path: req.url, model, quality, size });
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: [{ b64_json: png.toString('base64') }] }));
+  });
+  provider.listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  let service;
+  try {
+    service = await openService(dataDir, new Set());
+    const req = service.request;
+    const names = ['gpt-image-2.5', 'gpt-image-2.5-c', 'GPT-Image-2.5-flare-B2', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-sunburst-beta', 'gpt-image-2.50-c'];
+    await req('/api/desktop/connections/image-aliases', {
+      protocol: 'openai', baseUrl: `http://127.0.0.1:${provider.address().port}/v1`,
+      models: names.map((model, index) => ({ id: `route-${index}`, label: `Display ${index}`, model, adapter: 'openai-images', capabilities: ['text-to-image', 'image-to-image'] })),
+    }, 'PUT');
+    const catalog = (await req('/api/models')).models;
+    const entry = index => catalog.find(item => item.id === `desktop:route-${index}`);
+    assert.deepEqual(entry(1).supportedQualities, ['auto', 'low', 'medium', 'high', 'xhigh', 'max']);
+    assert.deepEqual(entry(1).capabilities.outputs.resolution.values, ['1K', '2K', '4K']);
+    for (const [base, alias] of [[0,1], [0,2], [3,4]]) assert.deepEqual(entry(alias).capabilities, entry(base).capabilities);
+    assert.equal(entry(5).supportedQualities, undefined);
+    const image = (await req('/api/canvas/images', { images: [{ base64: png.toString('base64'), mime: 'image/png' }] })).items[0];
+    for (const [index, ratio, resolution, quality] of [[1,'16:9','2K','xhigh'], [2,'9:16','4K','max'], [4,'1:1','1K','high']]) {
+      const id = `alias-${index}`;
+      await req('/api/generate/image2', { _taskId: id, prompt: 'test', modelId: entry(index).id, ratio, resolution, quality,
+        ...(index === 2 ? { referenceImages: [image.url] } : {}) });
+      await waitFor(req, `/api/generate/result/${id}`, result => result.status === 'completed');
+    }
+    assert.deepEqual(received, [
+      { path: '/v1/images/generations', model: names[1], quality: 'xhigh', size: '2048x1152' },
+      { path: '/v1/images/edits', model: names[2], quality: 'max', size: '2160x3840', hasImage: true },
+      { path: '/v1/images/generations', model: names[4], quality: 'high', size: '1024x1024' },
+    ]);
+  } finally {
+    await service?.close();
+    provider.closeAllConnections();
+    provider.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 test('an explicit batch of six canvas images waits for native capacity without repeating a request', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'walangx-image-batch-'));
   const received = [];
@@ -364,7 +418,7 @@ test('an explicit batch of six canvas images waits for native capacity without r
 });
 
 test('guest media storage stays local, can separate new images and videos, and clears only disposable cache', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'walangx-local-storage-'));
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'walangx-local-storage-'));
   const dataDir = join(root, 'data');
   const pictures = join(root, 'picture-disk');
   const videos = join(root, 'video-disk');
@@ -400,8 +454,35 @@ test('guest media storage stays local, can separate new images and videos, and c
     assert.deepEqual(await readFile(join(dataDir, 'assets', legacy.sha256)), png);
     assert.deepEqual(await readFile(join(state.image.path, image.sha256)), png);
     assert.deepEqual(await readFile(join(state.video.path, video.sha256)), mp4);
+    assert.equal(service.storage.reveal('image'), state.image.path);
+    const visiblePictures = join(root, 'Pictures');
+    const legacyFile = await service.storage.prepareImageFile(legacy.id, visiblePictures);
+    const imageFile = await service.storage.prepareImageFile(image.id, visiblePictures);
+    const suffix = `-${image.sha256.slice(0, 12)}.png`;
+    assert.equal(legacyFile, join(visiblePictures, 'Walangx Studio', `image${suffix}`));
+    assert.equal(imageFile, join(state.image.path, '原图', `image${suffix}`));
+    assert.deepEqual(await readFile(legacyFile), png);
+    assert.deepEqual(await readFile(imageFile), png);
+    assert.equal(await service.storage.prepareImageFile(image.id, visiblePictures), imageFile);
+    assert.equal((await readdir(join(state.image.path, '原图'))).length, 1);
+    await assert.rejects(service.storage.prepareImageFile(video.id, visiblePictures), { code: 'DESKTOP_ASSET_MISSING' });
+    await assert.rejects(service.storage.prepareImageFile('../assets', visiblePictures), { code: 'DESKTOP_ASSET_INVALID' });
     await service.request(duplicate.url, undefined, 'DELETE');
-    assert.deepEqual(await readdir(state.image.path), [image.sha256]);
+    await assert.rejects(service.storage.prepareImageFile(duplicate.id, visiblePictures), { code: 'DESKTOP_ASSET_MISSING' });
+    assert.deepEqual((await readdir(state.image.path)).sort(), [image.sha256, '原图'].sort());
+
+    // A mislabeled JPG uses its real format and a user-edited copy is never replaced.
+    const jpeg = await sharp(png).jpeg().toBuffer();
+    const mislabeled = await save(jpeg, 'image/png');
+    const jpg = await service.storage.prepareImageFile(mislabeled.id, visiblePictures);
+    assert.match(jpg, /\.jpg$/);
+    assert.deepEqual(await readFile(jpg), jpeg);
+    await writeFile(jpg, 'keep this change');
+    const replacement = await service.storage.prepareImageFile(mislabeled.id, visiblePictures);
+    assert.notEqual(jpg, replacement);
+    assert.equal(await readFile(jpg, 'utf8'), 'keep this change');
+    assert.deepEqual(await readFile(replacement), jpeg);
+    assert.equal(await service.storage.prepareImageFile(mislabeled.id, visiblePictures), replacement);
     const cache = join(dataDir, 'prompt-covers');
     const cover = join(cache, `${'1'.repeat(64)}.png`);
     await mkdir(cache);
@@ -419,6 +500,7 @@ test('guest media storage stays local, can separate new images and videos, and c
     const after = await service.storage.summary();
     assert.equal(after.image.path, join(await realpath(dataDir), 'assets'));
     assert.equal(after.video.path, state.video.path);
+    assert.equal(await service.storage.prepareImageFile(image.id, visiblePictures), imageFile);
     assert.equal((await service.request(`/api/canvas/projects/${project.id}`)).project.document.nodes[0].assetId, legacy.id);
     for (const [item, bytes] of [[legacy, png], [image, png], [video, mp4]]) {
       const response = await fetch(service.origin + item.url, { headers: { 'x-walangx-desktop-session': token } });
@@ -640,6 +722,8 @@ test('desktop workspace persists local media, project chat and video work across
     const duringUpdate = await fetch(service.origin + '/health', { headers: { 'x-walangx-desktop-session': token } });
     assert.equal(duringUpdate.status, 503);
     assert.equal((await duringUpdate.json()).code, 'DESKTOP_UPDATING');
+    service.releaseRestartHold();
+    assert.equal((await fetch(service.origin + '/health', { headers: { 'x-walangx-desktop-session': token } })).status, 200);
   } finally {
     await service?.close();
     provider.closeAllConnections();

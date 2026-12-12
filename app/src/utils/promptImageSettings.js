@@ -1,17 +1,17 @@
-import { OPENAI_FIXED_IMAGE_SIZES } from '../../shared/image-size-presets.js'
+import { imageSizeForRatio } from '../../shared/image-size-presets.js'
 
 export const IMAGE_PANEL_RATIOS = Object.freeze(['1:1', '2:3', '3:2', '4:3', '3:4', '16:9', '9:16', '21:9', '9:21', 'auto'])
 const resolutionEdges = { '1K': 1024, '2K': 2048, '4K': 4096 }
 
 export function imagePanelPixels(ratio, resolution, { fixed = false, align = true } = {}) {
-  const [w, h] = /^\d{1,2}:\d{1,2}$/.test(ratio) ? ratio.split(':').map(Number) : []
-  if (!w || !h) return null
   if (fixed) {
-    const mapped = resolution === '1K' && OPENAI_FIXED_IMAGE_SIZES[ratio]
-    if (!mapped) return null
+    const mapped = imageSizeForRatio(ratio, resolution)
+    if (!mapped || mapped === 'auto') return null
     const [width, height] = mapped.split('x').map(Number)
     return { width, height }
   }
+  const [w, h] = /^\d{1,2}:\d{1,2}$/.test(ratio) ? ratio.split(':').map(Number) : []
+  if (!w || !h) return null
   const edge = resolutionEdges[resolution]
   if (!edge) return null
   const step = align ? 16 : 1

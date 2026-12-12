@@ -3,6 +3,7 @@ import { dataMedia, mediaId } from './assets.js';
 import { readRemoteMediaResponse } from './media-proxy.js';
 import { desktopError } from './store.js';
 import { desktopVideoProfile } from './video-profiles.js';
+import { desktopGptImageProfile, STANDARD_IMAGE_QUALITIES } from '../../shared/image-size-presets.js';
 
 const active = new Set(['submitting', 'processing']);
 const keyPattern = /^[A-Za-z0-9_-]{1,160}$/;
@@ -55,6 +56,9 @@ function parametersFor(task, values = {}) {
   const count = Number(values.count ?? values.n ?? task.parameters?.count ?? 1);
   const duration = Number(values.duration ?? task.parameters?.duration ?? defaults.duration?.default ?? 8);
   const quality = String(values.quality || task.parameters?.quality || '');
+  const profile = !video && task.selection?.source === 'custom' ? desktopGptImageProfile(task.selection.model) : null;
+  const qualities = profile?.qualities ?? STANDARD_IMAGE_QUALITIES;
+  if (profile && quality && !qualities.includes(quality)) throw desktopError('所选图片模型未开放该质量档位');
   const background = !video ? (values.background ?? task.parameters?.background) : undefined;
   const acceptSvg = !video && (values.acceptSvg === true || task.parameters?.acceptSvg === true);
   const resolutionPattern = video ? /^(?:2K|4K|360p|480p|512p|540p|720p|768p|1080p)$/ : /^(?:1K|2K|4K|480p|720p|1080p)$/;
@@ -62,7 +66,7 @@ function parametersFor(task, values = {}) {
   if (!Number.isInteger(count) || count < 1 || count > 4 || (video && count !== 1)) throw desktopError('生成数量无效');
   if (video && (!Number.isInteger(duration) || duration < 1 || duration > 45)) throw desktopError('视频时长无效');
   const generateAudio = values.generateAudio ?? task.parameters?.generateAudio;
-  return { ratio, resolution, count, duration, ...(video && typeof generateAudio === 'boolean' ? { generateAudio } : {}), ...(['auto', 'low', 'medium', 'high'].includes(quality) ? { quality } : {}), ...(['auto', 'opaque', 'transparent'].includes(background) ? { background } : {}), ...(acceptSvg ? { acceptSvg: true } : {}) };
+  return { ratio, resolution, count, duration, ...(video && typeof generateAudio === 'boolean' ? { generateAudio } : {}), ...(qualities.includes(quality) ? { quality } : {}), ...(['auto', 'opaque', 'transparent'].includes(background) ? { background } : {}), ...(acceptSvg ? { acceptSvg: true } : {}) };
 }
 
 async function cloudJson(response) {

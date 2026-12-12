@@ -13,6 +13,7 @@ import { connectionForModel, createModelService, normalizeBase } from './models.
 import { createPromptLibrary } from './prompts.js';
 import { createPromptCovers } from './prompt-covers.js';
 import { downloadRemoteMedia } from './media-proxy.js';
+import { saveVisibleOriginal } from './image-original-file.js';
 import { desktopError, openAssets, openStore } from './store.js';
 import { createTaskService } from './tasks.js';
 import { createUpstream } from './upstream.js';
@@ -43,6 +44,14 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
     async summary() { return { ...assets.folders.summary(assets.list()), coverCache: await covers.usage() }; },
     choose: assets.folders.choose,
     reveal: assets.folders.reveal,
+    async prepareImageFile(assetId, picturesDir) {
+      if (typeof assetId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(assetId)) {
+        throw error('图片标识无效。', 'DESKTOP_ASSET_INVALID', 400);
+      }
+      const asset = assets.get(assetId);
+      if (!asset || asset.kind !== 'image') throw error('这张图片尚未保存到本机，或原文件已移除。', 'DESKTOP_ASSET_MISSING', 404);
+      return saveVisibleOriginal(asset, assets.locate(asset), picturesDir);
+    },
     clearCovers: covers.clear,
   };
   const app = express();
@@ -340,6 +349,8 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
     const reason = liveUpdateBlockReason();
     if (!reason) restartHeld = true;
     return reason;
+  }, releaseRestartHold() {
+    if (!closing) restartHeld = false;
   }, close() {
     closing ||= (async () => {
       clearInterval(janitor);

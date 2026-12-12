@@ -2,7 +2,7 @@
   "name": "walangx-studio",
   "productName": "Walangx Studio",
   "author": "Walangx Studio",
-  "version": "2.1.30",
+  "version": "2.1.31",
   "private": true,
   "type": "module",
   "main": "main.mjs",
@@ -10,7 +10,7 @@
     "prepare:desktop": "node scripts/prepare.mjs",
     "start": "electron .",
     "test:shell": "node --test scripts/shell.test.mjs",
-    "test:desktop": "node --test scripts/shell.test.mjs scripts/live-release.test.mjs scripts/release-guard.test.mjs scripts/context-budget.test.mjs service/service.test.mjs service/call-scripts.test.mjs service/compat-video-adapters.test.mjs service/vendor-video-adapters.test.mjs",
+    "test:desktop": "node --test scripts/shell.test.mjs scripts/live-release.test.mjs scripts/installer-update.test.mjs scripts/release-guard.test.mjs scripts/context-budget.test.mjs service/service.test.mjs service/call-scripts.test.mjs service/compat-video-adapters.test.mjs service/vendor-video-adapters.test.mjs",
     "dev:usage": "node scripts/usage-fixture.mjs",
     "setup:runtime": "install-electron",
     "release:live": "node scripts/publish-live.mjs",
@@ -46,6 +46,8 @@
       "host.mjs",
       "usage.mjs",
       "live-release.mjs",
+      "installer-update.mjs",
+      "installer-handoff.mjs",
       "licenses/**/*",
       "onboarding/**/*",
       "runtime/**/*"
@@ -60,11 +62,8 @@
       "target": "nsis",
       "icon": "build/icon.ico"
     },
-    "portable": {
-      "artifactName": "WalangxStudio-Portable-${version}-${arch}.${ext}",
-      "unpackDirName": true
-    },
     "nsis": {
+      "include": "build/update-install.nsh",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,

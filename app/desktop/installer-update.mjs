@@ -1,0 +1,221 @@
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+
+export const repository = '2357678297/Canvas-Map-of-the-Universe'
+const api = `https://api.github.com/repos/${repository}/releases`
+export const latestEndpoint = `${api}/latest`
+const versionPattern = /^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}$/
+const allowedCdn = new Set(['release-assets.githubusercontent.com', 'objects.githubusercontent.com'])
+const headers = { 'User-Agent': 'walangx-studio-updater', Accept: 'application/octet-stream', 'Accept-Encoding': 'identity' }
+const maximumSize = 1024 * 1024 * 1024
+
+export function newer(version, current) {
+  if (!versionPattern.test(version) || !versionPattern.test(current)) return false
+  const before = current.split('.').map(Number)
+  const result = version.split('.').map((v, index) => Number(v) - before[index]).find(n => n !== 0)
+  return result > 0
+}
+
+// Only the canonical API can supply a runnable artifact. IPC carries a version, never a URL or filename.
+export function releaseInfo(release, current, installed) {
+  const version = String(release?.tag_name || '').replace(/^v/, '')
+  if (release?.draft || release?.prerelease || !versionPattern.test(version)) throw new Error('未取得有效的正式版本')
+  const url = `https://github.com/${repository}/releases/tag/v${version}`
+  const name = `WalangxStudio-Setup-${version}-x64.exe`
+  const matches = Array.isArray(release.assets) ? release.assets.filter(a => a?.name === name) : []
+  const asset = matches.length === 1 ? matches[0] : null
+  const browserUrl = `https://github.com/${repository}/releases/download/v${version}/${name}`
+  const valid = installed && newer(version, current) && release.tag_name === `v${version}` &&
+    release.draft === false && release.prerelease === false && release.html_url === url &&
+    asset?.state === 'uploaded' && Number.isSafeInteger(asset.id) && asset.id > 0 &&
+    asset.browser_download_url === browserUrl && Number.isSafeInteger(asset.size) && asset.size > 0 &&
+    asset.size <= maximumSize && /^sha256:[a-f0-9]{64}$/.test(asset.digest)
+  const installer = valid ? { version, name, size: asset.size, hash: asset.digest.slice(7), url: `${api}/assets/${asset.id}`, browserUrl } : null
+  return { installer, notice: {
+    ok: true, version, url, title: String(release.name || `浪浪创意工作台 ${version}`).slice(0, 200),
+    publishedAt: String(release.published_at || ''), notes: String(release.body || '').slice(0, 4000),
+    installed: !!installed, size: installer?.size || 0,
+  } }
+}
+
+class UpdateError extends Error {}
+
+async function inspect(path, directory = false) {
+  const info = await lstat(path).catch(error => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  if (!info) return null
+  if (info.isSymbolicLink() || (directory ? !info.isDirectory() : !info.isFile() || info.nlink !== 1) ||
+      (await realpath(path)).toLowerCase() !== resolve(path).toLowerCase()) throw new UpdateError('更新目录异常，请检查本机存储。')
+  return info
+}
+
+async function verified(path, asset) {
+  if ((await inspect(path))?.size !== asset.size) return false
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  return hash.digest('hex') === asset.hash
+}
+
+async function requestAsset(fetchImpl, asset, offset, signal, fallback) {
+  const options = { headers: { ...headers, ...(offset ? { Range: `bytes=${offset}-` } : {}) }, redirect: 'manual', signal }
+  let url = fallback ? asset.browserUrl : asset.url
+  for (let redirects = 0; redirects <= 3; redirects++) {
+    const response = await fetchImpl(url, options)
+    if (![301, 302, 303, 307, 308].includes(response.status)) return response
+    await response.body?.cancel()
+    const next = new URL(response.headers.get('location') || '', url)
+    if (next.protocol !== 'https:' || next.port || next.username || next.password ||
+        (!allowedCdn.has(next.hostname) && next.href !== asset.browserUrl)) throw new UpdateError('下载来源异常，已停止更新。')
+    url = next.href
+  }
+  throw new UpdateError('下载地址重定向过多，请稍后重试。')
+}
+
+async function transfer(fetchImpl, asset, part, signal, report, attempt, timeoutMs) {
+  let offset = (await inspect(part))?.size || 0
+  if (offset >= asset.size) return
+  report(offset, true)
+  const timeout = new AbortController()
+  const combined = AbortSignal.any([timeout.signal, signal])
+  // The deadline is for a stalled connection, not for the whole download.
+  const timer = setTimeout(() => timeout.abort(), timeoutMs)
+  let response
+  let file
+  try {
+    response = await requestAsset(fetchImpl, asset, offset, combined, attempt % 2 === 1)
+    if (response.status === 200) offset = 0
+    else if (response.status === 206) {
+      if (response.headers.get('content-range') !== `bytes ${offset}-${asset.size - 1}/${asset.size}`) {
+        if (offset) await unlink(part)
+        throw new UpdateError('服务器返回的续传位置不符。')
+      }
+    } else {
+      if (response.status === 416 && offset) await unlink(part)
+      throw new Error(`HTTP ${response.status}`)
+    }
+    const length = response.headers.get('content-length')
+    if (!response.body || (length !== null && Number(length) !== asset.size - offset)) throw new Error('安装包长度异常')
+    combined.throwIfAborted()
+    file = await open(part, offset ? 'r+' : 'w', 0o600)
+    if ((await file.stat()).size !== offset) throw new UpdateError('下载缓存已变化，请重试。')
+    report(offset, true)
+    for await (const chunk of response.body) {
+      combined.throwIfAborted()
+      timer.refresh()
+      if (offset + chunk.length > asset.size) throw new UpdateError('安装包超出预期大小。')
+      let written = 0
+      while (written < chunk.length) {
+        const { bytesWritten } = await file.write(chunk, written, chunk.length - written, offset)
+        if (!bytesWritten) throw new UpdateError('写入更新缓存失败，请检查磁盘。')
+        offset += bytesWritten
+        written += bytesWritten
+      }
+      report(offset, false)
+    }
+    if (offset !== asset.size) throw new Error('下载中断')
+    await file.sync()
+  } finally {
+    clearTimeout(timer)
+    await response?.body?.cancel().catch(() => {})
+    await file?.close()
+  }
+}
+
+export function createInstallerUpdate({ directory, notify, fetchImpl = fetch, retryMs = 1200, timeoutMs = 30000 }) {
+  let state = { phase: 'idle', version: '' }
+  let candidate = null
+  let active = null
+  let controller = null
+  function publish(phase, metrics = {}) {
+    state = { ...state, phase, speed: 0, eta: null, error: '', ...metrics }
+    notify(state)
+  }
+  const pathFor = asset => join(directory, asset.name)
+  async function download(asset, signal) {
+    const target = pathFor(asset)
+    const part = `${target}.${asset.hash}.part`
+    let last = 0, lastBytes = 0, speed = 0
+    function progress(received, reset) {
+      const now = performance.now()
+      if (!reset && now - last < 320 && received < asset.size) return
+      const rate = (received - lastBytes) * 1000 / Math.max(1, now - last)
+      speed = reset ? 0 : speed ? speed * .7 + rate * .3 : rate
+      last = now
+      lastBytes = received
+      publish('downloading', { received, speed: Math.round(speed), eta: speed > 0 ? Math.ceil((asset.size - received) / speed) : null })
+    }
+    try {
+      await mkdir(directory, { recursive: true, mode: 0o700 })
+      await inspect(directory, true)
+      if (await inspect(target)) {
+        publish('verifying')
+        if (await verified(target, asset)) {
+          candidate = asset
+          publish('ready', { received: asset.size })
+          return
+        }
+        await unlink(target)
+      }
+      for (let i = 0; i < 4; i++) {
+        signal.throwIfAborted()
+        try {
+          await transfer(fetchImpl, asset, part, signal, progress, i, timeoutMs)
+          break
+        } catch (error) {
+          if (signal.aborted || i === 3 || error instanceof UpdateError || ['ENOSPC', 'EACCES', 'EPERM'].includes(error.code)) throw error
+          publish('retrying', { attempt: i + 1 })
+          await delay(retryMs * 2 ** i, undefined, { signal })
+        }
+      }
+      signal.throwIfAborted()
+      publish('verifying')
+      if (!await verified(part, asset)) {
+        await unlink(part)
+        publish('failed', { received: 0, error: '安装包校验失败，已清除损坏的下载。请重新下载。' })
+        return
+      }
+      await rename(part, target)
+      candidate = asset
+      publish('ready', { received: asset.size })
+    } catch (error) {
+      const received = (await inspect(part).catch(() => null))?.size || 0
+      if (signal.aborted) publish('paused', { received })
+      else publish('failed', { received, error: error instanceof UpdateError ? error.message :
+        error.code === 'ENOSPC' ? '磁盘空间不足，请清理后继续。' : ['EACCES', 'EPERM'].includes(error.code) ? '请检查更新目录和磁盘空间后重试。' : '下载中断，请检查网络后重试。' })
+    }
+  }
+  return {
+    get state() { return state },
+    start(asset) {
+      if (active || state.phase === 'installing') return false
+      candidate = null
+      controller = new AbortController()
+      state = { version: asset.version, total: asset.size, received: 0 }
+      publish('connecting')
+      active = download(asset, controller.signal).finally(() => { active = null; controller = null })
+      return true
+    },
+    pause() {
+      if (['connecting', 'downloading', 'retrying'].includes(state.phase)) controller?.abort()
+      return active
+    },
+    async settled() { await active; return state },
+    async prepare(asset) {
+      if (state.phase !== 'ready' || !candidate || candidate.hash !== asset?.hash || candidate.version !== asset.version) return null
+      publish('installing')
+      try {
+        const path = pathFor(candidate)
+        if (await verified(path, candidate)) return path
+      } catch { /* Re-download on any read error. */ }
+      candidate = null
+      publish('failed', { error: '安装前校验失败，请重新下载。', received: 0 })
+      return null
+    },
+    restore() { if (state.phase === 'installing') publish('ready') },
+  }
+}
