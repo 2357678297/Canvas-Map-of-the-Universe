@@ -128,7 +128,7 @@ async function ensureLauncher(root, scratch, env) {
 }
 
 async function createReleaseStage(dir, env) {
-  run(process.execPath, ['--test', 'scripts/shell.test.mjs', 'scripts/live-release.test.mjs', 'service/service.test.mjs', 'service/call-scripts.test.mjs'], env)
+  run(process.execPath, ['--test', 'scripts/shell.test.mjs', 'scripts/live-release.test.mjs', 'scripts/release-guard.test.mjs', 'scripts/context-budget.test.mjs', 'service/service.test.mjs', 'service/call-scripts.test.mjs'], env)
   run(process.execPath, [join(desktop, 'scripts', 'prepare.mjs')], env)
   run(process.execPath, [join(desktop, 'node_modules', 'electron-builder', 'cli.js'), '--win', 'dir', '--x64', '--publish', 'never', `-c.directories.output=${dir}`], env)
   return join(dir, 'win-unpacked')

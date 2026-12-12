@@ -685,3 +685,46 @@ body { transition: background-color 0.4s ease, color 0.4s ease; }
   border-color: var(--canvas-float-border) !important;
 }
 
+
+/* ── 液态玻璃主题：只给画布上的浮层加毛玻璃，参数来自「外观」设置 ──
+   设置面板属于高频操作面，保持实色，不参与玻璃背景替换。 */
+html.theme-glass .app-shell,
+html.theme-glass .topbar,
+html.theme-glass .dock,
+html.theme-glass .ws-dock,
+html.theme-glass .ga-panel,
+html.theme-glass .studio-creation-result,
+html.theme-glass .ch-composer {
+  backdrop-filter: blur(var(--studio-glass-blur, 22px)) saturate(1.25);
+  -webkit-backdrop-filter: blur(var(--studio-glass-blur, 22px)) saturate(1.25);
+}
+html.theme-glass .topbar,
+html.theme-glass .dock,
+html.theme-glass .ga-panel {
+  background-color: color-mix(in srgb, var(--ui-surface-raised, #242d3b) calc(var(--studio-glass-alpha, .42) * 100%), transparent) !important;
+  border-color: color-mix(in srgb, #fff calc(var(--studio-glass-border, .14) * 100%), transparent) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .26),
+    inset 0 -1px 0 rgba(0, 0, 0, .26),
+    0 24px 60px rgba(0, 0, 0, .4);
+}
+html.theme-glass[data-theme="light"] .topbar,
+html.theme-glass[data-theme="light"] .dock,
+html.theme-glass[data-theme="light"] .ga-panel {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .92),
+    inset 0 -1px 0 rgba(15, 23, 42, .08),
+    0 22px 54px rgba(15, 23, 42, .16);
+}
+/* 创作输入框的玻璃材质在 StudioCreationHome.vue 内定义，避免全局层被覆盖。 */
+/* 设置面板始终实色，保证表单与长文本可读。 */
+html.theme-glass .studio-settings {
+  background-color: var(--bg) !important;
+  border-color: var(--line) !important;
+  box-shadow: var(--wb-float-shadow, 0 28px 90px rgba(0, 0, 0, .45));
+}
+html.theme-glass .studio-card,
+html.theme-glass .studio-fieldset,
+html.theme-glass .studio-check-row {
+  border-radius: var(--studio-radius, 18px);
+}

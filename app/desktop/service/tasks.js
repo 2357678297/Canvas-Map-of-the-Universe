@@ -56,12 +56,13 @@ function parametersFor(task, values = {}) {
   const duration = Number(values.duration ?? task.parameters?.duration ?? defaults.duration?.default ?? 8);
   const quality = String(values.quality || task.parameters?.quality || '');
   const background = !video ? (values.background ?? task.parameters?.background) : undefined;
+  const acceptSvg = !video && (values.acceptSvg === true || task.parameters?.acceptSvg === true);
   const resolutionPattern = video ? /^(?:2K|4K|360p|480p|512p|540p|720p|768p|1080p)$/ : /^(?:1K|2K|4K|480p|720p|1080p)$/;
   if (!/^(?:\d{1,2}:\d{1,2}|auto|adaptive)$/.test(ratio) || !resolutionPattern.test(resolution)) throw desktopError('比例或分辨率无效');
   if (!Number.isInteger(count) || count < 1 || count > 4 || (video && count !== 1)) throw desktopError('生成数量无效');
-  if (video && (!Number.isInteger(duration) || duration < 1 || duration > 30)) throw desktopError('视频时长无效');
+  if (video && (!Number.isInteger(duration) || duration < 1 || duration > 45)) throw desktopError('视频时长无效');
   const generateAudio = values.generateAudio ?? task.parameters?.generateAudio;
-  return { ratio, resolution, count, duration, ...(video && typeof generateAudio === 'boolean' ? { generateAudio } : {}), ...(['auto', 'low', 'medium', 'high'].includes(quality) ? { quality } : {}), ...(['auto', 'opaque', 'transparent'].includes(background) ? { background } : {}) };
+  return { ratio, resolution, count, duration, ...(video && typeof generateAudio === 'boolean' ? { generateAudio } : {}), ...(['auto', 'low', 'medium', 'high'].includes(quality) ? { quality } : {}), ...(['auto', 'opaque', 'transparent'].includes(background) ? { background } : {}), ...(acceptSvg ? { acceptSvg: true } : {}) };
 }
 
 async function cloudJson(response) {

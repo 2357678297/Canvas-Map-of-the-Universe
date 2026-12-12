@@ -18,6 +18,7 @@
       @keydown="onTriggerKeydown"
     >
       <span class="cselect-trigger-copy">
+        <slot name="prefix" />
         <strong :title="selectedOption?.label || placeholder">{{ selectedOption?.label || placeholder }}</strong>
         <small v-if="selectedOption?.description">{{ selectedOption.description }}</small>
       </span>
@@ -30,7 +31,7 @@
         :id="listboxId"
         ref="panelRef"
         class="cselect-panel cselect-panel-portal open"
-        :class="{ above: opensAbove, light: panelIsLight }"
+        :class="[panelClass, { above: opensAbove, light: panelIsLight }]"
         :style="panelStyle"
         role="listbox"
         :aria-label="ariaLabel || placeholder"
@@ -72,6 +73,7 @@ const props = defineProps({
   ariaLabel: { type: String, default: '' },
   disabled: { type: Boolean, default: false },
   compact: { type: Boolean, default: false },
+  panelClass: { type: String, default: '' },
   menuWidth: { type: Number, default: 0 },
   maxMenuHeight: { type: Number, default: 280 },
   // 列表挂载位置：默认 body；传选择器可挂进 <dialog> 等顶层元素，避免被顶层盖住

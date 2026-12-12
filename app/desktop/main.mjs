@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, safeStorage, screen, session, shell, Tray } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, clipboard, protocol, safeStorage, screen, session, shell, Tray } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import { open, rename, rm } from 'node:fs/promises'
@@ -176,8 +176,44 @@ function scheduleWindowStateSave() {
   windowStateTimer.unref?.()
 }
 
-async function openExternal(rawUrl) {
-  let url
+const UPDATE_REPOSITORY = '2357678297/Canvas-Map-of-the-Universe'
+const updateEndpoint = String(process.env.WALANGX_UPDATE_ENDPOINT || `https://api.github.com/repos/${UPDATE_REPOSITORY}/releases/latest`).trim()
+const updateCache = { at: 0, value: null }
+const UPDATE_CACHE_MS = 30 * 60 * 1000
+
+/**
+ * 读取最新正式版本。只回应版本号与链接，不下载任何东西；
+ * 网络不可用、被限流或返回异常时安静失败，绝不阻塞启动。
+ */
+async function checkUpdate(force = false) {
+  const now = Date.now()
+  if (!force && updateCache.value && now - updateCache.at < UPDATE_CACHE_MS) return updateCache.value
+  try {
+    const response = await fetch(updateEndpoint, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'walangx-studio-update-check' },
+      signal: AbortSignal.timeout(8000),
+    })
+    if (!response.ok) return { ok: false, error: `HTTP ${response.status}` }
+    const release = await response.json()
+    const version = String(release.tag_name || '').replace(/^v/i, '')
+    if (!/^\d+\.\d+\.\d+$/.test(version)) return { ok: false, error: '版本号格式未知' }
+    const value = {
+      ok: true,
+      version,
+      title: String(release.name || `浪浪创意工作台 ${version}`).slice(0, 200),
+      url: String(release.html_url || `https://github.com/${UPDATE_REPOSITORY}/releases/tag/v${version}`),
+      publishedAt: String(release.published_at || ''),
+      notes: String(release.body || '').slice(0, 4000),
+    }
+    updateCache.at = now
+    updateCache.value = value
+    return value
+  } catch (error) {
+    return { ok: false, error: error?.name === 'TimeoutError' ? '检查超时' : (error?.message || '检查失败') }
+  }
+}
+
+async function openExternal(rawUrl) {  let url
   try {
     url = new URL(rawUrl)
   } catch {
@@ -429,6 +465,23 @@ function registerIpc() {
   })
   register('open-project-repository', async () => {
     await shell.openExternal('https://github.com/2357678297/Canvas-Map-of-the-Universe')
+  }, WORKBENCH_URL)
+  register('check-update', force => checkUpdate(force === true), WORKBENCH_URL)
+  register('copy-text', text => {
+    if (typeof text !== 'string' || !text.trim() || text.length > 20_000) return { ok: false }
+    clipboard.writeText(text)
+    return { ok: true }
+  }, WORKBENCH_URL)
+  register('open-update-page', async rawUrl => {
+    let url
+    try { url = new URL(rawUrl) } catch { return { ok: false, error: '更新地址无效。' } }
+    // 只允许打开本仓库的 release 页面，其余链接一律拒绝。
+    if (url.protocol !== 'https:' || url.hostname !== 'github.com' || url.port || url.username || url.password
+      || !url.pathname.startsWith(`/${UPDATE_REPOSITORY}/releases/`)) {
+      return { ok: false, error: '该链接无法由工作台打开。' }
+    }
+    await shell.openExternal(url.href)
+    return { ok: true }
   }, WORKBENCH_URL)
   register('exit', () => { app.quit() }, ONBOARDING_URL)
   register('live-workbench-ready', () => {

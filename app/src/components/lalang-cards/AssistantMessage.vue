@@ -8,6 +8,7 @@ manual disclosure persistence, and parent-owned copy/retry actions.
 -->
 <script setup>
 import { computed, ref, useId, watch } from 'vue'
+import ExecutionSteps from './ExecutionSteps.vue'
 
 defineOptions({ name: 'AssistantMessage', inheritAttrs: false })
 
@@ -17,8 +18,9 @@ const props = defineProps({
   canRetry: { type: Boolean, default: false },
   copied: { type: Boolean, default: false },
   copyBusy: { type: Boolean, default: false },
+  canLocateWorkflow: Boolean,
 })
-const emit = defineEmits(['copy', 'retry'])
+const emit = defineEmits(['copy', 'retry', 'locate-workflow'])
 
 const disclosureId = `deeix-thinking-${useId()}`
 const thinkingOpen = ref(false)
@@ -36,6 +38,19 @@ const cancelled = computed(() => props.message.status === 'cancelled')
 const errorText = computed(() => (
   textValue(props.message.error) || textValue(props.message.error?.message)
 ).trim())
+const errorCode = computed(() => String(props.message.errorCode || props.message.error?.code || '').trim())
+const errorDetail = computed(() => String(props.message.errorDetail || props.message.error?.detail || '').trim())
+const errorCopyText = computed(() => [errorCode.value, errorText.value, errorDetail.value].filter(Boolean).join('\n'))
+const errorCopied = ref(false)
+async function copyError() {
+  try {
+    const bridge = window.walangxDesktop
+    const done = bridge?.copyText ? await bridge.copyText(errorCopyText.value) : null
+    if (!done?.ok) await navigator.clipboard.writeText(errorCopyText.value)
+    errorCopied.value = true
+    setTimeout(() => { errorCopied.value = false }, 1600)
+  } catch { errorCopied.value = false }
+}
 const failed = computed(() => !cancelled.value && (
   props.message.status === 'failed'
   || props.message.status === 'error'
@@ -129,6 +144,8 @@ function retryMessage() {
       <slot :message="message" :streaming="activeStreaming" />
     </div>
 
+    <ExecutionSteps :message="message" :can-locate="canLocateWorkflow" @locate="emit('locate-workflow', message)" />
+
     <div v-if="failed" class="deeix-assistant-message__alert" role="alert">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true" focusable="false">
         <circle cx="12" cy="12" r="9" /><path d="M12 8v4m0 4h.01" />
@@ -136,6 +153,13 @@ function retryMessage() {
       <div>
         <p class="deeix-assistant-message__alert-title">{{ showContent ? '回复中断，已保留收到的内容' : '回复未完成' }}</p>
         <p v-if="errorText" class="deeix-assistant-message__alert-detail">{{ errorText }}</p>
+        <div v-if="errorCode || errorDetail" class="deeix-assistant-message__alert-meta">
+          <div class="deeix-assistant-message__alert-meta-head">
+            <code v-if="errorCode" class="deeix-assistant-message__alert-code" data-error-code>{{ errorCode }}</code>
+            <button v-if="errorCopyText" type="button" class="deeix-assistant-message__alert-copy" data-error-copy @click="copyError">{{ errorCopied ? '已复制' : '复制报错' }}</button>
+          </div>
+          <span v-if="errorDetail" class="deeix-assistant-message__alert-upstream" data-error-detail>{{ errorDetail }}</span>
+        </div>
       </div>
     </div>
     <p v-else-if="cancelled" class="deeix-assistant-message__stopped" role="status">已停止</p>
@@ -229,6 +253,12 @@ function retryMessage() {
 .deeix-assistant-message__alert > div { min-width: 0; }
 .deeix-assistant-message__alert-title { margin: 0; font-weight: 500; }
 .deeix-assistant-message__alert-detail { margin: 3px 0 0; color: var(--ui-muted); white-space: pre-wrap; }
+.deeix-assistant-message__alert-meta { display: grid; gap: 6px; margin-top: 8px; min-width: 0; }
+.deeix-assistant-message__alert-meta-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.deeix-assistant-message__alert-code { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 7px; border-radius: 5px; background: color-mix(in srgb, currentColor 13%, transparent); color: inherit; font: 600 10.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .02em; }
+.deeix-assistant-message__alert-upstream { display: block; min-width: 0; max-height: 120px; overflow: auto; padding: 5px 8px; border-radius: 6px; background: color-mix(in srgb, currentColor 7%, transparent); color: inherit; opacity: .8; font: 400 10.5px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.deeix-assistant-message__alert-copy { flex: none; padding: 2px 8px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 6px; background: transparent; color: inherit; opacity: .7; font: inherit; font-size: 10.5px; cursor: pointer; }
+.deeix-assistant-message__alert-copy:hover { opacity: 1; }
 .deeix-assistant-message__stopped { margin: 10px 0 0; color: var(--ui-muted); font-size: 13px; line-height: 1.65; }
 .deeix-assistant-message__cards { min-width: 0; }
 .deeix-assistant-message__actions { display: flex; align-items: center; gap: 3px; min-height: 28px; margin-top: 8px; }

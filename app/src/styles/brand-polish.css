@@ -224,6 +224,8 @@ html .dock.dock-assistant-open:not(.sb-open) {
 
 /* 手机端保持原有行为：面板展开时坞栏整条移出屏幕 */
 @media (max-width: 760px) {
+  html { --wb-panel-w: calc(100vw - 20px); }
+
   html .dock.dock-assistant-open:not(.sb-open) {
     left: calc(100vw + 8px);
   }

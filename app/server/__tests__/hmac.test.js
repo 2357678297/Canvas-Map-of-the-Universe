@@ -1,4 +1,4 @@
-﻿import { describe, it, expect } from "vitest";
+import { describe, it, expect } from "vitest";
 import { sign, verify, signRequest, verifyRequest } from "../crypto/hmac.js";
 
 const SECRET = "test-hmac-secret-key-32bytes!";

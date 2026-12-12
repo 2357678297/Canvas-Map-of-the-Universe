@@ -65,6 +65,7 @@ export function isProductInfoCard(card) {
 export function collectLinkedProductInfo(cards, links, targetId) {
   const byId = new Map((cards || []).filter(Boolean).map((card) => [String(card.id), card]))
   return inboundLinks(links, targetId).flatMap((link) => {
+    if (link.role === 'workflow_dependency') return []
     const card = byId.get(String(link.from))
     if (!isProductInfoCard(card)) return []
     const title = String(card.infoTitle || '').trim()

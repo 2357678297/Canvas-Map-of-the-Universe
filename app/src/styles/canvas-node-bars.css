@@ -44,6 +44,9 @@
 .canvas-node-bar :is(.node-bar-caption, .node-bar-count) { padding-inline: 7px; color: var(--node-bar-muted); }
 .canvas-node-bar .node-bar-caption { min-width: 0; max-width: 20ch; overflow: hidden; text-overflow: ellipsis; }
 .canvas-node-bar .node-bar-separator { inline-size: 1px; block-size: 18px; margin-inline: 2px; background: var(--node-bar-border); }
+/* 提示词卡：生成动作独立在最右，与配置动作之间留出间距 */
+.canvas-node-bar:has(.canvas-generate-action) { min-inline-size: 380px; }
+.canvas-node-bar .canvas-generate-sep { margin-inline: auto 6px; }
 
 .canvas-node-action-box {
   position: relative;
@@ -265,6 +268,7 @@ html[data-theme="light"] :is(.canvas-image-settings, .canvas-video-settings) {
   display: flex;
   flex-direction: column;
   container-type: inline-size;
+  /* 与图像设置面板同一尺度；尺寸和定位都由锚点计算，不做整体缩放。 */
   width: min(560px, var(--canvas-panel-max-width, calc(100vw - 24px)));
   max-height: min(424px, var(--canvas-panel-max-height, calc(100vh - 24px)));
   overflow: hidden;

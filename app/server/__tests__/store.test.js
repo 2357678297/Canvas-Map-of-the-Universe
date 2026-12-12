@@ -1,4 +1,4 @@
-﻿import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { createCollection, clearAll } from "../crypto/store.js";
 
 describe("加密数据存储", () => {

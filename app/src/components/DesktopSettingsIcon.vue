@@ -19,6 +19,7 @@ const paths = {
   import: 'M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6',
   export: 'M12 3v13m-5-5 5 5 5-5M4 15v5h16v-5',
   model: 'M12 3 21 8v8l-9 5-9-5V8Zm0 9 9-4m-9 4L3 8m9 4v9',
+  download: 'M12 3v11m-4-4 4 4 4-4M4 17v3h16v-3',
   check: 'm4 12 5 5L20 6',
   edit: 'M4 20h4L20 8l-4-4L4 16zm10-14 4 4',
   code: 'm8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18',

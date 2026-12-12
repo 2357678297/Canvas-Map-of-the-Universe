@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 密码哈希模块 (bcrypt)
  */
 import bcrypt from "bcrypt";

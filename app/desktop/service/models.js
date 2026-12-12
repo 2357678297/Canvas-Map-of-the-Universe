@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { effectiveCapabilities, normalizeCapabilitySpec } from '../../shared/model-capability-schema.js';
-import { OPENAI_FIXED_IMAGE_SIZES, supportsDesktopGptImageControls } from '../../shared/image-size-presets.js';
+import { IMAGE_RATIO_CHOICES, OPENAI_FIXED_IMAGE_SIZES, supportsDesktopGptImageControls } from '../../shared/image-size-presets.js';
 import { desktopError } from './store.js';
 import { desktopAdapters as ADAPTERS, desktopFeatureLabels, desktopListFormats } from '../../shared/desktop-model-config.js';
 import { createCallScriptLibrary } from './call-scripts.js';
@@ -108,7 +108,7 @@ function customCatalog(connection, model) {
   const supportedQualities = model.adapter === 'grok-image' ? ['auto', 'low', 'medium'] : ['auto', 'low', 'medium', 'high'];
   const imageOutputs = model.adapter === 'openai-images'
     ? {
-        ratio: { enabled: true, type: 'enum', values: ['auto', ...Object.keys(OPENAI_FIXED_IMAGE_SIZES)], default: '1:1' },
+        ratio: { enabled: true, type: 'enum', values: ['auto', ...IMAGE_RATIO_CHOICES], default: '1:1' },
         resolution: { enabled: true, type: 'enum', values: ['1K'], default: '1K' },
         ...(gptImageControls ? { count: { enabled: true, type: 'number', min: 1, max: 4, step: 1, default: 1 } } : {}),
       }

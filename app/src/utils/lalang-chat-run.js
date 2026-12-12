@@ -2,6 +2,7 @@
 // Upstream: DEEIX-AI/DEEIX-Chat @ d472483 (Apache-2.0); see docs/lalang-rebuild/DEEIX-STREAMING.md.
 import { createLalangStreamBuffer } from '../composables/useLalangStreamBuffer.js'
 import { readLalangChatStream } from './lalang-chat-stream.js'
+import { settleExecutionSteps } from './chat-workflow.js'
 
 const ACTIVE = new Set(['preparing', 'sending', 'thinking', 'streaming'])
 
@@ -76,6 +77,8 @@ export function restoreLalangChatMessages(messages) {
       message.balance = normalizeChatAccountBalance(source.balance, source.ownerUserId || '')
     }
     if (isLalangReplyActive(message)) {
+      if (Array.isArray(message.executionSteps)) message.executionSteps = message.executionSteps.map(step => ({ ...step }))
+      settleExecutionSteps(message, 'interrupted', '上次运行中断')
       message.status = 'interrupted'
       message.activity = ''
       message.error = '上次回复已中断，可以重试。'
@@ -148,6 +151,7 @@ export function createLalangChatRun({ message, isCurrent = () => true, ownerUser
     message.activity = ''
     message.thinkingStatus = 'completed'
     message.error = error
+    settleExecutionSteps(message, status === 'error' ? 'failed' : status, error)
     onChange?.()
   }
 
@@ -173,7 +177,10 @@ export function createLalangChatRun({ message, isCurrent = () => true, ownerUser
       assertActive()
       if (!response.ok) {
         const body = await response.json().catch(() => ({}))
-        throw new Error(body.error || body.message || `请求失败（${response.status}）`)
+        const failure = new Error(body.error || body.message || `请求失败（${response.status}）`)
+        failure.code = String(body.code || `HTTP_${response.status}`)
+        if (body.detail) failure.detail = String(body.detail)
+        throw failure
       }
       message.status = 'sending'
       message.activity = '正在等待回复…'
@@ -198,6 +205,10 @@ export function createLalangChatRun({ message, isCurrent = () => true, ownerUser
       if (!writable()) return
       if (stopRequested) { finish('cancelled'); return }
       const text = String(error?.message || error || '回复中断，请重试。')
+      // 把报错码与上游原始返回一并留在消息上，方便直接定位是协议、模型还是额度问题。
+      const payload = error?.payload || null
+      message.errorCode = String(error?.code || payload?.code || payload?.error?.code || '').trim().slice(0, 120)
+      message.errorDetail = String(error?.detail || payload?.detail || payload?.raw || '').trim().slice(0, 2000)
       finish('error', text)
     },
     stop() {

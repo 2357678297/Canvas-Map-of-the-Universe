@@ -102,7 +102,12 @@ export function createCustomAgentCollector(protocol, endpointMode, onEvent = () 
 }
 
 export async function readCustomAgentResponse(response, collector, signal) {
-  if (!response.ok) throw customApiUpstreamError(response.status);
+  if (!response.ok) {
+    // 把上游错误体的一小段带进提示，才能分辨是协议不兼容还是模型名不对。
+    let diagnostic = '';
+    try { diagnostic = (await response.text()).slice(0, 2048); } catch { /* 读不到就只报状态码 */ }
+    throw customApiUpstreamError(response.status, diagnostic);
+  }
   if (!String(response.headers.get('content-type')).includes('text/event-stream')) { collector.event(await response.json()); return collector.result(); }
   const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = ''; let bytes = 0; let done = false;
   try {

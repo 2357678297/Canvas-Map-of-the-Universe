@@ -1,4 +1,4 @@
-﻿// Shared in-memory verification code store
+// Shared in-memory verification code store
 // Used by routes/verify.js (send/check) and routes/auth.js (consume on register)
 const verifyCodes = new Map();
 

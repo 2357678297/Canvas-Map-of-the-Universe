@@ -99,6 +99,10 @@ export function isChatImageGenerateRequest(message, imageCount = 0) {
   const text = String(message || "").trim();
   if (text.length < 4 || text.length > 2000) return false;
   if (/怎么|怎样|如何|为什么|能不能|可不可以|是否|有没有|在哪|哪里|教程|教我|介绍|支持吗|吗\s*[？?]?\s*$|[？?]\s*$/.test(text)) return false;
+  // “生成一张……场景”可以省略“图片”，仍然是明确的出图请求。
+  const sceneRequest = text.match(/^(?:请\s*)?(?:帮我|给我)?\s*(?:生成|绘制|制作|画|做|创作|设计)\s*(?:[一二两三四五六七八九十]|\d{1,2})?\s*[张幅]\s*(.+)/u);
+  if (sceneRequest && /场景|画面|视觉|静物|构图/.test(sceneRequest[1])
+    && !/代码|脚本|程序|文案|文章|故事|小说|提示词|描述稿|介绍|分析|视频|动画|表格|图表|清单/.test(sceneRequest[1])) return true;
   // 完整的视觉规格是一个新任务；其中的 logo、文字或模型名不是旧图的修改指令。
   const visualType = /(?:^|\n)\s*type\s*:\s*[^\n]*(?:mockup|poster|illustration|photograph|portrait|wallpaper|image|scene|render)\b/i.test(text);
   const visualFields = [...text.matchAll(/(?:^|\n)\s*(subject|background|composition|lighting|style|palette|logo|text_elements|sample_images|icons|aspect_ratio|resolution)\s*:/gi)].map(match => match[1].toLowerCase());

@@ -1,3 +1,5 @@
+import { modelSpecValues } from './model-specs.js';
+
 const openAIDurations = [4, 8, 12];
 const portraitAndLandscape = ['16:9', '9:16'];
 const videoRatios = [...portraitAndLandscape, '1:1', '4:3', '3:4'];
@@ -77,6 +79,19 @@ export function desktopVideoProfile({ adapter, model, capabilities }) {
     case 'grok2api-video':
       Object.assign(profile, { images: 8, ratios: [...videoRatios, '2:3', '3:2'], resolutions: ['480p', '720p'], duration: { min: 1, max: 15, default: 6 } });
       break;
+  }
+  // 模型规格库优先于适配器默认档位（来源与日期见 model-specs.js）。
+  const known = modelSpecValues(name);
+  if (known) {
+    Object.assign(profile, {
+      ...(known.referenceImages ? { images: known.referenceImages } : {}),
+      ...(known.referenceVideos ? { videos: known.referenceVideos } : {}),
+      ...(known.referenceAudios ? { audios: known.referenceAudios } : {}),
+      ...(typeof known.generateAudio === 'boolean' ? { generateAudio: known.generateAudio } : {}),
+      ...(known.ratios?.length ? { ratios: known.ratios } : {}),
+      ...(known.resolutions?.length ? { resolutions: known.resolutions } : {}),
+      ...(known.duration ? { duration: { ...known.duration } } : {}),
+    });
   }
   const firstFrame = capabilities.includes('image-to-video');
   const references = capabilities.includes('reference-to-video');

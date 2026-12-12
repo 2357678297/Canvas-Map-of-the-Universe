@@ -1,7 +1,7 @@
 <template>
   <section
     class="ch-home"
-    :class="[`is-${themeKey}`, { 'is-active': active, 'is-dragging': dragging }]"
+    :class="[`is-${themeKey}`, { 'is-active': active, 'is-dragging': dragging, 'is-conversation': conversationTitle }]"
     data-ch="home"
     :data-ch-mode="currentMode"
     :data-ch-theme="themeKey"
@@ -13,11 +13,24 @@
   >
     <div class="ch-scroll">
       <div class="ch-stage">
-        <header class="ch-brand">
-          <span class="ch-mark" role="img" aria-label="Vel 哇浪"></span>
+        <template v-if="!conversationTitle">
+          <header class="ch-brand">
+            <span class="ch-mark" role="img" aria-label="Vel 哇浪"></span>
+          </header>
+          <h1 class="ch-greeting" data-ch="greeting">{{ greeting }}</h1>
+        </template>
+        <header v-else class="ch-thread-header">
+          <h1 :title="conversationTitle">{{ conversationTitle }}</h1>
+          <button type="button" class="ch-thread-action" data-ch="new-chat" :disabled="busy || conversationBusy" @click="emit('new-conversation')">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#wc-icon-plus" /></svg><span>新建对话</span>
+          </button>
+          <button type="button" class="ch-thread-action" data-ch="history" :popovertarget="historyId" aria-label="创作记录">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.7 6.4M3 4v8h8m1-4v5l3 2" /></svg><span>创作记录</span>
+          </button>
         </header>
-
-        <h1 class="ch-greeting" data-ch="greeting">{{ greeting }}</h1>
+        <div v-if="conversationTitle" ref="threadViewport" class="ch-thread-scroll" tabindex="0" aria-label="对话消息">
+          <div ref="threadContent" class="ch-thread-content"><slot name="conversation" /></div>
+        </div>
 
         <form class="ch-composer" data-ch="composer" @submit.prevent="submit">
           <div class="ch-composer-head">
@@ -44,23 +57,28 @@
                 </button>
               </span>
             </div>
-            <button type="button" class="ch-library" data-ch="open-library" @click="emit('open-cases')">提示词库</button>
+            <button v-if="!conversationTitle" type="button" class="ch-library" data-ch="open-library" @click="emit('open-cases')">提示词库</button>
           </div>
 
-          <label class="ch-sr-only" :for="promptInputId">创作内容</label>
-          <textarea
-            :id="promptInputId"
-            ref="promptEl"
-            v-model="activeDraft.text"
-            data-ch="prompt"
-            class="ch-input"
-            :placeholder="activeMode.placeholder"
-            :maxlength="activeMode.limit"
-            rows="3"
-            @input="onPromptInput"
-            @keydown.enter="onPromptEnter"
-            @keydown.esc.stop="closeModelMenu"
-          ></textarea>
+          <div class="ch-editor" :class="{ 'is-expanded': conversationTitle && editorExpanded }">
+            <label class="ch-sr-only" :for="promptInputId">创作内容</label>
+            <textarea
+              :id="promptInputId"
+              ref="promptEl"
+              v-model="activeDraft.text"
+              data-ch="prompt"
+              class="ch-input"
+              :placeholder="activeMode.placeholder"
+              :maxlength="activeMode.limit"
+              rows="3"
+              @input="onPromptInput"
+              @keydown.enter="onPromptEnter"
+              @keydown.esc.stop="closeModelMenu"
+            ></textarea>
+            <button v-if="conversationTitle" type="button" class="ch-icon ch-editor-expand" :aria-label="editorExpanded ? '收起输入框' : '展开输入框'" :title="editorExpanded ? '收起输入框' : '展开输入框'" :aria-expanded="editorExpanded" :aria-controls="promptInputId" @click="editorExpanded = !editorExpanded">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="editorExpanded ? 'M4 20l6-6m-5 0h5v5m10-15l-6 6m0-5v5h5' : 'M14 5h5v5m0-5-6 6m-3 8H5v-5m0 5 6-6'" /></svg>
+            </button>
+          </div>
 
           <div class="ch-composer-bar">
             <div class="ch-modes" role="group" aria-label="创作模式">
@@ -117,14 +135,22 @@
             </button>
             <button v-if="!currentModels.length" type="button" class="ch-library ch-configure" data-ch="settings" @click="emit('open-settings')">配置模型</button>
 
+            <button v-if="!conversationTitle && conversationHistory.length" type="button" class="ch-icon ch-home-history" data-ch="history" :popovertarget="historyId" aria-label="创作记录" title="创作记录">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.7 6.4M3 4v8h8m1-4v5l3 2" /></svg>
+            </button>
+            <button v-if="conversationTitle" type="button" class="ch-icon" data-ch="open-library" aria-label="提示词库" title="提示词库" @click="emit('open-cases')">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v14m0-14C9 4 6 4 3 5v13c3-1 6-1 9 2 3-3 6-3 9-2V5c-3-1-6-1-9 1Z" /></svg>
+            </button>
+
             <button type="submit" class="ch-send" data-ch="submit" :aria-label="submitLabel" :title="submitLabel" :disabled="busy || !canSubmit">
-              <svg v-if="!busy" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.4 10h12.2M10.4 4.6 15.8 10l-5.4 5.4" /></svg>
+              <svg v-if="!busy && conversationTitle" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 18-7-7 18-3-8-8-3Zm8 3L21 3" /></svg>
+              <svg v-else-if="!busy" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.4 10h12.2M10.4 4.6 15.8 10l-5.4 5.4" /></svg>
               <span v-else class="ch-spinner" aria-hidden="true"></span>
             </button>
           </div>
 
           <div v-show="paramsOpen" id="studio-creation-parameters" class="ch-params" data-ch="params" :aria-label="`${activeMode.label}参数`">
-            <div v-for="group in paramGroups" :key="group.key" class="ch-param" :data-ch-group="group.key" role="group" :aria-label="group.label">
+            <div v-for="group in paramGroups" :key="group.key" class="ch-param" :class="{ 'is-wide': group.kind === 'ratio' || (group.options?.length || 0) > 6 || (group.gridOptions?.length || 0) > 0 }" :data-ch-group="group.key" role="group" :aria-label="group.label">
               <span class="ch-param-label">{{ group.label }}</span>
               <div class="ch-param-body">
                 <template v-if="group.kind === 'ratio'">
@@ -144,19 +170,33 @@
                   </button>
                 </template>
                 <template v-else-if="group.kind === 'duration'">
-                  <input
-                    class="ch-range"
-                    data-ch="param-duration"
-                    type="range"
-                    :min="group.min"
-                    :max="group.max"
-                    :step="group.step"
-                    :value="group.value"
-                    :aria-label="`视频时长 ${group.min} 到 ${group.max} 秒`"
-
-                    @input="setParam(group.key, Number($event.target.value))"
-                  />
-                  <b class="ch-range-value">{{ group.value }}s</b>
+                  <div class="ch-range-wrap">
+                    <input
+                      class="ch-range"
+                      :data-ch="`param-${group.key}`"
+                      type="range"
+                      :min="group.min"
+                      :max="group.max"
+                      :step="group.step"
+                      :value="group.value"
+                      :aria-label="group.key === 'compactThreshold' ? `上下文压缩阈值 ${group.min}% 到 ${group.max}%` : `视频时长 ${group.min} 到 ${group.max} 秒`"
+                      @input="setDurationParam(group.key, Number($event.target.value), group)"
+                    />
+                    <div v-if="group.marks?.length" class="ch-range-marks" aria-hidden="false">
+                      <button
+                        v-for="mark in group.marks"
+                        :key="mark"
+                        type="button"
+                        class="ch-range-mark"
+                        :class="{ on: Number(group.value) === Number(mark) }"
+                        :style="{ left: markOffset(group, mark) + '%' }"
+                        :data-ch="`param-${group.key}-mark-${mark}`"
+                        :aria-label="`设为 ${mark}s`"
+                        @click="setDurationParam(group.key, mark, group)"
+                      >{{ mark }}s</button>
+                    </div>
+                  </div>
+                  <b class="ch-range-value">{{ group.key === 'compactThreshold' ? group.value + '%' : group.value + 's' }}<small v-if="group.capNotice" class="ch-range-cap">{{ group.capNotice }}</small></b>
                 </template>
                 <template v-else-if="group.kind === 'switch'">
                   <button
@@ -189,15 +229,35 @@
                 </template>
                 <template v-else>
                   <button
-                    v-for="option in group.options"
-                    :key="String(option.value)"
+                    v-if="group.autoOption"
                     type="button"
                     class="ch-chip"
-                    :data-ch="`param-${group.key}-${option.value}`"
-                    :aria-pressed="String(group.value) === String(option.value)"
-
-                    @click="setParam(group.key, option.value)"
-                  >{{ option.label }}</button>
+                    :data-ch="`param-${group.key}-${group.autoOption.value}`"
+                    :aria-pressed="String(group.value) === String(group.autoOption.value)"
+                    @click="setParam(group.key, group.autoOption.value)"
+                  >{{ group.autoOption.label }}</button>
+                  <div v-if="group.gridOptions?.length" class="ch-chip-grid" :style="{ '--ch-grid-cols': group.cols || 7 }">
+                    <button
+                      v-for="option in group.gridOptions"
+                      :key="String(option.value)"
+                      type="button"
+                      class="ch-chip"
+                      :data-ch="`param-${group.key}-${option.value}`"
+                      :aria-pressed="String(group.value) === String(option.value)"
+                      @click="setParam(group.key, option.value)"
+                    >{{ option.label }}</button>
+                  </div>
+                  <template v-else>
+                    <button
+                      v-for="option in group.options || []"
+                      :key="String(option.value)"
+                      type="button"
+                      class="ch-chip"
+                      :data-ch="`param-${group.key}-${option.value}`"
+                      :aria-pressed="String(group.value) === String(option.value)"
+                      @click="setParam(group.key, option.value)"
+                    >{{ option.label }}</button>
+                  </template>
                 </template>
               </div>
             </div>
@@ -217,9 +277,9 @@
           <p v-if="lengthHint" class="ch-count" :class="{ 'is-limit': remainingCharacters <= 0 }">{{ characterCount }} / {{ activeMode.limit }}</p>
         </form>
 
-        <slot name="results"></slot>
+        <slot v-if="!conversationTitle" name="results"></slot>
 
-        <div class="ch-cases" data-ch="cases">
+        <div v-if="!conversationTitle" class="ch-cases" data-ch="cases">
           <StudioHomeCases
             :active="active"
             :source="promptSource"
@@ -229,6 +289,13 @@
         </div>
       </div>
     </div>
+
+    <section v-if="conversationHistory.length" ref="historyPanel" :id="historyId" class="ch-history" popover="auto" aria-label="创作记录">
+      <h2>创作记录</h2>
+      <button v-for="item in conversationHistory" :key="item.id" type="button" :aria-current="item.id === conversationId ? 'true' : undefined" :disabled="busy || conversationBusy" :title="item.title" @click="openConversation(item.id)">
+        <span>{{ item.title }}</span><svg v-if="item.id === conversationId" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 10 3 3 7-7" /></svg>
+      </button>
+    </section>
 
     <input
       ref="fileInput"
@@ -247,7 +314,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue'
+import { useLalangChatScroll } from '../composables/useLalangChatScroll.js'
 import { IMAGE_QUALITY_LABELS, QUALITY_KEY_ORDER, normalizeImageResolution } from '../../shared/image-quality-pricing.js'
 import { IMAGE_PANEL_RATIOS, ratioTileRect } from '../utils/promptImageSettings.js'
 import {
@@ -262,6 +330,14 @@ import {
 } from '../utils/canvas-video-workflow.js'
 import { modelIconPath } from '../utils/model-icons.js'
 import { desktopModelFeatureLabels } from '../../shared/desktop-model-config.js'
+import { applyOptionPrefs, isGroupHidden } from '../utils/creationParamPrefs.js'
+import {
+  CONTEXT_WINDOW_CHOICES,
+  CONTEXT_WINDOW_DEFAULT,
+  COMPACT_THRESHOLD_DEFAULT,
+  COMPACT_THRESHOLD_MAX,
+  COMPACT_THRESHOLD_MIN,
+} from '../../shared/context-budget.js'
 import StudioHomeCases from './StudioHomeCases.vue'
 
 const props = defineProps({
@@ -270,8 +346,29 @@ const props = defineProps({
   promptSource: { type: String, default: '' },
   modelOptions: { type: Object, default: () => ({}) },
   create: { type: Function, required: true },
+  conversationId: { type: String, default: '' },
+  conversationTitle: { type: String, default: '' },
+  conversationHistory: { type: Array, default: () => [] },
+  conversationBusy: { type: Boolean, default: false },
 })
-const emit = defineEmits(['open-cases', 'open-settings'])
+const emit = defineEmits(['open-cases', 'open-settings', 'new-conversation', 'open-conversation'])
+
+const historyId = `studio-history-${useId()}`
+const historyPanel = ref(null)
+const editorExpanded = ref(false)
+const threadViewport = ref(null)
+const threadContent = ref(null)
+const threadScroll = useLalangChatScroll(threadViewport, threadContent)
+watch(() => props.conversationId, () => {
+  editorExpanded.value = false
+  paramsOpen.value = false
+  closeModelMenu()
+  threadScroll.toBottom()
+}, { flush: 'post' })
+function openConversation(id) {
+  emit('open-conversation', id)
+  historyPanel.value?.hidePopover()
+}
 
 const MODES = Object.freeze([
   {
@@ -293,6 +390,9 @@ const MODES = Object.freeze([
 ])
 const MODE_IDS = MODES.map((item) => item.id)
 const SUBMIT_LABELS = Object.freeze({ agent: '发送给 Agent', image: '生成图片', video: '生成视频', audio: '生成音频' })
+const VIDEO_DURATION_FLOOR = 4
+const VIDEO_DURATION_CEILING = 45
+const VIDEO_DURATION_MARKS = Object.freeze([10, 15, 30])
 const VOICE_PRESETS = Object.freeze(['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse'])
 const STORAGE_KEY = 'studio.creation.home.v1'
 const BACKGROUND_LABELS = Object.freeze({ auto: '自动', opaque: '不透明', transparent: '透明' })
@@ -319,7 +419,7 @@ const documentTheme = ref('')
 const drafts = reactive(createDrafts())
 
 function defaultParams(mode) {
-  if (mode === 'agent') return { modelId: '', useHistory: true }
+  if (mode === 'agent') return { modelId: '', useHistory: true, contextWindow: CONTEXT_WINDOW_DEFAULT, autoCompact: true, compactThreshold: COMPACT_THRESHOLD_DEFAULT }
   if (mode === 'image') {
     return { modelId: '', ratio: '1:1', resolution: '1K', cnt: '1', quality: '', imageBackground: 'auto', imageResolutionAuto: false }
   }
@@ -419,8 +519,9 @@ function modelIcon(model) {
   return String(model?.icon || '') || modelIconPath(model?.id, model)
 }
 function capabilitySpec(model = {}) {
-  if (model?.capabilities && typeof model.capabilities === 'object') return model.capabilities
-  if (model?.capabilitySpec && typeof model.capabilitySpec === 'object') return model.capabilitySpec
+  // 旧格式的 capabilities 是字符串数组，不能当成能力声明对象。
+  if (model?.capabilities && typeof model.capabilities === 'object' && !Array.isArray(model.capabilities)) return model.capabilities
+  if (model?.capabilitySpec && typeof model.capabilitySpec === 'object' && !Array.isArray(model.capabilitySpec)) return model.capabilitySpec
   return {}
 }
 function ratioRect(ratio) {
@@ -468,9 +569,11 @@ function normalizeCount(value, model) {
   if (choices.includes(count)) return String(count)
   return String(choices[choices.length - 1] || 1)
 }
+// 设置页「创作参数」里的候选集合；模型声明的排前面，其余补齐后由勾选决定去留。
+const HOME_VIDEO_RATIO_CHOICES = Object.freeze(['16:9', '9:16', '1:1', '4:3', '3:4'])
 function videoRatioChoices(model) {
-  const values = videoRatioOptionsForModel(model || {})
-  return values.length ? values : ['16:9', '9:16']
+  const declared = videoRatioOptionsForModel(model || {})
+  return [...new Set([...declared, ...HOME_VIDEO_RATIO_CHOICES])]
 }
 function videoResolutionChoices(model) {
   const values = videoResolutionOptionsForModel(model || {})
@@ -506,7 +609,9 @@ function normalizeParams(mode, params, model) {
   if (mode === 'video') {
     params.ratio = normalizeVideoRatio(params.ratio, model)
     params.resolution = normalizeVideoResolution(params.resolution, model)
-    params.duration = normalizeVideoDuration(params.duration, model)
+    // 时长统一走 4–45 秒滑杆，不再按模型短上限压回；上游不支持时由错误提示反馈。
+    const wanted = Number(params.duration)
+    params.duration = Number.isFinite(wanted) ? Math.min(VIDEO_DURATION_CEILING, Math.max(VIDEO_DURATION_FLOOR, Math.round(wanted))) : 5
     if (!videoAudioCapability(model)) params.generateAudio = false
   }
 }
@@ -545,20 +650,40 @@ const paramGroups = computed(() => {
   const params = activeParams.value
   const model = currentModel.value || {}
   if (mode === 'agent') {
-    return [{
+    const groups = [{
       key: 'useHistory', label: '连续对话', kind: 'switch',
       value: params.useHistory, onLabel: params.useHistory ? '记住对话' : '单次提问',
+    }, {
+      key: 'contextWindow', label: '上下文', kind: 'choice', value: params.contextWindow,
+      options: applyOptionPrefs('agent', 'contextWindow', CONTEXT_WINDOW_CHOICES.map(item => ({ value: item.value, label: item.label }))),
     }]
+    groups.push({
+      key: 'autoCompact', label: '自动压缩', kind: 'switch',
+      value: params.autoCompact === true,
+      onLabel: params.autoCompact === true ? '自动压缩' : '不压缩',
+    })
+    if (params.autoCompact === true) {
+      groups.push({
+        key: 'compactThreshold', label: '压缩阈值', kind: 'duration',
+        min: COMPACT_THRESHOLD_MIN, max: COMPACT_THRESHOLD_MAX, step: 5,
+        value: Number(params.compactThreshold) || COMPACT_THRESHOLD_DEFAULT,
+      })
+    }
+    return groups.filter((group) => !isGroupHidden('agent', group.key))
   }
   if (mode === 'image') {
+    const ratioValues = applyOptionPrefs('image', 'ratio', imageRatioChoices(model)).map((option) => option.value)
     const groups = [{
-      key: 'ratio', label: '比例', kind: 'ratio',
-      values: imageRatioChoices(model), value: params.ratio,
+      key: 'ratio', label: '比例', kind: 'choice',
+      autoOption: ratioValues.includes('auto') ? { value: 'auto', label: '自动' } : null,
+      gridOptions: ratioValues.filter((value) => value !== 'auto').map((value) => ({ value, label: value })),
+      cols: 7,
+      value: params.ratio,
     }]
     const resolutions = imageResolutionChoices(model)
     groups.push({
       key: 'resolution', label: '分辨率', kind: 'choice', value: params.imageResolutionAuto ? 'auto' : params.resolution,
-      options: [{ value: 'auto', label: '自动' }, ...resolutions.map((value) => ({ value, label: value }))],
+      options: applyOptionPrefs('image', 'resolution', [{ value: 'auto', label: '自动' }, ...resolutions.map((value) => ({ value, label: value }))]),
     })
     const counts = imageCountChoices(model)
     if (counts.length > 1) {
@@ -571,36 +696,44 @@ const paramGroups = computed(() => {
     if (qualities.length) {
       groups.push({
         key: 'quality', label: '质量', kind: 'choice', value: params.quality,
-        options: qualities.map((value) => ({ value, label: IMAGE_QUALITY_LABELS[value] || value })),
+        options: applyOptionPrefs('image', 'quality', qualities.map((value) => ({ value, label: IMAGE_QUALITY_LABELS[value] || value }))),
       })
     }
     const backgrounds = imageBackgroundChoices(model)
     if (backgrounds.length > 1) {
       groups.push({
         key: 'imageBackground', label: '背景', kind: 'choice', value: params.imageBackground,
-        options: backgrounds.map((value) => ({ value, label: BACKGROUND_LABELS[value] || value })),
+        options: applyOptionPrefs('image', 'imageBackground', backgrounds.map((value) => ({ value, label: BACKGROUND_LABELS[value] || value }))),
       })
     }
-    return groups
+    return groups.filter((group) => !isGroupHidden('image', group.key))
   }
   if (mode === 'video') {
     const groups = [{
       key: 'ratio', label: '比例', kind: 'choice', value: params.ratio,
-      options: videoRatioChoices(model).map((value) => ({ value, label: value })),
+      options: applyOptionPrefs('video', 'ratio', videoRatioChoices(model)),
     }]
-    const range = videoDurationRangeForModel(model)
-    const options = videoDurationOptionsForModel(model)
-    groups.push(options.length && options.length <= 6
-      ? {
-          key: 'duration', label: '时长', kind: 'choice', value: String(params.duration),
-          options: options.map((value) => ({ value: String(value), label: `${value}s` })),
-        }
-      : { key: 'duration', label: '时长', kind: 'duration', min: range.min, max: range.max, step: range.step, value: params.duration })
+    const durationRange = videoDurationRangeForModel(model)
+    // 模型没声明时长上限时按全局上限处理，只有明确声明才收紧滑轨。
+    const declaredMax = Math.round(Number(durationRange.max) || 0)
+    const durationCap = declaredMax > VIDEO_DURATION_FLOOR
+      ? Math.min(VIDEO_DURATION_CEILING, declaredMax)
+      : VIDEO_DURATION_CEILING
+    groups.push({
+      key: 'duration', label: '时长', kind: 'duration',
+      // 滑轨上限跟随模型能力，避免手柄能拖到声明的上限之外。
+      min: VIDEO_DURATION_FLOOR, max: durationCap, step: 1,
+      cap: durationCap,
+      capNotice: durationCap < VIDEO_DURATION_CEILING ? `（上限 ${durationCap}s）` : '',
+      marks: VIDEO_DURATION_MARKS.filter(mark => mark <= durationCap),
+      value: Math.min(durationCap, Math.max(VIDEO_DURATION_FLOOR, Math.round(Number(params.duration) || VIDEO_DURATION_FLOOR))),
+      unit: 's',
+    })
     const resolutions = videoResolutionChoices(model)
     if (resolutions.length > 1) {
       groups.push({
         key: 'resolution', label: '分辨率', kind: 'choice', value: params.resolution,
-        options: resolutions.map((value) => ({ value, label: value })),
+        options: applyOptionPrefs('video', 'resolution', resolutions),
       })
     }
     if (videoAudioCapability(model)) {
@@ -609,7 +742,7 @@ const paramGroups = computed(() => {
         value: params.generateAudio === true, onLabel: params.generateAudio === true ? '生成声音' : '静音',
       })
     }
-    return groups
+    return groups.filter((group) => !isGroupHidden('video', group.key))
   }
   return [{
     key: 'voice', label: '音色', kind: 'text', value: params.voice,
@@ -617,6 +750,16 @@ const paramGroups = computed(() => {
   }]
 })
 
+function setDurationParam(key, value, group) {
+  const cap = Number(group?.cap) || VIDEO_DURATION_CEILING
+  setParam(key, Math.min(cap, Math.max(VIDEO_DURATION_FLOOR, Math.round(Number(value) || VIDEO_DURATION_FLOOR))))
+}
+function markOffset(group, mark) {
+  const min = Number(group.min)
+  const max = Number(group.max)
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return 0
+  return Math.min(100, Math.max(0, ((Number(mark) - min) / (max - min)) * 100))
+}
 function setParam(key, value) {
   const params = activeParams.value
   if (key === 'resolution' && currentMode.value === 'image') {
@@ -762,7 +905,7 @@ function chooseModel(id) {
 
 function requestParams(mode) {
   const params = drafts[mode].params
-  if (mode === 'agent') return { useHistory: params.useHistory === true }
+  if (mode === 'agent') return { useHistory: params.useHistory === true, contextWindow: params.contextWindow, autoCompact: params.autoCompact === true, compactThreshold: Number(params.compactThreshold) || COMPACT_THRESHOLD_DEFAULT }
   if (mode === 'image') {
     const model = currentModel.value || {}
     return {
@@ -778,7 +921,7 @@ function requestParams(mode) {
   if (mode === 'video') {
     return {
       ratio: params.ratio,
-      duration: Number(params.duration),
+      duration: Math.min(VIDEO_DURATION_CEILING, Math.max(VIDEO_DURATION_FLOOR, Math.round(Number(params.duration) || 5))),
       resolution: params.resolution,
       generateAudio: params.generateAudio === true,
     }
@@ -830,6 +973,12 @@ async function submit() {
   }
   const submittedText = draft.text
   const submittedFiles = [...draft.files]
+  let accepted = false
+  function clearSubmittedDraft() {
+    if (draft.text === submittedText) draft.text = ''
+    if (draft.files.length === submittedFiles.length && draft.files.every((file, index) => file === submittedFiles[index])) draft.files.splice(0)
+    if (!draft.text.trim() && caseFill.value?.mode === mode) caseFill.value = null
+  }
   busy.value = true
   try {
     const result = await props.create({
@@ -838,21 +987,16 @@ async function submit() {
       prompt: text,
       files: [...submittedFiles],
       params: requestParams(mode),
+      onAccepted: () => { accepted = true; clearSubmittedDraft() },
     })
     const blob = mode === 'audio' && result instanceof Blob ? result : null
-    const succeeded = Boolean(blob) || result !== false
-    if (!succeeded) {
+    if (result === false) {
       notice.value = '这次没有生成结果，草稿已保留。'
       return
     }
     if (blob) setAudioResult(blob)
-    // Only clear what was submitted: tabs stay usable while the request runs.
-    if (draft.text === submittedText) draft.text = ''
-    const unchangedFiles = draft.files.length === submittedFiles.length
-      && draft.files.every((file, index) => file === submittedFiles[index])
-    if (unchangedFiles) draft.files.splice(0)
-    if (!draft.text.trim() && caseFill.value?.mode === mode) caseFill.value = null
-    if (!blob) notice.value = '已提交，结果会显示在下方。'
+    if (!accepted) clearSubmittedDraft()
+    if (!blob && !props.conversationTitle) notice.value = '已提交，结果会显示在下方。'
   } catch (reason) {
     error.value = reason?.message || '提交失败，草稿已保留。'
   } finally {
@@ -920,7 +1064,7 @@ onBeforeUnmount(() => {
   if (audioUrl.value.startsWith('blob:')) URL.revokeObjectURL(audioUrl.value)
 })
 
-defineExpose({ hasDraft, busy })
+defineExpose({ hasDraft, busy, focusPrompt: () => promptEl.value?.focus({ preventScroll: true }) })
 </script>
 
 <style scoped>
@@ -1211,10 +1355,17 @@ defineExpose({ hasDraft, busy })
 .ch-spinner { width: 14px; height: 14px; border: 2px solid rgba(255, 255, 255, .45); border-top-color: #fff; border-radius: 50%; animation: ch-spin .8s linear infinite; }
 @keyframes ch-spin { to { transform: rotate(360deg); } }
 
-.ch-params { display: flex; flex-direction: column; gap: 8px; padding-top: 9px; border-top: 1px solid var(--ch-card-border); }
+.ch-params { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px 22px; padding-top: 9px; border-top: 1px solid var(--ch-card-border); }
+@media (max-width: 900px) { .ch-params { grid-template-columns: minmax(0, 1fr); } }
 .ch-param { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; }
+.ch-param.is-wide { grid-column: 1 / -1; }
 .ch-param-label { max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ch-muted); font-size: 12px; }
 .ch-param-body { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.ch-param-body .ch-chip { flex: 0 0 auto; }
+.ch-chip-grid { display: grid; grid-template-columns: repeat(var(--ch-grid-cols, 7), minmax(0, 1fr)); gap: 6px; flex: 1 1 auto; min-width: 0; }
+.ch-chip-grid .ch-chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; justify-content: center; }
+@media (max-width: 1180px) { .ch-chip-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .ch-chip-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .ch-chip {
   display: inline-flex;
   align-items: center;
@@ -1232,8 +1383,14 @@ defineExpose({ hasDraft, busy })
 .ch-chip:hover:not(:disabled) { background: var(--ch-chip-hover); }
 .ch-chip[aria-pressed="true"] { border-color: var(--ch-accent); background: var(--ch-selected); color: var(--ch-text); }
 .ch-chip-ratio svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; }
-.ch-range { flex: 1 1 120px; min-width: 90px; accent-color: var(--ch-accent); }
-.ch-range-value { color: var(--ch-text); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ch-range-wrap { position: relative; flex: 1 1 180px; min-width: 140px; padding-bottom: 16px; }
+.ch-range { width: 100%; min-width: 0; accent-color: var(--ch-accent); }
+.ch-range-marks { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; }
+.ch-range-mark { position: absolute; top: 0; transform: translateX(-50%); padding: 0 2px; border: 0; background: transparent; color: var(--ch-muted); font: inherit; font-size: 10.5px; line-height: 1; cursor: pointer; }
+.ch-range-mark::before { content: ''; position: absolute; left: 50%; top: -5px; width: 1px; height: 4px; background: currentColor; opacity: .5; transform: translateX(-50%); }
+.ch-range-mark:hover, .ch-range-mark.on { color: var(--ch-text); }
+.ch-range-value { display: inline-flex; align-items: baseline; gap: 6px; color: var(--ch-text); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ch-range-cap { color: var(--ch-muted); font-size: 10.5px; }
 .ch-switch {
   display: inline-flex;
   align-items: center;
@@ -1292,7 +1449,10 @@ defineExpose({ hasDraft, busy })
 .ch-file-input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); border: 0; }
 .ch-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
-.ch-home :is(button, textarea, input, audio):focus-visible { outline: 2px solid var(--ch-accent); outline-offset: 2px; }
+.ch-home :is(button, input, audio):focus-visible { outline: 2px solid var(--ch-accent); outline-offset: 2px; }
+/* 文本输入靠光标指示焦点，不再画蓝色高亮边框。 */
+.ch-input:focus,
+.ch-input:focus-visible { outline: none; border: 0; box-shadow: none; }
 .ch-model-option:focus-visible { outline-offset: -2px; }
 
 @media (max-width: 760px) {
@@ -1303,7 +1463,228 @@ defineExpose({ hasDraft, busy })
   .ch-model { margin-inline-start: 0; max-width: 100%; }
   .ch-library { display: none; }
 }
+/* The conversation owns its scroll area; the composer stays in its own bottom row. */
+.ch-editor { display: flex; min-width: 0; }
+.ch-home.is-conversation {
+  --ch-accent: var(--ui-action, #3765c8);
+  --ch-thread-width: 1000px;
+  --ch-bg: #17181a;
+  --ch-dot: rgb(255 255 255 / .10);
+  --ch-card: #242527;
+  --ch-chip: rgb(255 255 255 / .075);
+  --ch-user-tint: color-mix(in srgb, var(--ch-text) 54%, var(--ch-bg));
+  --ch-user-mask: 15%;
+  --ch-user-solid: color-mix(in srgb, var(--ch-user-tint) 24%, var(--ch-bg));
+  --ch-user-rim: rgb(255 255 255 / .17);
+  --ch-selected: var(--ch-chip-hover);
+  background-size: 16px 16px;
+}
+.ch-home.is-conversation.is-light {
+  --ch-bg: #fcfcfc;
+  --ch-dot: rgb(21 22 24 / .12);
+  --ch-card: #fff;
+  --ch-chip: rgb(21 22 24 / .055);
+  --ch-shadow: 0 12px 36px rgb(21 22 24 / .09);
+}
+.is-conversation .ch-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-block: clamp(16px, 4vh, 44px) 20px;
+  overflow: auto;
+  scrollbar-width: none;
+}
+.is-conversation .ch-stage {
+  width: min(var(--ch-thread-width), 100%);
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(84px, 1fr) auto;
+  gap: 20px;
+}
+.ch-thread-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ch-thread-header h1 {
+  margin: 0 auto 0 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 24px;
+  line-height: 1.3;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.ch-thread-action {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--ch-card-border);
+  border-radius: 8px;
+  background: var(--ch-card);
+  color: var(--ch-text);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ch-thread-action svg, .ch-history svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ch-thread-action:hover:not(:disabled) { background: color-mix(in srgb, var(--ch-card) 90%, var(--ch-text)); }
+.ch-thread-action:disabled, .ch-history button:disabled { opacity: .5; cursor: default; }
+.ch-thread-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.is-conversation .ch-scroll::-webkit-scrollbar,
+.ch-thread-scroll::-webkit-scrollbar { display: none; }
+.ch-thread-scroll:focus-visible { outline: 2px solid var(--ch-accent); outline-offset: -2px; border-radius: 8px; }
+.ch-thread-content { display: flex; flex-direction: column; align-items: stretch; gap: 24px; padding: 24px 0 20px; min-width: 0; }
+.is-conversation .ch-composer { width: 100%; align-self: end; padding: 16px; gap: 8px; border-radius: 24px; }
+.is-conversation .ch-composer-head { min-height: 72px; }
+.is-conversation .ch-attach { width: 56px; height: 72px; background: var(--ch-chip); border-style: dashed; }
+.is-conversation .ch-attach:hover:not(.is-disabled) { background: var(--ch-chip-hover); }
+.is-conversation .ch-editor { align-items: flex-start; }
+.is-conversation .ch-editor .ch-input { flex: 1 1 auto; min-width: 0; height: 108px; min-height: 72px; padding-inline: 0; }
+.is-conversation .ch-editor.is-expanded .ch-input { height: min(240px, 32vh); }
+.is-conversation .ch-editor-expand { flex: 0 0 30px; }
+.is-conversation .ch-composer-bar { position: relative; flex-wrap: wrap; }
+.is-conversation .ch-model { margin-inline-start: 0; min-width: 0; }
+.is-conversation .ch-model-toggle { max-width: min(220px, 100%); border-radius: 8px; }
+.is-conversation .ch-model-list { inset-inline: 0 auto; top: auto; bottom: calc(100% + 8px); width: min(280px, 100% + 80px); }
+.is-conversation .ch-configure { display: inline-flex; }
+.is-conversation .ch-send { margin-inline-start: auto; width: 36px; height: 36px; }
+.is-conversation .ch-send:disabled { opacity: 1; background: var(--ch-muted); }
+.is-conversation .ch-params { max-height: min(240px, 27vh); overflow-y: auto; overscroll-behavior: contain; }
+.ch-history:popover-open {
+  position: fixed;
+  inset: auto;
+  position-area: block-end span-inline-start;
+  position-try-fallbacks: flip-block, flip-inline;
+  justify-self: end;
+  width: min(278px, calc(100vw - 24px));
+  max-height: min(360px, 65vh);
+  overflow: auto;
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--ch-card-border);
+  border-radius: 16px;
+  background: var(--ch-card);
+  color: var(--ch-text);
+  box-shadow: var(--ch-shadow);
+}
+.ch-history h2 { margin: 4px 8px 8px; font-size: 13px; }
+.ch-history button {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; min-height: 36px; padding: 6px 8px;
+  color: inherit; background: transparent; border: 0; border-radius: 8px;
+  font: inherit; font-size: 13px; text-align: start; cursor: pointer;
+}
+.ch-history button:hover:not(:disabled) { background: var(--ch-chip-hover); }
+.ch-history button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) {
+  .is-conversation .ch-scroll { padding-inline: calc(var(--ch-dock) + 6px) 12px; padding-block-end: 12px; }
+  .is-conversation .ch-stage { gap: 12px; }
+  .ch-thread-header h1 { font-size: 18px; }
+  .ch-thread-action { width: 32px; padding: 0; }
+  .ch-thread-action span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ch-thread-content { gap: 16px; padding-block: 16px; }
+  .is-conversation .ch-composer { padding: 12px; border-radius: 20px; }
+  .is-conversation .ch-composer-head { min-height: 44px; }
+  .is-conversation .ch-attach { width: 36px; height: 44px; }
+  .is-conversation .ch-editor .ch-input { height: 82px; }
+  .is-conversation .ch-modes { justify-content: space-between; width: 100%; }
+  .is-conversation .ch-mode { padding-inline: 4px; font-size: 12px; white-space: nowrap; }
+  .is-conversation .ch-model { flex: 1 1 100px; max-width: min(170px, 100%); }
+  .is-conversation .ch-model-list { width: min(244px, calc(100vw - var(--ch-dock) - 36px)); }
+}
+@media (max-height: 560px) {
+  .is-conversation .ch-scroll { padding-block: 12px; }
+  .is-conversation .ch-stage { gap: 8px; }
+  .is-conversation .ch-composer-head { min-height: 36px; }
+  .is-conversation .ch-attach { height: 36px; }
+  .is-conversation .ch-editor .ch-input { min-height: 52px; height: 56px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .ch-home *, .ch-home *::before, .ch-home *::after { transition: none !important; animation: none !important; }
 }
+</style>
+<style>
+/* 液态玻璃主题：输入框的磨砂底与边缘光（非 scoped，需压过组件默认底）。 */
+html.theme-glass .ch-composer {
+  background: color-mix(in srgb, var(--ui-surface-raised, #242d3b) calc(var(--studio-glass-alpha, .42) * 100%), transparent) !important;
+  border-color: color-mix(in srgb, #fff calc(var(--studio-glass-border, .14) * 100%), transparent) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .26),
+    inset 0 -1px 0 rgba(0, 0, 0, .26),
+    0 24px 60px rgba(0, 0, 0, .4) !important;
+  backdrop-filter: blur(var(--studio-glass-blur, 22px)) saturate(1.5) brightness(1.06) !important;
+  -webkit-backdrop-filter: blur(var(--studio-glass-blur, 22px)) saturate(1.5) brightness(1.06) !important;
+}
+html.theme-glass .ch-composer::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .1), rgba(255, 255, 255, 0) 42%);
+}
+html.theme-glass[data-theme="light"] .ch-composer {
+  background: color-mix(in srgb, #ffffff calc(var(--studio-glass-alpha, .42) * 100%), transparent) !important;
+  border-color: rgba(15, 23, 42, .1) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .92),
+    inset 0 -1px 0 rgba(15, 23, 42, .08),
+    0 22px 54px rgba(15, 23, 42, .16) !important;
+}
+html.theme-glass .ch-composer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    linear-gradient(115deg, rgba(255, 255, 255, .07) 0%, rgba(255, 255, 255, 0) 34%),
+    radial-gradient(120% 62% at 14% 0%, rgba(255, 255, 255, .09), transparent 62%);
+}
+html.theme-glass[data-theme="light"] .ch-composer::after {
+  background:
+    linear-gradient(115deg, rgba(255, 255, 255, .9) 0%, rgba(255, 255, 255, 0) 42%),
+    radial-gradient(120% 62% at 14% 0%, rgba(255, 255, 255, .7), transparent 64%);
+}
+html.theme-glass[data-theme="light"] .ch-composer::before {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .86), rgba(255, 255, 255, 0) 46%);
+}
+
+/* The chat composer uses one material layer, with a solid fallback. */
+html.theme-glass .is-conversation .ch-composer {
+  --ch-composer-mask: 100%;
+  --ch-composer-blur: none;
+  background: color-mix(in srgb, var(--ch-card) var(--ch-composer-mask), transparent) !important;
+  border-color: var(--ch-card-border) !important;
+  box-shadow: var(--ch-shadow) !important;
+  backdrop-filter: var(--ch-composer-blur) !important;
+}
+@supports (backdrop-filter: blur(8px)) {
+  @media not (prefers-reduced-transparency: reduce) {
+    html.theme-glass:not([data-studio-glass-level="实色"]) .is-conversation .ch-composer {
+      --ch-composer-mask: calc(var(--studio-reading-glass-mask, .84) * 100%);
+      --ch-composer-blur: blur(10px);
+    }
+  }
+}
+html.theme-glass .is-conversation .ch-composer::before,
+html.theme-glass .is-conversation .ch-composer::after { content: none; }
 </style>

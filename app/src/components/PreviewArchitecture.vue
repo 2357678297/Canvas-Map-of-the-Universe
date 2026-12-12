@@ -185,7 +185,12 @@
         </div>
       </div>
       <div class="topbar-right" data-sg-surface="soft" data-sg-track data-sg-optics>
-        <span v-if="desktopVersionText" class="topbar-version" :title="desktopVersionTitle">{{ desktopVersionText }}</span>
+        <button v-if="desktopVersionText" type="button" class="topbar-version" :class="{ 'has-update': updateNotice }"
+          :title="updateNotice ? `发现新版本 v${updateNotice.latest}，点击查看` : `${desktopVersionTitle} · 点击检查更新`"
+          :aria-label="updateNotice ? `当前 v${desktopVersion}，有新版本 v${updateNotice.latest}，点击查看` : `桌面版本 v${desktopVersion}，点击检查更新`"
+          :aria-busy="updateChecking ? 'true' : 'false'"
+          :data-update="updateNotice ? updateNotice.latest : undefined"
+          @click="manualCheckUpdate">{{ desktopVersionText }}<i v-if="updateNotice" class="topbar-update-dot" aria-hidden="true"></i><i v-else-if="updateChecking" class="topbar-update-spin" aria-hidden="true"></i></button>
         <button v-if="isDesktopStudio" type="button" class="theme-btn studio-github-button" aria-label="GitHub 仓库" title="在浏览器中打开 GitHub 仓库" @click="openDesktopRepository">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.043-1.61-4.043-1.61-.546-1.387-1.333-1.756-1.333-1.756-1.09-.745.083-.731.083-.731 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.81 1.305 3.495.998.108-.776.418-1.305.76-1.605-2.665-.3-5.467-1.334-5.467-5.931 0-1.31.469-2.381 1.236-3.221-.124-.303-.536-1.524.117-3.176 0 0 1.008-.322 3.301 1.23a11.5 11.5 0 0 1 3.003-.404c1.02.005 2.045.138 3.003.404 2.292-1.552 3.297-1.23 3.297-1.23.656 1.653.244 2.874.12 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.628-5.479 5.924.43.372.824 1.102.824 2.222 0 1.606-.015 2.898-.015 3.293 0 .32.216.694.825.576A12.002 12.002 0 0 0 24 12.297c0-6.627-5.373-12-12-12Z"/></svg>
         </button>
@@ -273,6 +278,8 @@
         </div>
     </header>
     <DesktopStudioSettings v-if="isDesktopStudio && showStudioSettings" :project-id="activeProjectId" :theme="theme"
+      :app-version="desktopVersion" :app-build="desktopBuildId" :update-state="updateStateView"
+      @check-update="manualCheckUpdate" @open-release="goToUpdate"
       :before-sync="saveDesktopStudioProject" :canvas-plugins="desktopCanvasPlugins" :prompt-source="desktopPromptSource"
       @close="showStudioSettings = false" @changed="loadModels" @platform-status="desktopPlatformConnected = $event"
       @project-changed="refreshDesktopStudioProject" @theme="theme !== $event && toggleTheme()" @appearance="showWallpaper = true"
@@ -289,18 +296,43 @@
           :prompt-source="desktopPromptSource"
           :model-options="studioCreationModels"
           :create="submitStudioCreation"
+          :conversation-id="studioCreationThreadId"
+          :conversation-title="studioCreationConversation?.title || ''"
+          :conversation-history="studioCreationHistory"
+          :conversation-busy="chatBusy || projectBusy"
+          @new-conversation="selectStudioCreationThread('')"
+          @open-conversation="selectStudioCreationThread"
           @open-cases="switchPage('cases')"
           @open-settings="showStudioSettings = true"
         >
+          <template #conversation>
+            <template v-for="message in studioCreationConversation?.messages || []" :key="message.id">
+              <article v-if="message.role === 'user'" class="studio-thread-user" aria-label="你的消息">
+                <p>{{ message.studioCreationPrompt || message.accountOperationText || message.c }}</p>
+                <ul v-if="message.files?.length" aria-label="附件">
+                  <li v-for="(file, index) in message.files" :key="file.attachmentId || index">{{ file.originalName || file.name || '附件' }}</li>
+                </ul>
+              </article>
+              <LalangAssistantMessage v-else-if="visibleChatAccountMessage(message)" class="studio-thread-assistant" :message="message" :can-locate-workflow="hasMessageWorkflow(message)" @locate-workflow="locateMessageWorkflow" :streaming="isLalangReplyActive(message)" :can-retry="canRetryLalangMessage(message)" :copied="chatCopiedId === message.id" @copy="copyLalangMessage" @retry="retryLalangMessage">
+                <ChatMarkdown :text="displayChatContent(message.c)" :streaming="message.status === 'streaming'" />
+                <template v-if="(isLalangReplyActive(message) && message.id === activeChatMessageId) || isChatImageActionCard(message.action) || message.customApiTasks?.length" #cards>
+                <button v-if="isLalangReplyActive(message) && message.id === activeChatMessageId" type="button" class="studio-thread-stop" @click="stopChatGeneration">停止回复</button>
+                <LalangTaskCard v-if="isChatImageActionCard(message.action)" :title="message.action.title || '参考图生成任务'" :status="message.action.status" :mode="message.action.mode || 'edit'" :instruction="message.action.instruction || ''" :error="message.action.error || ''" :inputs="message.action.inputs || []" :busy="chatBusy || updatingChatImageActions.has(message.action.id)" :meta="chatImageActionMeta(message.action)" :billing="chatActionBillingText(message.action)" @preview-error="markChatAttachmentPreviewFailed" @cancel="doChat('取消', { actionId: message.action.id, studioThreadId: studioCreationThreadId })" @confirm="doChat('确认', { actionId: message.action.id, studioThreadId: studioCreationThreadId })" />
+                  <UserCustomApiTaskCard v-for="task in message.customApiTasks || []" :key="task.id" :task="task" :api="api" :fixed-parameters="message.studioCreationMode !== 'agent'" :is-current="() => customApiMessageIsCurrent(message)" @update="updateCustomApiTask(message, $event)" />
+                </template>
+              </LalangAssistantMessage>
+            </template>
+          </template>
           <template #results>
             <section v-if="studioCreationReplies.length" class="studio-creation-results" aria-label="创作结果">
               <article v-for="message in studioCreationReplies" :key="message.id" class="studio-creation-result">
+                 <ExecutionSteps :message="message" :can-locate="hasMessageWorkflow(message)" @locate="locateMessageWorkflow(message)" />
                 <ChatMarkdown v-if="message.c" :text="displayChatContent(message.c)" :streaming="message.status === 'streaming'" />
                 <div v-if="isLalangReplyActive(message) && message.id === activeChatMessageId" class="studio-creation-stream">
                   <span v-if="!message.c" role="status">Agent 正在回复…</span>
                   <button type="button" @click="stopChatGeneration">停止回复</button>
                 </div>
-                <p v-if="message.error" role="alert">{{ message.error }}</p>
+                <p v-if="message.error" role="alert">{{ message.error }}<code v-if="message.errorCode" class="studio-creation-error-code">{{ message.errorCode }}</code></p>
                 <UserCustomApiTaskCard
                   v-for="task in message.customApiTasks || []" :key="task.id" :task="task" :api="api"
                   :fixed-parameters="message.studioCreationMode !== 'agent'" :is-current="() => customApiMessageIsCurrent(message)" @update="updateCustomApiTask(message, $event)"
@@ -744,19 +776,8 @@
                 <template v-else-if="isPromptCard(c)">
                   <div class="prompt-card-body">
                     <div v-if="mediaDescriptionTaskRunning(c)" class="media-description-task media-description-task-loading" role="status" aria-live="polite">
-                      <div class="media-description-task-preview">
-                        <video v-if="mediaDescriptionTaskSourceKind(c) === 'video' && mediaDescriptionTaskSourceUrl(c)" :src="mediaDescriptionTaskSourceUrl(c)" muted playsinline preload="metadata"></video>
-                        <img v-else-if="mediaDescriptionTaskSourceUrl(c)" :src="mediaDescriptionTaskSourceUrl(c)" alt="" />
-                        <span v-else><svg aria-hidden="true"><use href="#wc-icon-image" /></svg></span>
-                        <em>{{ mediaDescriptionTaskSourceKind(c) === 'video' ? '视频' : '图片' }}</em>
-                      </div>
-                      <div class="media-description-task-copy">
-                        <div class="media-description-task-loader" aria-hidden="true"><DotMatrixLoader :color="canvasLoadingDotColor" :cellSize="8" :gap="2" :dotSize="3" /></div>
-                        <strong>正在生成 AI 描述</strong>
-                        <span>{{ mediaDescriptionTaskStageLabel(c) }}</span>
-                        <div class="media-description-task-progress"><i :style="{ width: Math.max(0, Math.min(100, Number(mediaDescriptionTaskMeta(c)?.progress) || 0)) + '%' }"></i></div>
-                        <small>{{ Math.round(Number(mediaDescriptionTaskMeta(c)?.progress) || 0) }}% · 完成后将在此卡片显示可编辑提示词</small>
-                      </div>
+                      <span class="media-description-task-spinner" aria-hidden="true"></span>
+                      <span class="media-description-task-sr">正在生成 AI 描述，{{ mediaDescriptionTaskStageLabel(c) }}</span>
                     </div>
                     <div v-else-if="mediaDescriptionTaskFailed(c)" class="media-description-task media-description-task-failed" role="alert">
                       <div class="media-description-task-preview">
@@ -879,7 +900,8 @@
                   <div class="info-card-body">
                     <div class="info-card-head" title="拖动信息卡">
                       <span class="info-card-drag" aria-hidden="true">⠿</span>
-                      <span class="info-card-badge">产品信息</span>
+                      <span class="info-card-badge">{{ c.workflowStage ? '任务节点' : '产品信息' }}</span>
+                       <span v-if="c.workflowTaskStatus" class="info-card-output-count">{{ workflowTaskLabel(c.workflowTaskStatus) }}</span>
                       <span v-if="outboundInfoCountOf(c.id)" class="info-card-output-count">输出 {{ outboundInfoCountOf(c.id) }}</span>
                     </div>
                     <input
@@ -1126,16 +1148,18 @@
                        :aria-controls="promptParamsOpen ? `prompt-params-${activeCard.id}` : undefined"
                        @click.stop="togglePromptDd(activeCard.id, 'params', $event.currentTarget)"
                      />
-                     <CanvasNodeAction
-                       icon="sparkles"
-                       tone="primary"
-                       :label="isVideoPromptCard(activeCard) ? '生成视频' : '生成图片'"
-                       :detail="promptCardBillingDetail(activeCard)"
-                       @click.stop="closePromptDd(); generateFromPromptCard(activeCard)"
-                     />
                      <CanvasNodeAction icon="copy-plus" label="再开提示词卡" detail="使用相同的参考素材" @click.stop="forkMoreFromPromptCard(activeCard)" />
                    </template>
                    <CanvasNodeAction icon="trash" label="删除提示词卡" tone="danger" @click.stop="removeCard(activeCard.id)" />
+                      <span class="node-bar-separator canvas-generate-sep" aria-hidden="true"></span>
+                    <CanvasNodeAction
+                      icon="sparkles"
+                      tone="primary"
+                      class="canvas-generate-action"
+                      :label="isVideoPromptCard(activeCard) ? '生成视频' : '生成图片'"
+                      :detail="promptCardBillingDetail(activeCard)"
+                      @click.stop="closePromptDd(); generateFromPromptCard(activeCard)"
+                    />
                  </template>
                  <template v-else-if="isSeedreamOperationCard(activeCard)">
                    <CanvasNodeAction icon="play" tone="primary" :label="seedreamOperationBusy(activeCard) ? '处理中…' : '执行 Seedream 操作'" :disabled="seedreamOperationBusy(activeCard) || !seedreamOperationCanRun(activeCard)" @click.stop="runSeedreamOperation(activeCard)" />
@@ -1555,6 +1579,23 @@
         </div>
       </Teleport>
 
+      <Teleport to="body">
+        <div v-if="updatePromptOpen && updateNotice" class="update-notice" data-update-notice="forced">
+          <section class="update-notice-panel" role="dialog" aria-modal="true" aria-labelledby="update-notice-title" aria-describedby="update-notice-desc">
+            <p class="update-notice-kicker">发现新版本</p>
+            <h2 id="update-notice-title">{{ updateNotice.title || `浪浪创意工作台 ${updateNotice.latest}` }}</h2>
+            <p id="update-notice-desc" class="update-notice-desc">
+              当前 <b>v{{ desktopVersion }}</b> → 最新 <b>v{{ updateNotice.latest }}</b>。更新后可继续打开本机项目与对话。
+            </p>
+            <p v-if="updateNotice.notes" class="update-notice-notes">{{ updateNotice.notes.split('\n').filter(line => line.trim()).slice(0, 6).join('\n') }}</p>
+            <div class="update-notice-actions">
+              <button type="button" class="update-notice-primary" data-update-action="download" @click="goToUpdate">前往下载</button>
+              <button type="button" class="update-notice-secondary" data-update-action="later" @click="postponeUpdate">稍后处理</button>
+            </div>
+            <p class="update-notice-foot">关闭不会免掉提醒：下次打开工作台仍会再次提示。</p>
+          </section>
+        </div>
+      </Teleport>
       <!-- help is 浪浪 overlay (showGlobalAssistant), not a page -->
       <Teleport to="body">
         <div v-if="showGlobalAssistant" class="global-assistant" :class="theme">
@@ -1625,7 +1666,7 @@
               <h2 class="assistant-welcome-greeting" data-text="你好，我是创意智能体">你好，我是创意智能体</h2>
             </div>
             <LalangChatRow v-for="(m,i) in chatMsgs" v-show="visibleChatAccountMessage(m)" :key="m.id || i" :role="m.role" :error="isAssistantErrorMsg(m)" :boundary="i>0 && chatMsgs[i-1]?.role !== m.role">
-                <LalangAssistantMessage v-if="m.role === 'assistant' && visibleChatAccountMessage(m)" :message="m" :data-message-id="m.id" :data-status="m.status" :streaming="isLalangReplyActive(m)" :can-retry="canRetryLalangMessage(m)" :copied="chatCopiedId === m.id" @copy="copyLalangMessage" @retry="retryLalangMessage">
+                <LalangAssistantMessage v-if="m.role === 'assistant' && visibleChatAccountMessage(m)" :message="m" :can-locate-workflow="hasMessageWorkflow(m)" @locate-workflow="locateMessageWorkflow" :data-message-id="m.id" :data-status="m.status" :streaming="isLalangReplyActive(m)" :can-retry="canRetryLalangMessage(m)" :copied="chatCopiedId === m.id" @copy="copyLalangMessage" @retry="retryLalangMessage">
                   <template #default>
                     <div v-if="m.customApiRoute" class="cm-skill">自定义 API · {{m.customApiRoute.model}} · 上游 Key 计费</div>
                     <div v-if="m.skill && !m.generation?.chatOnly" class="cm-skill">{{ m.skill.label || '浪浪能力' }}</div>
@@ -1859,7 +1900,7 @@
                 </section>
                   </template>
                 </LalangAssistantMessage>
-                <LalangUserBubble v-else-if="m.role !== 'assistant'" :text="displayChatContent(m.c)" :created-at="m.createdAt || m.timestamp || m.sentAt || ''" :copied="chatCopiedId === m.id" @copy="copyLalangMessage(m)" @edit="editLalangUserMessage(m)">
+                <LalangUserBubble v-else-if="m.role !== 'assistant'" :text="displayChatContent(m.c)" :created-at="m.createdAt || m.timestamp || m.sentAt || ''" :copied="chatCopiedId === m.id" @copy="copyLalangMessage(m)" @edit="editLalangUserMessage(m)" :can-organize="activePage === 'workspace' && isKnownWorkflowRequest(m)" @organize="organizeExistingMessage(m)" @delete="deleteLalangUserMessage(m)">
                   <span v-if="m.files?.length" class="chat-user-attachments" :class="{ 'is-grid': m.files.length >= 5 }" aria-label="消息附件">
                     <span v-for="(file, fi) in m.files" :key="file.attachmentId || file.url || file.name" class="chat-user-attachment" :class="{ 'is-image': isChatImageAttachment(file), 'is-video': isChatVideoAttachment(file) }">
                       <span class="chat-user-attachment-preview" :class="{ 'is-clickable': isChatImageAttachment(file) && !file.previewFailed }" :title="isChatImageAttachment(file) && !file.previewFailed ? '点击查看大图 · 可框选局部编辑' : ''" @click.stop="isChatImageAttachment(file) && !file.previewFailed && openChatAttachmentViewer(file)">
@@ -1965,11 +2006,12 @@
                 @attach="openAssistantFilePicker"
               >
                 <template #middle>
-                  <div class="agent-composer-footer is-agent">
-                    <div class="agent-mode-switch" aria-label="浪浪对话">
-                      <span class="agent-composer-control">浪浪</span>
-                    </div>
-                    <div class="agent-skill-picker" @click.stop>
+                  <div class="agent-composer-footer is-agent" :class="{ 'has-context-controls': showContextControls }">
+                    <template v-if="!showContextControls">
+                      <div class="agent-mode-switch" aria-label="浪浪对话">
+                        <span class="agent-composer-control">浪浪</span>
+                      </div>
+                      <div class="agent-skill-picker" @click.stop>
                       <button
                         ref="assistantSkillTriggerRef"
                         type="button"
@@ -1986,6 +2028,45 @@
                     </div>
                     <div class="ga-brand-picker" @click.stop>
                       <button ref="assistantBrandTriggerRef" type="button" class="agent-composer-control" data-theme-control="composer" data-theme-part="品牌信息" :class="{ on: assistantBrandInfoOpen }" title="编辑品牌信息、平台和生成语言" @click="toggleAssistantBrandInfo">品牌信息</button>
+                    </div>
+                    </template>
+                    <div v-else class="agent-context-bar" @keydown.esc="closeContextPopoverOnEscape">
+                      <button
+                        type="button"
+                        class="agent-context-length"
+                        :popovertarget="contextPopoverId"
+                        :aria-label="'上下文设置：' + contextWindowLabel"
+                      >
+                        <span>上下文</span><strong>{{ contextWindowLabel }}</strong>
+                        <span class="cselect-chevron" aria-hidden="true"></span>
+                      </button>
+                      <div :id="contextPopoverId" class="agent-context-menu" popover="auto" role="group" aria-label="上下文设置">
+                        <div class="agent-context-options" role="radiogroup" aria-label="上下文长度">
+                          <label v-for="option in CONTEXT_WINDOW_OPTIONS" :key="option.value" class="agent-context-option">
+                            <input v-model="contextWindow" type="radio" :name="contextPopoverId" :value="option.value" :autofocus="option.value === contextWindow" />
+                            <span>{{ option.label }}</span>
+                            <span v-if="option.value === contextWindow" aria-hidden="true">✓</span>
+                          </label>
+                        </div>
+                        <label class="agent-context-switch">
+                          <span>自动压缩</span>
+                          <input v-model="autoCompact" type="checkbox" role="switch" />
+                        </label>
+                        <label class="agent-context-threshold" :class="{ 'is-disabled': !autoCompact }">
+                          <span>压缩阈值</span>
+                          <input
+                            v-model.number="compactThreshold"
+                            type="range"
+                            min="50"
+                            max="95"
+                            step="5"
+                            :disabled="!autoCompact"
+                            :aria-valuetext="`${compactThreshold}%`"
+                            :style="{ '--context-threshold-fill': `${(compactThreshold - 50) / 45 * 100}%` }"
+                          />
+                          <span class="agent-context-percent" aria-hidden="true">{{ compactThreshold }}%</span>
+                        </label>
+                      </div>
                     </div>
                   </div>
                 </template>
@@ -2721,7 +2802,7 @@
 </template>
 
 <script setup>
-import { ref, shallowRef, reactive, computed, onMounted, onUnmounted, nextTick, watch, defineComponent, h } from 'vue'
+import { ref, shallowRef, reactive, computed, onMounted, onUnmounted, nextTick, watch, defineComponent, h, useId } from 'vue'
 import { useRouter } from 'vue-router'
 import DotMatrixLoader from './DotMatrixLoader.vue'
 import CustomSelect from './CustomSelect.vue'
@@ -2742,6 +2823,9 @@ import { accountCardIntent } from '../utils/account-cards.js'
 import LalangGenResultCard from './lalang-cards/GenResultCard.vue'
 import LalangVideoAnalysisCard from './lalang-cards/VideoAnalysisCard.vue'
 import LalangAssistantMessage from './lalang-cards/AssistantMessage.vue'
+import ExecutionSteps from './lalang-cards/ExecutionSteps.vue'
+import { setExecutionStep, settleExecutionSteps } from '../utils/chat-workflow.js'
+import { normalizeTaskWorkflow, ecommerceTaskWorkflow } from '../../shared/task-workflow.js'
 import LalangComposerActions from './lalang-cards/ComposerActions.vue'
 import LalangViewerChrome from './lalang-cards/ViewerChrome.vue'
 import LalangVideoScriptCard from './lalang-cards/VideoScriptCard.vue'
@@ -2772,6 +2856,8 @@ import { useCanvasImportTool } from '../composables/useCanvasImportTool.js'
 import { useChatVideoAnalysis, VIDEO_ANALYSIS_STAGE_LABELS } from '../composables/useChatVideoAnalysis.js'
 import { createLalangChatRun, isLalangReplyActive, restoreLalangChatMessages, chatAccountOperationText, applyChatAccountBalanceEvent, canDisplayChatBalanceMessage, buildChatAccountSafeContext } from '../utils/lalang-chat-run.js'
 import { useLalangChatScroll } from '../composables/useLalangChatScroll.js'
+import { fetchLatestRelease, readSnooze, writeSnooze, clearSnooze, updateRemindIntervalMs } from '../utils/updateNotice.js'
+import { fitMessagesToContext } from '../../shared/context-budget.js'
 import RechargePlansPreview from './RechargePlansPreview.vue'
 import PaymentQrCode from './PaymentQrCode.vue'
 import { normalizeChatRecharge, createChatRechargeController, chatRechargeProductBenefits, chatRechargePaidBenefits, chatRechargeQrSource, formatPaymentFen, formatPaymentCountdown, paymentSecondsRemaining, paymentMethodMeta } from '../utils/paymentOrder.js'
@@ -2845,6 +2931,7 @@ import {
   updateCanvasLinkRole,
   normalizeLink,
   CANVAS_MAX_INBOUND,
+  CANVAS_MAX_LINKS,
 } from '../utils/canvasLinks.js'
 import {
   canvasCameraTransform,
@@ -3096,6 +3183,18 @@ function setDesktopPromptSource(id) {
 const canRestartDesktopStudio = isDesktopStudio && typeof window.walangxDesktop.restart === 'function'
 const desktopRestarting = ref(false)
 const desktopVersionText = ref('')
+const desktopVersion = ref('')
+const desktopBuildId = ref('')
+const updateNotice = ref(null)
+const updatePromptOpen = ref(false)
+const updateChecking = ref(false)
+const updateStatusText = ref('')
+let updateReminderTimer = null
+const updateStateView = computed(() => ({
+  checking: updateChecking.value,
+  text: updateStatusText.value,
+  latest: updateNotice.value?.latest || '',
+}))
 const desktopVersionTitle = ref('')
 
 // ═══ API 工具 ═══
@@ -8423,13 +8522,98 @@ function startDesktopLiveUpdates() {
     if (disposed) return
     if (buildId) document.documentElement.dataset.studioBuild = buildId
     if (version) {
+      desktopVersion.value = String(version)
+      desktopBuildId.value = String(buildId || '')
       desktopVersionText.value = `v${version}`
       desktopVersionTitle.value = `桌面版本 v${version}${buildId ? ` · 构建 ${buildId.slice(0, 12)}` : ''}`
+      startUpdateReminder()
     }
   }).catch(() => {})
 }
-onUnmounted(() => stopDesktopLiveUpdates?.())
+onUnmounted(() => {
+  stopDesktopLiveUpdates?.()
+  if (updateReminderTimer) clearInterval(updateReminderTimer)
+  updateReminderTimer = null
+})
 
+/**
+ * 有新版本就提醒：启动时检查一次，之后每 45 分钟复查；
+ * 关闭只对本次窗口有效，重开或抓到更新的版本会再次强制提醒。
+ */
+function applyUpdateResult(result) {
+  if (!result?.ok) return false
+  if (!result.newer) {
+    updateNotice.value = null
+    updatePromptOpen.value = false
+    clearSnooze()
+    return false
+  }
+  updateNotice.value = { latest: result.latest, url: result.url, title: result.title, notes: result.notes }
+  if (readSnooze() !== result.latest) updatePromptOpen.value = true
+  return true
+}
+async function loadUpdateNotice({ force = false } = {}) {
+  if (!isDesktopStudio || !desktopVersion.value) return
+  applyUpdateResult(await fetchLatestRelease(desktopVersion.value, { force }))
+}
+function openUpdatePrompt() {
+  if (updateNotice.value) updatePromptOpen.value = true
+}
+/** 手动检查：顶栏版本号与设置里的「检查更新」都走这里，结果直接可见。 */
+async function manualCheckUpdate() {
+  if (!isDesktopStudio || updateChecking.value) return
+  if (updateNotice.value) { openUpdatePrompt(); return }
+  if (!desktopVersion.value) { window.$toast?.('版本信息尚未就绪，请稍后再试', 'info', 3000); return }
+  updateChecking.value = true
+  updateStatusText.value = '正在检查…'
+  try {
+    const result = await fetchLatestRelease(desktopVersion.value, { force: true })
+    if (!result.ok) {
+      updateStatusText.value = `检查失败：${result.error}`
+      window.$toast?.(`检查更新失败：${result.error}`, 'error', 4000)
+      return
+    }
+    const stamp = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+    if (result.newer) {
+      applyUpdateResult(result)
+      updatePromptOpen.value = true
+      updateStatusText.value = `发现新版本 v${result.latest}（${stamp}）`
+      return
+    }
+    updateStatusText.value = `已是最新版本 v${desktopVersion.value}（${stamp}）`
+    window.$toast?.(`已是最新版本 v${desktopVersion.value}`, 'info', 3000)
+  } finally {
+    updateChecking.value = false
+  }
+}
+function snoozeUpdate() {
+  if (updateNotice.value) writeSnooze(updateNotice.value.latest)
+  updatePromptOpen.value = false
+}
+function postponeUpdate() {
+  // 二次确认：允许本窗口继续使用，但离开后重开仍会提醒。
+  if (!updateNotice.value) return
+  if (!window.confirm(`本次先继续使用 v${desktopVersion.value}？下次打开工作台会再次提醒更新到 v${updateNotice.value.latest}。`)) return
+  snoozeUpdate()
+}
+async function goToUpdate() {
+  const url = updateNotice.value?.url
+  if (!url) return
+  try {
+    const result = await window.walangxDesktop.openUpdatePage(url)
+    if (result && result.ok === false) throw new Error(result.error || '无法打开更新页面')
+  } catch (error) {
+    window.$toast?.(error?.message || '无法打开更新页面', 'error', 4000)
+  }
+  updatePromptOpen.value = false
+}
+function startUpdateReminder() {
+  if (!isDesktopStudio) return
+  void loadUpdateNotice()
+  if (updateReminderTimer) clearInterval(updateReminderTimer)
+  updateReminderTimer = setInterval(() => { void loadUpdateNotice({ force: true }) }, updateRemindIntervalMs)
+  updateReminderTimer.unref?.()
+}
 async function openDesktopRepository() {
   try {
     await window.walangxDesktop.openProjectRepository()
@@ -8761,7 +8945,7 @@ function inboundVideoLinks(cardId) {
   })
 }
 function inboundInfoLinks(cardId) {
-  return inboundLinks(canvasLinks.value, cardId).filter((link) => isInfoCard(findCardById(link.from)))
+  return inboundLinks(canvasLinks.value, cardId).filter((link) => link.role !== 'workflow_dependency' && isInfoCard(findCardById(link.from)))
 }
 function inboundImageCountOf(cardId) {
   return inboundImageLinks(cardId).length
@@ -9490,8 +9674,13 @@ function cancelPromptDurationInteraction(event) {
   if (!promptDurationPointer || promptDurationPointer.pointerId !== event.pointerId) return
   promptDurationPointer = null
 }
+// 主流标准比例：模型未声明时补足到 10 种，声明过的排在前面。
+const STANDARD_RATIO_OPTIONS = Object.freeze(['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '5:4', '4:5', '21:9'])
 function promptRatioOptionsFor(card) {
-  return videoRatioOptionsForModel(promptVideoModel(card))
+  const declared = videoRatioOptionsForModel(promptVideoModel(card)).map(String)
+  const merged = declared.slice()
+  for (const ratio of STANDARD_RATIO_OPTIONS) if (!merged.includes(ratio)) merged.push(ratio)
+  return merged
 }
 function promptResolutionOptions(card) {
   return videoResolutionOptionsForModel(promptVideoModel(card)).map((value) => ({ value, label: value }))
@@ -9566,6 +9755,8 @@ function promptImageSettings(c) {
     qualities: model ? promptCardQualityOptions(c) : Object.keys(IMAGE_QUALITY_LABELS),
     transparent: c.imageBackground === 'transparent' && promptImageBackgroundOptions(model).includes('transparent'),
     canTransparent: promptImageBackgroundOptions(model).includes('transparent'),
+    acceptSvg: c.imageAcceptSvg === true,
+    svgLayers: c.imageSvgLayers === true,
     count: normalizeImageCount(c.cnt, cnt.value),
     counts: countOptions,
   }
@@ -12280,8 +12471,45 @@ function openSyncedAsset(id) {
   openChatGenResult({ id, assetId: id, url, originalUrl: url })
 }
 const chatTxt = ref('')
+const studioCreationThreadId = ref('')
+const studioCreationThreads = computed(() => {
+  const messages = chatMsgs.value
+  const parents = new Map(messages.filter(message => message.role === 'user').map(message => [message.id, message]))
+  const threadByMessage = new Map()
+  for (const message of messages) {
+    const parent = parents.get(message.parentMessageId)
+    const threadId = message.studioCreationThreadId || parent?.studioCreationThreadId
+      || (message.studioCreationMode === 'agent' || parent?.studioCreationMode === 'agent' ? 'legacy' : '')
+    if (!threadId) continue
+    threadByMessage.set(message.id, threadId)
+    if (parent && !threadByMessage.has(parent.id)) threadByMessage.set(parent.id, threadId)
+  }
+  const threads = new Map()
+  for (const message of messages) {
+    const id = threadByMessage.get(message.id)
+    if (!id) continue
+    if (!threads.has(id)) threads.set(id, { id, title: '创作对话', messages: [] })
+    const thread = threads.get(id)
+    if (message.role === 'user' && !thread.messages.some(item => item.role === 'user')) {
+      const title = String(message.studioCreationPrompt || message.accountOperationText || message.c || '').trim().replace(/\s+/g, ' ')
+      const chars = Array.from(title)
+      if (chars.length) thread.title = chars.length > 48 ? chars.slice(0, 48).join('') + '…' : title
+    }
+    thread.messages.push(message)
+  }
+  return threads
+})
+const studioCreationConversation = computed(() => studioCreationThreads.value.get(studioCreationThreadId.value))
+const studioCreationHistory = computed(() => Array.from(studioCreationThreads.value.values(), ({ id, title }) => ({ id, title })).reverse())
+function selectStudioCreationThread(id) {
+  if (chatBusy.value || projectBusy.value || studioCreationHome.value?.busy) return
+  if (id && !studioCreationThreads.value.has(id)) return
+  studioCreationThreadId.value = id
+  if (!id) nextTick(() => studioCreationHome.value?.focusPrompt())
+}
+watch(activeProjectId, () => { studioCreationThreadId.value = '' })
 const studioCreationReplies = computed(() => {
-  const replies = chatMsgs.value.filter(message => message.role === 'assistant' && message.studioCreationMode)
+  const replies = chatMsgs.value.filter(message => message.role === 'assistant' && message.studioCreationMode && message.studioCreationMode !== 'agent' && !message.studioCreationThreadId)
   const recent = new Set(replies.slice(-8).map(message => message.id))
   return replies.filter(message => recent.has(message.id) || message.customApiTasks?.some(task => ['confirmation_required', 'submitting', 'processing'].includes(task.status)))
 })
@@ -12295,6 +12523,56 @@ let activeChatRun = null
 let chatDisposed = false
 const assistantComposerMode = ref('agent')
 const canvasLalangLinkEnabled = false
+// 未登录时的上下文偏好：窗口长度、自动压缩与阈值，只存在本机。
+const CONTEXT_PREF_KEY = 'assistant.context.v1'
+const CONTEXT_WINDOW_OPTIONS = Object.freeze([
+  { value: 200000, label: '200k' },
+  { value: 500000, label: '500k' },
+  { value: 1000000, label: '1M' },
+])
+function readContextPref() {
+  const fallback = { window: 200000, autoCompact: true, threshold: 80 }
+  try {
+    const raw = JSON.parse(localStorage.getItem(CONTEXT_PREF_KEY) || '{}')
+    const size = Number(raw.window)
+    const threshold = Number(raw.threshold)
+    return {
+      window: CONTEXT_WINDOW_OPTIONS.some(option => option.value === size) ? size : fallback.window,
+      autoCompact: raw.autoCompact !== false,
+      threshold: Number.isFinite(threshold) ? Math.min(95, Math.max(50, Math.round(threshold))) : fallback.threshold,
+    }
+  } catch { return fallback }
+}
+const initialContextPref = readContextPref()
+const contextWindow = ref(initialContextPref.window)
+const contextPopoverId = `assistant-context-${useId()}`
+function closeContextPopoverOnEscape(event) {
+  const panel = event.currentTarget.querySelector(':popover-open')
+  if (!panel) return
+  event.preventDefault()
+  event.stopPropagation()
+  const trigger = event.currentTarget.querySelector('[popovertarget]')
+  panel.hidePopover()
+  trigger?.focus({ preventScroll: true })
+}
+const contextWindowLabel = computed(() => CONTEXT_WINDOW_OPTIONS.find(option => option.value === contextWindow.value)?.label || '')
+const autoCompact = ref(initialContextPref.autoCompact)
+const compactThreshold = ref(initialContextPref.threshold)
+// 能力与品牌信息依赖平台账号；未登录、未连平台或没有可用能力时，改用上下文设置。
+const showContextControls = computed(() => (
+  !user.value
+  || (isDesktopStudio && !desktopPlatformConnected.value)
+  || !assistantSkills.value.length
+))
+watch([contextWindow, autoCompact, compactThreshold], () => {
+  try {
+    localStorage.setItem(CONTEXT_PREF_KEY, JSON.stringify({
+      window: contextWindow.value,
+      autoCompact: autoCompact.value,
+      threshold: compactThreshold.value,
+    }))
+  } catch { /* 仅本机偏好 */ }
+})
 const assistantBrandInfoOpen = ref(false)
 const assistantBrandFieldOpen = ref('')
 const assistantPlatformOptions = ['Amazon', '淘宝', '天猫', '京东', '拼多多', '抖音电商', '小红书']
@@ -12877,9 +13155,13 @@ function customApiMessageIsCurrent(message) {
   return !chatDisposed && chatMsgs.value.includes(message) && message.ownerUserId === String(user.value?.id || user.value?.userId || '');
 }
 function updateCustomApiTask(message, task) {
-  if (!customApiMessageIsCurrent(message) || task.ownerUserId !== message.ownerUserId) return;
+  if (!task || !customApiMessageIsCurrent(message) || task.ownerUserId !== message.ownerUserId) return;
   const index = (message.customApiTasks || []).findIndex(row => row.id === task.id);
+  const previous = message.customApiTasks?.[index]
   if (index >= 0) message.customApiTasks.splice(index, 1, task); else (message.customApiTasks ||= []).push(task);
+  if (isDesktopStudio && message.workflowProjectId && message.workflowProjectId === activeProjectId.value) {
+    syncCanvasMediaWorkflow(message, task, previous)
+  }
   persistChatMessages();
 }
 function visibleChatAccountMessage(message) {
@@ -13113,7 +13395,7 @@ function setAssistantComposerMode(_mode) {
 const chatRetrySubmissions = new Map()
 const composerCanSubmit = computed(() => !isGen.value && !assistantMissingPresetSlots.value.length && (Boolean(assistantComposerText.value.trim()) || attachFiles.value.length > 0))
 
-async function submitStudioCreation({ mode, modelId, prompt: value, files = [], params }) {
+async function submitStudioCreation({ mode, modelId, prompt: value, files = [], params, onAccepted }) {
   const text = String(value || '').trim()
   const projectId = activeProjectId.value
   if (!projectId || !user.value || projectBusy.value || projectHydrating) throw new Error('请等待当前项目加载完成。')
@@ -13121,9 +13403,27 @@ async function submitStudioCreation({ mode, modelId, prompt: value, files = [], 
   const model = studioCreationModels.value[mode]?.find(option => option.id === modelId)
   if (!model) throw new Error('请选择可用模型。')
   if (mode === 'audio') {
-    return studioRequest(`connections/${encodeURIComponent(model.connectionId)}/audio-preview`, 'POST', {
-      modelId, text, voice: params.voice?.trim() || 'alloy',
-    }, { responseType: 'blob' })
+    const userMessage = ensureChatMessageIdentity({ role: 'user', c: text })
+    const entry = assistantMsg('', 'thinking', { parentMessageId: userMessage.id })
+    chatMsgs.value.push(userMessage, { ...entry, ownerUserId: String(user.value.id), studioCreationMode: 'audio', status: 'preparing' })
+    const message = chatMsgs.value.at(-1)
+    setExecutionStep(message, 'model', 'completed', model.label || modelId)
+    setExecutionStep(message, 'audio', 'running')
+    try {
+      const result = await studioRequest(`connections/${encodeURIComponent(model.connectionId)}/audio-preview`, 'POST', {
+        modelId, text, voice: params.voice?.trim() || 'alloy',
+      }, { responseType: 'blob' })
+      message.status = 'completed'
+      setExecutionStep(message, 'audio', 'completed', '音频已返回。')
+      return result
+    } catch (error) {
+      message.status = 'error'
+      message.error = error.message || '音频生成失败'
+      settleExecutionSteps(message, 'failed', message.error)
+      throw error
+    } finally {
+      if (activeProjectId.value === projectId && chatMsgs.value.includes(message)) void persistChatMessages()
+    }
   }
 
   const images = files.filter(isImageFile)
@@ -13134,50 +13434,68 @@ async function submitStudioCreation({ mode, modelId, prompt: value, files = [], 
   if (!model.desktopFeatures.includes(feature)) throw new Error('当前模型的功能路由不支持这些输入，请选用其他模型。')
   if (mode === 'agent') {
     if (chatBusy.value) throw new Error('请等待当前回复完成。')
+    const threadId = studioCreationThreadId.value || crypto.randomUUID()
     const submission = {
       text, accountOperationText: text,
       files: files.map(file => ({ file, attachmentId: crypto.randomUUID(), name: file.name, type: canvasMediaMime(file) || file.type })),
       context: { mode: 'agent' }, mentions: [], skillId: '', editSelection: null,
-      creation: { mode, modelId, useHistory: params.useHistory !== false },
+      creation: { mode, modelId, threadId, useHistory: params.useHistory !== false, contextWindow: params.contextWindow, autoCompact: params.autoCompact !== false, compactThreshold: params.compactThreshold },
     }
-    if (!await doChat(text, { submission })) throw new Error('回复未完成，可在创作框重新发送。')
-    return true
+    let accepted = false
+    const completed = await doChat(text, { submission, onStudioAccepted: () => { accepted = true; onAccepted?.() } })
+    if (!accepted) throw new Error('消息未发送，草稿已保留。')
+    return completed ? true : { replyIncomplete: true }
   }
 
-  const references = []
-  for (const file of files) {
-    const video = isVideoFile(file)
-    if (video && (mode !== 'video' || model.publicVideoReferences?.includes('video'))) {
-      throw new Error('当前协议不支持将本机视频用作参考。')
-    }
-    const reference = video ? await uploadChatAttachmentVideo(file) : await uploadChatAttachmentImage(file)
-    references.push({ ...reference, attachmentId: crypto.randomUUID(), kind: video ? 'video' : 'image', type: reference.mimeType || file.type })
-  }
-  if (projectId !== activeProjectId.value) throw new Error('项目已切换，请在目标项目重新提交。')
-  const parameters = mode === 'image'
-    ? { ratio: params.ratio, resolution: params.resolution, quality: params.quality, background: params.imageBackground, count: Number(params.cnt || 1) }
-    : { ratio: params.ratio, resolution: params.resolution, duration: Number(params.duration), generateAudio: params.generateAudio }
-  const referenceImages = references.filter(item => item.kind === 'image').map(item => item.url)
-  const { task } = await studioRequest('tasks', 'POST', {
-    kind: mode, prompt: text, modelId, ...parameters,
-    ...(mode === 'image' ? { referenceImages } : {
-      referenceImageUrls: referenceImages,
-      referenceVideoUrls: references.filter(item => item.kind === 'video').map(item => item.url),
-    }),
-  })
-  const userMessage = ensureChatMessageIdentity({ role: 'user', c: text, files: references })
+  const userMessage = ensureChatMessageIdentity({ role: 'user', c: text, files: [] })
   chatMsgs.value.push(userMessage, {
     ...assistantMsg('', 'thinking', { parentMessageId: userMessage.id }),
-    ownerUserId: String(user.value.id), studioCreationMode: mode, status: 'completed', customApiTasks: [task],
+    ownerUserId: String(user.value.id), studioCreationMode: mode, status: 'preparing',
   })
   const message = chatMsgs.value.at(-1)
+  setExecutionStep(message, 'input', files.length ? 'running' : 'completed', files.length ? `${files.length} 个附件` : '文字提示词')
   try {
+    const references = []
+    for (const file of files) {
+      const video = isVideoFile(file)
+      if (video && (mode !== 'video' || model.publicVideoReferences?.includes('video'))) {
+        throw new Error('当前协议不支持将本机视频用作参考。')
+      }
+      const reference = video ? await uploadChatAttachmentVideo(file) : await uploadChatAttachmentImage(file)
+      references.push({ ...reference, attachmentId: crypto.randomUUID(), kind: video ? 'video' : 'image', type: reference.mimeType || file.type })
+    }
+    if (projectId !== activeProjectId.value || !chatMsgs.value.includes(message)) throw new Error('项目已切换，请在目标项目重新提交。')
+    userMessage.files = references
+    if (files.length) setExecutionStep(message, 'input', 'completed', `${references.length} 个参考素材已准备`)
+    setExecutionStep(message, 'model', 'completed', model.label || modelId)
+    setExecutionStep(message, 'draft', 'running')
+    const parameters = mode === 'image'
+      ? { ratio: params.ratio, resolution: params.resolution, quality: params.quality, background: params.imageBackground, count: Number(params.cnt || 1), ...(params.imageAcceptSvg === true ? { acceptSvg: true } : {}) }
+      : { ratio: params.ratio, resolution: params.resolution, duration: Number(params.duration), generateAudio: params.generateAudio }
+    const referenceImages = references.filter(item => item.kind === 'image').map(item => item.url)
+    const { task } = await studioRequest('tasks', 'POST', {
+      kind: mode, prompt: text, modelId, ...parameters,
+      ...(mode === 'image' ? { referenceImages } : {
+        referenceImageUrls: referenceImages,
+        referenceVideoUrls: references.filter(item => item.kind === 'video').map(item => item.url),
+      }),
+    })
+    if (projectId !== activeProjectId.value || !chatMsgs.value.includes(message)) throw new Error('项目已切换，未提交生成。')
+    message.customApiTasks = [task]
+    setExecutionStep(message, 'draft', 'completed')
+    setExecutionStep(message, 'submit', 'running')
     if (!await persistChatMessages()) throw new Error('任务已创建，保存对话后可在任务卡确认生成。')
+    if (projectId !== activeProjectId.value || !chatMsgs.value.includes(message)) throw new Error('项目已切换，未提交生成。')
     const result = await studioRequest(`tasks/${encodeURIComponent(task.id)}/confirm`, 'POST')
+    setExecutionStep(message, 'submit', 'completed')
+    message.status = 'completed'
     updateCustomApiTask(message, result.task)
   } catch (error) {
-    message.error = error?.message || '任务已创建，请在任务卡查看或重试。'
-    void persistChatMessages()
+    message.status = 'error'
+    message.error = error?.message || '创作任务提交失败。'
+    settleExecutionSteps(message, 'failed', message.error)
+    if (projectId === activeProjectId.value && chatMsgs.value.includes(message)) void persistChatMessages()
+    if (!message.customApiTasks?.length) throw error
   }
   return true
 }
@@ -13252,6 +13570,33 @@ async function copyLalangMessage(message) {
   } catch { warnMsg.value = '复制失败，请手动选择文本。' }
 }
 
+/**
+ * 删除一条用户消息，并连同它的回复一起移除（按 parentMessageId / requestId 关联）。
+ * 正在回复或排队中的那条不允许删除，避免和流式写入抢同一份状态。
+ */
+function deleteLalangUserMessage(message) {
+  if (message?.role !== 'user' || !chatMsgs.value.includes(message)) return
+  const replies = chatMsgs.value.filter(item => item !== message
+    && (item.parentMessageId === message.id || (message.requestId && item.requestId === message.requestId)))
+  const busy = replies.some(item => item.id === activeChatMessageId.value && isLalangReplyActive(item))
+    || queuedChatSubmissions.value.some(item => item.parentMessageId === message.id)
+  if (busy || chatBusy.value) { warnMsg.value = '请等待当前回复结束后再删除消息'; return }
+  const target = replies.length ? `这条消息和它的 ${replies.length} 条回复` : '这条消息'
+  if (!window.confirm(`删除${target}？删除后无法恢复。`)) return
+  const removed = new Set([message, ...replies])
+  chatMsgs.value = chatMsgs.value.filter(item => !removed.has(item))
+  for (const id of removed) {
+    chatRetrySubmissions.delete(id)
+    if (chatCopiedId.value === id) chatCopiedId.value = ''
+  }
+  activeChatRun?.dispose?.()
+  activeChatRun = null
+  activeChatMessageId.value = ''
+  chatBusy.value = false
+  refreshChatSummary()
+  persistChatMessages()
+  window.$toast?.(`已删除${target}`, 'info', 2400)
+}
 function editLalangUserMessage(message) {
   if (message?.role !== 'user' || !chatMsgs.value.includes(message)) return
   setAssistantComposerMode('agent')
@@ -16532,6 +16877,155 @@ function currentAssistantContext() {
   }
 }
 
+function workflowTaskLabel(status) {
+  return { confirmation_required: '待确认', submitting: '正在提交', processing: '生成中', completed: '完成', failed: '失败', cancelled: '已取消' }[status] || '待处理'
+}
+
+function isKnownWorkflowRequest(message) {
+  return Boolean(ecommerceTaskWorkflow(String(message?.accountOperationText || message?.c || '')))
+}
+
+function messageWorkflowId(message) {
+  return message?.parentMessageId ? `task_${message.parentMessageId}` : ''
+}
+
+function hasMessageWorkflow(message) {
+  return messageWorkflowNodes(message).length > 0
+}
+
+function messageWorkflowNodes(message) {
+  const id = messageWorkflowId(message)
+  if (!id) return []
+  const taskIds = new Set((message.customApiTasks || []).map(task => `${id}_media_${task.id}`))
+  return cards.value.filter(card => card.groupId === id || taskIds.has(card.groupId))
+}
+
+function locateMessageWorkflow(message) {
+  const nodes = messageWorkflowNodes(message)
+  if (!nodes.length) return
+  if (activePage.value !== 'workspace') switchPage('workspace')
+  nextTick(() => {
+    const bounds = selectionBounds(nodes, nodes.map(card => card.id), 0)
+    const viewport = canvasViewport.value?.getBoundingClientRect()
+    if (!bounds || !viewport?.width || !viewport?.height) return
+    const panel = document.querySelector('.ga-panel:not(.ga-fullscreen)')?.getBoundingClientRect()
+    const left = panel && panel.right > viewport.left ? Math.min(viewport.width * .65, panel.right - viewport.left + 28) : 0
+    const width = viewport.width - left
+    const scale = Math.max(.1, Math.min(1, (width - 64) / bounds.w, (viewport.height - 112) / bounds.h))
+    setCanvasRuntimeCamera({ scale, x: left + (width - bounds.w * scale) / 2 - bounds.x * scale, y: (viewport.height - bounds.h * scale) / 2 - bounds.y * scale }, { commit: true })
+  })
+}
+
+function installMessageWorkflow(message, input, { groupId = messageWorkflowId(message), reveal = true, executionStep = true } = {}) {
+  const workflow = normalizeTaskWorkflow(input)
+  if (!workflow || !groupId) throw new Error('工作流节点或依赖关系无效。')
+  if (cards.value.some(card => card.groupId === groupId)) {
+    if (executionStep) setExecutionStep(message, 'plan', 'completed', '这条消息已有画布节点。')
+    if (reveal) locateMessageWorkflow(message)
+    return
+  }
+  if (!activeProjectId.value || projectBusy.value || projectHydrating) throw new Error('请等待画布加载完成后再编排。')
+  if (!enforceCanvasLimit(workflow.nodes.length, { kind: 'info' })) throw new Error('画布信息节点数量已达上限。')
+  const linkCount = workflow.nodes.reduce((sum, node) => sum + node.dependsOn.length, 0)
+  if (canvasLinks.value.length + linkCount > CANVAS_MAX_LINKS) throw new Error('画布连线数量已达上限，请先整理现有连线。')
+  const previous = captureCanvasHistoryState()
+  const area = canvasSceneBounds()
+  const x = cards.value.length || canvasFrames.value.length ? area.maxX + 96 : 80
+  const y = cards.value.length || canvasFrames.value.length ? area.minY : 80
+  const rows = new Map()
+  const levels = new Map()
+  for (const node of workflow.nodes) levels.set(node.level, (levels.get(node.level) || 0) + 1)
+  const maxRows = Math.max(...levels.values())
+  const idFor = key => `${groupId}_${key}`
+  const nodes = workflow.nodes.map(node => {
+    const row = rows.get(node.level) || 0
+    rows.set(node.level, row + 1)
+    return {
+      id: idFor(node.id), groupId, kind: 'info', workflowStage: node.id, infoTitle: node.title, infoFields: [],
+      infoText: `目的：${node.goal}\n\n过程：${node.action}\n\n产出：${node.output}`,
+      cx: x + node.level * 432, cy: y + (row + (maxRows - levels.get(node.level)) / 2) * 272,
+      cw: 328, ch: 224, o: seq++, r: '4:3', sp: 7, url: '', loading: false, error: '',
+    }
+  })
+  let links = canvasLinks.value
+  for (const node of workflow.nodes) for (const from of node.dependsOn) {
+    links = addCanvasLink(links, idFor(from), idFor(node.id), { kind: 'workflow', role: 'workflow_dependency' }).links
+  }
+  cards.value = [...nodes, ...cards.value]
+  canvasLinks.value = links
+  canvasGroups.value = [...canvasGroups.value, { id: groupId, title: workflow.title, createdAt: Date.now() }]
+  refreshCanvasGroupWorkflow(groupId)
+  recordCanvasHistory('编排任务工作流', previous, captureCanvasHistoryState())
+  scheduleCanvasProjectSave()
+  if (executionStep) setExecutionStep(message, 'plan', 'completed', `${workflow.title} · ${nodes.length} 个节点 · ${linkCount} 条依赖 · 尚未提交素材生成`)
+  if (reveal) locateMessageWorkflow(message)
+}
+
+function syncCanvasMediaWorkflow(message, task, previous) {
+  const parent = messageWorkflowId(message)
+  if (!parent || !task.id) return
+  const groupId = `${parent}_media_${task.id}`
+  let node = cards.value.find(card => card.id === `${groupId}_generate`)
+  if (!node && !previous && task.status === 'confirmation_required') {
+    const kind = task.kind === 'video' ? '视频' : '图片'
+    try {
+      installMessageWorkflow(message, { title: `${kind}生成工作流`, nodes: [
+        { id: 'input', title: '确认输入', goal: '核对生成要求和参考素材', action: String(task.prompt || '检查任务确认卡中的提示词与参考素材。').slice(0, 640), output: '确认后的提示词与输入', dependsOn: [] },
+        { id: 'model', title: '查看模型', goal: '选择与任务相符的模型', action: `模型：${task.model || task.modelId || '见任务卡'}`, output: '生成模型与参数', dependsOn: ['input'] },
+        { id: 'generate', title: '生成素材', goal: `获得目标${kind}`, action: '在对话任务卡确认后提交生成。', output: `${kind}素材`, dependsOn: ['model'] },
+      ] }, { groupId, reveal: false, executionStep: false })
+      node = cards.value.find(card => card.id === `${groupId}_generate`)
+    } catch (error) {
+      setExecutionStep(message, 'plan', 'failed', error.message)
+    }
+  }
+  if (!node) return
+  if (node.workflowTaskStatus !== task.status) {
+    node.workflowTaskStatus = task.status
+    scheduleCanvasProjectSave()
+  }
+  if (task.status === 'completed' && previous?.status !== 'completed') {
+    const outputs = (Array.isArray(task.outputs) ? task.outputs : []).filter(item => /^[A-Za-z0-9_-]{1,160}$/.test(String(item?.id || '')))
+    const fresh = [...new Map(outputs.map(item => [item.id, item])).values()].filter(item => !cards.value.some(card => String(extractStoredImageId(card)) === String(item.id)))
+    if (fresh.length && canvasLinks.value.length + fresh.length <= CANVAS_MAX_LINKS && enforceCanvasLimit(fresh.length, { kind: task.kind === 'video' ? 'video' : 'image' })) {
+      const before = captureCanvasHistoryState()
+      const results = fresh.map((item, index) => ({
+        ...galleryItemToCard(item, index), id: `${groupId}_output_${index + 1}`, groupId,
+      }))
+      const area = canvasSceneBounds()
+      let y = node.cy
+      for (const card of results) {
+        card.cx = area.maxX + 104
+        card.cy = y
+        y += card.ch + 36
+        canvasLinks.value = addCanvasLink(canvasLinks.value, node.id, card.id, { kind: 'workflow', role: 'workflow_dependency' }).links
+      }
+      cards.value = [...results, ...cards.value]
+      refreshCanvasGroupWorkflow(groupId)
+      recordCanvasHistory('添加工作流生成结果', before, captureCanvasHistoryState())
+      scheduleCanvasProjectSave()
+      return
+    }
+  }
+  if (previous?.status !== task.status) refreshCanvasGroupWorkflow(groupId)
+}
+
+function organizeExistingMessage(source) {
+  const workflow = ecommerceTaskWorkflow(String(source?.accountOperationText || source?.c || ''))
+  if (!workflow || activePage.value !== 'workspace' || !activeProjectId.value) return
+  ensureChatMessageIdentity(source)
+  const previous = chatMsgs.value.find(message => message.parentMessageId === source.id && hasMessageWorkflow(message))
+  if (previous) { locateMessageWorkflow(previous); return }
+  const entry = assistantMsg('已把任务目的、过程和产出拆成可编辑节点。', 'affirm', { id: createChatRequestId(), parentMessageId: source.id })
+  chatMsgs.value.push(entry)
+  const message = chatMsgs.value.at(-1)
+  message.status = 'completed'
+  try { installMessageWorkflow(message, workflow) }
+  catch (error) { message.status = 'error'; message.c = ''; setExecutionStep(message, 'plan', 'failed', error.message) }
+  refreshChatSummary()
+  chatScroll.follow()
+}
+
 function stopChatGeneration() {
   const run = activeChatRun
   const stopped = run?.stop() || false
@@ -16554,6 +17048,20 @@ function applyLalangStreamEvent(p, message) {
     if (p._cost.remaining !== undefined) creditTotal.value = p._cost.remaining
     if (p._cost.freeUsed !== undefined) adminInfo.value.chatUsed = Number(p._cost.freeUsed || 0)
     if (p._cost.freeTotal !== undefined) adminInfo.value.dailyFreeChat = Number(p._cost.freeTotal || 0)
+  }
+  const execution = p._execution
+  if (isDesktopStudio && ['model', 'textModel', 'imageModel', 'videoModel', 'plan', 'draft'].includes(execution?.id) && ['running', 'completed', 'failed'].includes(execution.status)) {
+    if (execution.id === 'imageModel' || execution.id === 'videoModel') {
+      // The direct media route creates a task card without asking a text model to reply.
+      message.executionSteps = (message.executionSteps || []).filter(step => step.id !== 'reply')
+    }
+    if (execution.id !== 'plan' || message.workflowProjectId) {
+      setExecutionStep(message, execution.id, execution.status, execution.detail)
+    }
+  }
+  if (isDesktopStudio && p._workflow && message.workflowProjectId && message.workflowProjectId === activeProjectId.value) {
+    try { installMessageWorkflow(message, p._workflow, { reveal: activePage.value === 'workspace' }) }
+    catch (error) { setExecutionStep(message, 'plan', 'failed', error.message) }
   }
   if (p._skill) message.skill = p._skill
   if (p._debug) lalangLastDebug.value = p._debug
@@ -16623,12 +17131,53 @@ async function doChat(msg, options = {}) {
   chatMsgs.value.push(assistantMsg('', 'thinking', { id: responseId, requestId, parentMessageId: userChatMessage.id }))
   const assistantChatMessage = chatMsgs.value.find(message => message.id === responseId)
   assistantChatMessage.ownerUserId = ownerUserId
-  const creation = submission?.creation || (options.retryUserMessage ? { mode: options.retryUserMessage.studioCreationMode, modelId: options.retryUserMessage.studioCreationModelId, useHistory: options.retryUserMessage.studioCreationUseHistory } : null)
+  const onCanvas = activePage.value === 'workspace' && Boolean(activeProjectId.value)
+  const workflowProjectId = onCanvas ? activeProjectId.value : ''
+  if (onCanvas) {
+    setExecutionStep(assistantChatMessage, 'canvas', 'completed', `${canvasAgentScopeLabel.value} · 当前画布有 ${cards.value.length} 个节点`)
+    assistantChatMessage.workflowProjectId = workflowProjectId
+  }
+  const localWorkflow = onCanvas ? ecommerceTaskWorkflow(text) : null
+  if (localWorkflow && !requestedActionId && !resumedVideoAnalysis && !currentFiles.length) {
+    try {
+      installMessageWorkflow(assistantChatMessage, localWorkflow)
+      assistantChatMessage.c = '已把任务目的、过程和产出编排到画布。'
+      assistantChatMessage.status = 'completed'
+    } catch (error) {
+      setExecutionStep(assistantChatMessage, 'plan', 'failed', error.message)
+      assistantChatMessage.status = 'error'
+      assistantChatMessage.error = error.message
+    } finally {
+      chatBusy.value = false
+      refreshChatSummary()
+      chatScroll.toBottom()
+      if (queuedChatSubmissions.value.length && !chatDisposed) nextTick(dispatchQueuedChat)
+    }
+    return assistantChatMessage.status === 'completed'
+  }
+  if (currentFiles.length) setExecutionStep(assistantChatMessage, 'input', 'running', `${currentFiles.length} 个附件`)
+  else if (!onCanvas) setExecutionStep(assistantChatMessage, 'input', 'completed', '文字消息')
+  const creation = submission?.creation || (options.retryUserMessage?.studioCreationMode === 'agent' ? {
+    mode: 'agent', modelId: userChatMessage.studioCreationModelId, useHistory: userChatMessage.studioCreationUseHistory,
+    contextWindow: userChatMessage.studioCreationContextWindow, autoCompact: userChatMessage.studioCreationAutoCompact,
+    compactThreshold: userChatMessage.studioCreationCompactThreshold,
+  } : null)
+  const studioThreadId = creation?.threadId || userChatMessage.studioCreationThreadId || options.studioThreadId || (creation?.mode === 'agent' ? 'legacy' : '')
+  if (studioThreadId) {
+    userChatMessage.studioCreationThreadId = studioThreadId
+    assistantChatMessage.studioCreationThreadId = studioThreadId
+    userChatMessage.studioCreationPrompt ||= text
+    studioCreationThreadId.value = studioThreadId
+  }
   if (creation?.mode === 'agent') {
     assistantChatMessage.studioCreationMode = 'agent'
     userChatMessage.studioCreationMode = 'agent'
     userChatMessage.studioCreationModelId = creation.modelId
     userChatMessage.studioCreationUseHistory = creation.useHistory
+    userChatMessage.studioCreationContextWindow = creation.contextWindow
+    userChatMessage.studioCreationAutoCompact = creation.autoCompact
+    userChatMessage.studioCreationCompactThreshold = creation.compactThreshold
+    options.onStudioAccepted?.()
   }
   prepareChatImageSubmission(assistantChatMessage, text, currentFiles, requestedActionId)
   activeChatMessageId.value = responseId
@@ -16708,13 +17257,28 @@ async function doChat(msg, options = {}) {
       }
     }
     if (resumedVideoAnalysis && (!videoMedia || !videoAnalysisReference)) throw new Error('视频分析恢复信息不完整，请重新分析')
+    if (currentFiles.length) setExecutionStep(assistantChatMessage, 'input', 'completed', `${currentFiles.length} 个附件已处理`)
     // 如果有文本文件内容，追加到消息
     if (extraText) {
       userChatMessage.c = text + extraText
     }
     refreshChatSummary()
     // 构建压缩消息体：只发送最近 3 轮左右，旧内容用本地摘要承接。
-    const body = buildCompactChatMessagesForRequest(creation?.useHistory === false ? [userChatMessage] : chatMsgs.value, userChatMessage)
+    const history = studioThreadId ? (studioCreationThreads.value.get(studioThreadId)?.messages || []) : chatMsgs.value
+    const body = buildCompactChatMessagesForRequest(creation?.useHistory === false ? [userChatMessage] : history, userChatMessage)
+    // 首页可选上下文窗口与自动压缩：超出预算时先丢最早的对话，再补一条说明。
+    if (creation?.mode === 'agent') {
+      const fitted = fitMessagesToContext(body, {
+        window: creation.contextWindow,
+        autoCompact: creation.autoCompact !== false,
+        threshold: creation.compactThreshold,
+      })
+      if (fitted.trimmed > 0) {
+        body.splice(0, body.length, ...fitted.messages)
+        userChatMessage.contextTrimmed = fitted.trimmed
+        userChatMessage.contextWindow = creation.contextWindow
+      }
+    }
     // 将图片附加到最后一条用户消息
       if (imgs.length && body.length) {
         const last = [...body].reverse().find(item => item.role === 'user')
@@ -16748,18 +17312,21 @@ async function doChat(msg, options = {}) {
     if (!isDesktopStudio) await run.waitFor(() => ensureAccessToken())
     const idempotencyKey = createAuthRequestId('chat')
     const chatRequest = isDesktopStudio ? fetch : authenticatedFetch
+    setExecutionStep(assistantChatMessage, 'reply', 'running', '等待服务返回')
     const res = await run.request(() => chatRequest('/api/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         messages: body,
-        sessionId: customApiChatSessionId,
+        ...(studioThreadId && studioThreadId !== 'legacy' ? { sessionId: studioThreadId } : { sessionId: customApiChatSessionId }),
         accountOperationText,
-        summary: creation?.useHistory === false ? '' : chatSummary.value,
+        summary: creation?.useHistory === false ? '' : studioThreadId
+          ? buildChatAccountSafeContext(history, null, ownerUserId).summary
+          : chatSummary.value,
         ...(creation?.modelId ? { modelId: creation.modelId } : {}),
         idempotencyKey,
         ...(requestedActionId ? { actionId: requestedActionId } : {}),
         ...(options?.retrySnapshot?.assetIds?.length ? { retrySnapshot: options.retrySnapshot } : {}),
-        assistantContext: submittedContext,
+        assistantContext: { ...submittedContext, ...(onCanvas ? { canvasWorkflow: true } : {}) },
         ...(submittedSkillId ? { skillId: submittedSkillId } : {}),
         ...(videoAnalysisReference ? { videoAnalysis: videoAnalysisReference } : {}),
         ...(pendingEditSelection ? { editSelection: pendingEditSelection } : {}),
@@ -16980,6 +17547,7 @@ async function gen(opts = {}) {
     resolution: resolution.value,
     ...(tab.value !== 'edit' && normalizedRequestQuality ? { quality: normalizedRequestQuality } : {}),
     ...(tab.value !== 'edit' && allowedBackgrounds.includes(requestBackground) ? { background: requestBackground } : {}),
+    ...(tab.value !== 'edit' && hasImageSettings && controlCard.imageAcceptSvg === true ? { acceptSvg: true } : {}),
     ...(tab.value !== 'edit' && currentImageFormatOptions.value.includes(requestFormat) ? { outputFormat: requestFormat } : {}),
     ...(tab.value !== 'edit' && currentImageCompressionEnabled.value ? { outputCompression: Number(imageOutputCompression.value) } : {}),
     lang: lang.value,
@@ -23108,6 +23676,27 @@ window.addEventListener('click', closeWallpaperPop)
 .main-area{flex:1;display:flex;flex-direction:column;overflow:hidden}
 .page{display:none;flex-direction:column;height:100%;position:relative}.page.active{display:flex}
 .studio-creation-page{min-height:0;overflow:hidden}
+.studio-thread-user{align-self:flex-end;width:fit-content;max-width:min(80%,680px);padding:12px 16px;border-radius:20px;background:var(--ch-user-solid);color:var(--ch-text);overflow-wrap:anywhere}
+@supports (backdrop-filter:blur(6px)) {
+  @media not (prefers-reduced-transparency: reduce) {
+    html:not(.theme-glass[data-studio-glass-level="实色"]) .studio-thread-user{
+      background:color-mix(in srgb,var(--ch-user-tint) var(--ch-user-mask),transparent);
+      backdrop-filter:blur(6px);
+      box-shadow:inset 0 1px 0 var(--ch-user-rim);
+    }
+    html.theme-glass[data-studio-glass-level="通透"] .studio-thread-user{--ch-user-mask:5%}
+  }
+}
+.studio-thread-user p{margin:0;white-space:pre-wrap}
+.studio-thread-user ul{margin:8px 0 0;padding-inline-start:16px;color:var(--ch-muted);font-size:12px}
+.studio-thread-assistant{min-width:0;overflow-wrap:anywhere;--ui-text:var(--ch-text);--ui-muted:var(--ch-muted)}
+.studio-thread-assistant .cm-md{font-size:14px;line-height:1.7}
+.studio-thread-assistant .cm-md-code{max-inline-size:100%;background:var(--ch-chip);border-color:var(--ch-card-border);overflow:visible}
+.studio-thread-assistant .cm-md-code,
+.studio-thread-assistant .cm-md-code code{white-space:pre-wrap;overflow-wrap:anywhere}
+.studio-thread-stop{min-height:30px;border:1px solid var(--ch-card-border);border-radius:8px;padding:0 8px;background:transparent;color:var(--ch-text);font:inherit;font-size:12px;cursor:pointer}
+.studio-thread-stop:hover{background:var(--ch-chip-hover)}
+.studio-thread-stop:focus-visible{outline:2px solid var(--ch-accent);outline-offset:2px}
 .studio-creation-results{display:grid;gap:12px;width:min(100%,1000px);margin:24px auto 0}
 .studio-creation-result{min-width:0;padding:16px 20px;border:1px solid var(--ui-border,var(--be));border-radius:16px;background:var(--ui-surface,var(--shell));color:var(--ui-text,var(--tx));overflow-wrap:anywhere}
 .studio-creation-result .custom-api-task{width:100%;max-width:none}
@@ -23115,6 +23704,33 @@ window.addEventListener('click', closeWallpaperPop)
 .studio-creation-result [role="alert"]{font-size:13px;color:var(--ui-danger,#e87676);margin-bottom:8px}
 .studio-creation-stream{display:flex;gap:10px;align-items:center;color:var(--ui-muted,var(--td));font-size:13px}
 .studio-creation-stream button{border:1px solid var(--ui-border,var(--be));border-radius:8px;padding:6px 10px;color:inherit;background:transparent;cursor:pointer}
+.studio-creation-error-code{margin-inline-start:6px;padding:1px 6px;border-radius:5px;background:color-mix(in srgb,currentColor 12%,transparent);font:600 10.5px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.update-notice{position:fixed;inset:0;z-index:10060;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.62);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.update-notice-panel{width:min(520px,100%);box-sizing:border-box;padding:26px 26px 20px;border-radius:20px;border:1px solid rgba(255,255,255,.12);background:#1b1d22;color:#f3f5f8;box-shadow:0 28px 70px rgba(0,0,0,.55);font-family:system-ui,sans-serif}
+.light .update-notice-panel{background:#fff;color:#172033;border-color:rgba(15,23,42,.12);box-shadow:0 24px 60px rgba(15,23,42,.25)}
+.update-notice-kicker{margin:0 0 6px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#8ab4ff}
+.light .update-notice-kicker{color:#1d4ed8}
+.update-notice-panel h2{margin:0 0 10px;font-size:20px;line-height:1.4;font-weight:650}
+.update-notice-desc{margin:0 0 12px;font-size:13.5px;line-height:1.7;opacity:.86}
+.update-notice-notes{margin:0 0 16px;padding:12px 14px;border-radius:12px;background:rgba(128,128,128,.14);font-size:12.5px;line-height:1.7;white-space:pre-wrap;max-height:168px;overflow:auto}
+.light .update-notice-notes{background:rgba(15,23,42,.05)}
+.update-notice-actions{display:flex;gap:10px;flex-wrap:wrap}
+.update-notice-primary,.update-notice-secondary{border-radius:10px;font-size:14px;padding:10px 18px;cursor:pointer;font:inherit;font-weight:600}
+.update-notice-primary{border:0;background:#3b82f6;color:#fff}
+.update-notice-primary:hover{background:#2f74e6}
+.update-notice-secondary{border:1px solid rgba(255,255,255,.18);background:transparent;color:inherit;font-weight:500}
+.light .update-notice-secondary{border-color:rgba(15,23,42,.16)}
+.update-notice-foot{margin:14px 0 0;font-size:11.5px;line-height:1.6;opacity:.55}
+.topbar-version{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;color:inherit;font:inherit;font-size:12px;cursor:default;padding:2px 4px;border-radius:6px}
+.topbar-version{cursor:pointer}
+.topbar-version:hover{background:rgba(128,128,128,.14)}
+.topbar-version.has-update{cursor:pointer;color:#8ab4ff}
+.topbar-update-spin{width:10px;height:10px;border-radius:50%;border:1.5px solid currentColor;border-top-color:transparent;animation:update-spin .8s linear infinite}
+@keyframes update-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.topbar-update-spin{animation:none;border-top-color:currentColor;opacity:.5}}
+.light .topbar-version.has-update{color:#1d4ed8}
+.topbar-version.has-update:hover{background:rgba(128,128,128,.16)}
+.topbar-update-dot{width:6px;height:6px;border-radius:50%;background:#3b82f6;box-shadow:0 0 0 3px rgba(59,130,246,.22)}
 .ph{padding:20px 24px 0;flex-shrink:0}.ph h1{font-size:22px;font-weight:600;letter-spacing:-.4px;color:var(--tx)}.ph p{font-size:13px;color:var(--td);margin-top:2px}
 .pb{flex:1;padding:16px 24px 80px;overflow-y:auto}
 .pb.row{display:flex;gap:16px;overflow:hidden!important;padding:0;height:100%;position:relative}
@@ -24027,6 +24643,7 @@ window.addEventListener('click', closeWallpaperPop)
 .canvas-link-path.selected{stroke:#FFB86B;stroke-width:2.1}
 .canvas-link-path[data-role="reference_video"]{stroke:#60a5fa}
 .canvas-link-path[data-role="product_info"]{stroke:#f59e0b}
+.canvas-link-path[data-role="workflow_dependency"]{stroke-dasharray:5 4}
 .canvas-link-path[data-role="result_output"]{stroke:#34d399}
 .canvas-link-path[data-role="edit_source"]{stroke:#c084fc}
 .canvas-link-path[data-role="import-input"]{stroke:#fb7185}
@@ -24361,13 +24978,17 @@ window.addEventListener('click', closeWallpaperPop)
 .media-description-task-preview>span svg{width:28px;height:28px;fill:currentColor}
 .media-description-task-preview em{position:absolute;left:6px;bottom:6px;padding:2px 6px;border-radius:6px;background:rgba(15,23,42,.74);color:#fff;font-size:9px;font-style:normal;font-weight:750}
 .media-description-task-copy{display:flex;min-width:0;flex-direction:column;align-items:flex-start;gap:7px}
-.media-description-task-loader{position:relative;width:58px;height:22px;overflow:hidden;border-radius:6px;margin-bottom:2px;flex:0 0 22px}
+
 .media-description-task-copy strong{font-size:14px;line-height:1.3;color:var(--canvas-ui-text)}
 .media-description-task-copy span{max-width:100%;font-size:12px;line-height:1.45;color:var(--canvas-ui-muted);overflow-wrap:anywhere}
 .media-description-task-copy small{font-size:10px;line-height:1.4;color:var(--canvas-ui-muted)}
-.media-description-task-progress{width:100%;height:5px;overflow:hidden;border-radius:3px;background:color-mix(in srgb,var(--canvas-ui-border) 70%,transparent)}
-.media-description-task-progress i{display:block;height:100%;border-radius:inherit;background:var(--canvas-ui-accent);transition:width .25s ease}
-.media-description-task-loading{box-shadow:inset 3px 0 0 var(--canvas-ui-accent)}
+
+
+.media-description-task-loading{display:flex;grid-template-columns:none;gap:0;flex:1 1 auto;align-items:center;justify-content:center;width:100%;height:100%;min-height:0;padding:0;border:0;background:transparent;box-shadow:none;overflow:hidden}
+.media-description-task-spinner{width:28px;height:28px;flex:0 0 28px;border-radius:50%;border:2px solid color-mix(in srgb,var(--canvas-ui-text,#e8edf3) 20%,transparent);border-top-color:var(--canvas-ui-accent,#5b9dff);animation:media-description-spin .9s linear infinite}
+@keyframes media-description-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.media-description-task-spinner{animation-duration:2.6s}}
+.media-description-task-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .media-description-task-failed{box-shadow:inset 3px 0 0 var(--canvas-ui-danger,#dc2626)}
 .media-description-task-failed .media-description-task-copy>strong{color:var(--canvas-ui-danger,#dc2626)}
 .prompt-mention-menu{position:absolute;right:auto;z-index:80;max-height:176px;overflow-y:auto;padding:4px;border-radius:10px;background:#fff;border:1px solid rgba(15,23,42,.12);box-shadow:0 10px 26px rgba(15,23,42,.2);scrollbar-width:thin}

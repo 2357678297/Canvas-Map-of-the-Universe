@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 积分交易记录模块
  * 每次积分变动记录一条交易，持久化到 data/credit-transactions.json
  */

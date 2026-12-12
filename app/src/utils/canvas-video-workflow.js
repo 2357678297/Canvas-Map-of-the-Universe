@@ -97,9 +97,11 @@ export function availableVideoGenerateModels(models = [], route = {}) {
 }
 
 export function videoCapabilitiesForModel(model = {}) {
-  const declaredSpec = model?.capabilities && typeof model.capabilities === 'object'
+  // 旧格式把 capabilities 写成 ["text-to-video", …] 这类字符串数组，
+  // 数组不能当能力声明对象用，否则比例/时长会被读成空。
+  const declaredSpec = model?.capabilities && typeof model.capabilities === 'object' && !Array.isArray(model.capabilities)
     ? model.capabilities
-    : model?.capabilitySpec && typeof model.capabilitySpec === 'object'
+    : model?.capabilitySpec && typeof model.capabilitySpec === 'object' && !Array.isArray(model.capabilitySpec)
       ? model.capabilitySpec
       : null
   if (declaredSpec) {

@@ -2,6 +2,23 @@ import { randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
 import { desktopError } from './store.js';
+import { normalizeTaskWorkflow } from '../../shared/task-workflow.js';
+
+const workflowTool = {
+  name: 'plan_canvas_workflow',
+  description: '创建可编辑的画布任务节点和依赖。仅在用户明确要求编排工作流时使用，不执行素材生成。',
+  parameters: { type: 'object', required: ['title', 'nodes'], properties: {
+    title: { type: 'string' },
+    nodes: { type: 'array', minItems: 2, maxItems: 12, items: {
+      type: 'object', required: ['id', 'title', 'goal', 'action', 'output', 'dependsOn'],
+      properties: {
+        id: { type: 'string', description: '短英文标识，整组唯一' }, title: { type: 'string' }, goal: { type: 'string' },
+        action: { type: 'string' }, output: { type: 'string' },
+        dependsOn: { type: 'array', items: { type: 'string' }, description: '依赖的节点 ID，必须在本节点之前出现；并行分支可依赖同一节点' },
+      },
+    } },
+  } },
+};
 import { inferChatImageActionMode, isChatImageEditDraft, isChatImageGenerateRequest } from '../../server/services/chat-image-actions.js';
 
 const toolDefinitions = [
@@ -27,25 +44,38 @@ export function registerChat(app, { store, models, upstream, platform, tasks }) 
     if (!Array.isArray(body.messages) || !body.messages.some(row => row.role === 'user')) throw desktopError('请输入一条消息');
     const messages = body.messages.filter(row => ['user', 'assistant', 'system'].includes(row.role)).slice(-40);
     const last = messages.findLast(row => row.role === 'user');
+    if (!last) throw desktopError('请输入一条消息');
     const references = Array.isArray(last.images) ? last.images : [];
     const requestId = String(body.idempotencyKey || randomUUID());
     if (!/^[A-Za-z0-9_-]{1,160}$/.test(requestId)) throw desktopError('请求标识无效');
     const controller = new AbortController();
     res.once('close', () => controller.abort());
     const signal = controller.signal;
+    let streaming = false;
     function start() {
+      if (streaming) return;
+      streaming = true;
       res.set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
       res.flushHeaders();
     }
     const emit = value => {
       if (!res.destroyed) res.write(`data: ${typeof value === 'string' ? value : JSON.stringify(value)}\n\n`);
     };
+    const stage = (id, status, detail = '') => {
+      if (body.stream === false) return;
+      start();
+      emit({ _execution: { id, status, detail } });
+    };
     try {
-      const prompt = typeof body.accountOperationText === 'string' && body.accountOperationText.trim() ? body.accountOperationText.trim() : String(last.content || '').trim();
-      const intent = !last.media && (body.assistantContext?.mode === 'image' && !references.length ? { kind: 'image' } : mediaIntent(prompt, references, body.editSelection));
+      const prompt = typeof body.accountOperationText === 'string' && body.accountOperationText.trim() ? body.accountOperationText.trim() : String(last?.content || '').trim();
+      const wantsWorkflow = body.assistantContext?.canvasWorkflow === true && /工作流|任务编排|workflow/i.test(prompt);
+      const intent = !wantsWorkflow && !last?.media && (body.assistantContext?.mode === 'image' && !references.length ? { kind: 'image' } : mediaIntent(prompt, references, body.editSelection));
       if (intent) {
+        const modelStep = intent.kind === 'video' ? 'videoModel' : 'imageModel';
+        stage(modelStep, 'running', '查找支持本次任务的模型');
         const task = await tasks.create(intent.kind, { ...intent, prompt, idempotencyKey: requestId });
         const card = tasks.view(task);
+        stage(modelStep, 'completed', card.model || card.modelId);
         const content = '已准备任务，请确认后提交。';
         if (body.stream === false) return res.json({ ok: true, content, tasks: [card] });
         start();
@@ -54,6 +84,7 @@ export function registerChat(app, { store, models, upstream, platform, tasks }) 
         return res.end();
       }
       const selection = await models.select(messages.some(row => row.images?.length) ? 'vision' : 'agent', body.modelId);
+      const selectedLabel = selection.model?.label || selection.modelId;
       const request = store.once('agent', requestId, requestId, () => store.write('agent', requestId, { id: requestId }));
       if (!request.created) throw desktopError('此对话已提交', 'IDEMPOTENT_REQUEST_REUSED', 409);
       if (selection.source === 'platform') {
@@ -71,7 +102,10 @@ export function registerChat(app, { store, models, upstream, platform, tasks }) 
         res.status(response.status);
         if (response.ok) tasks.queueUsage(`agent-${requestId}`);
         res.set('Content-Type', response.headers.get('content-type') || 'application/json');
-        if (response.body) await pipeline(Readable.fromWeb(response.body), res);
+        if (response.body && response.ok && body.stream !== false && response.headers.get('content-type')?.includes('text/event-stream')) {
+          stage('textModel', 'completed', selectedLabel);
+          await pipeline(Readable.fromWeb(response.body), res);
+        } else if (response.body) await pipeline(Readable.fromWeb(response.body), res);
         else res.end();
         return;
       }
@@ -87,12 +121,21 @@ export function registerChat(app, { store, models, upstream, platform, tasks }) 
       if (typeof body.summary === 'string' && body.summary.trim()) system.push(`此前对话摘要\n${body.summary.slice(0, 16000)}`);
       clean.unshift({ role: 'system', content: system.join('\n\n') });
       if (body.stream !== false) start();
+      stage('textModel', 'completed', selectedLabel);
       tasks.queueUsage(`agent-${requestId}`);
-      const result = await upstream.agent(selection, clean, { signal, onEvent: body.stream === false ? () => {} : emit, tools: selection.model.tools ? toolDefinitions : [] });
+      const result = await upstream.agent(selection, clean, { signal, onEvent: body.stream === false ? () => {} : emit, tools: selection.model.tools ? (wantsWorkflow ? [workflowTool] : toolDefinitions) : [] });
+      let workflow = null;
+      if (wantsWorkflow && selection.model.tools) {
+        const call = result.toolCalls.find(item => item.function.name === workflowTool.name);
+        if (call) {
+          try { workflow = normalizeTaskWorkflow(JSON.parse(call.function.arguments)); } catch { /* Model returned invalid arguments. */ }
+        }
+        if (workflow && body.stream !== false) emit({ _workflow: workflow });
+      }
       const pending = [];
       if (selection.model.tools) for (const call of result.toolCalls.slice(0, 4)) {
         const kind = call.function.name === 'generate_image' ? 'image' : call.function.name === 'generate_video' ? 'video' : '';
-        if (!kind) continue;
+        if (!kind || wantsWorkflow) continue;
         try {
           const parameters = JSON.parse(call.function.arguments);
           const operation = kind === 'image' && !body.editSelection && inferChatImageActionMode(parameters.prompt, references.length) === 'fusion' ? 'compose' : undefined;
@@ -104,7 +147,9 @@ export function registerChat(app, { store, models, upstream, platform, tasks }) 
           if (body.stream !== false) emit({ content: `\n${error.status ? error.message : '无法准备生成任务，请检查功能路由。'}` });
         }
       }
-      if (body.stream === false) return res.json({ ok: true, content: result.content, tasks: pending });
+      if (body.stream === false) return res.json({ ok: true, content: result.content, tasks: pending, ...(workflow ? { workflow } : {}) });
+      if (workflow && !result.content) emit({ content: '已整理工作流节点和依赖。' });
+      if (wantsWorkflow && !workflow) stage('plan', 'failed', selection.model.tools ? '模型未返回有效的节点编排。可重试或更换模型。' : '此模型未启用工具调用。请切换支持工具调用的模型。');
       emit('[DONE]');
       res.end();
     } catch (error) {

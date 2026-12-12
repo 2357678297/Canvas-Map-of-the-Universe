@@ -77,6 +77,22 @@
       <button type="button" class="image-settings-switch canvas-settings-switch" role="switch" aria-label="透明背景" :aria-describedby="`${id}-transparency`" :aria-checked="settings.transparent" :disabled="!settings.canTransparent" :title="settings.canTransparent ? undefined : '当前模型不支持透明背景'" @click="emit('change', 'imageBackground', settings.transparent ? 'auto' : 'transparent')"><i aria-hidden="true"/></button>
     </div>
 
+    <div class="image-settings-line image-settings-background">
+      <div class="image-settings-background-copy">
+        <span class="image-settings-label">接受 SVG</span>
+        <span :id="`${id}-svg`">开启后按协议补上矢量输出要求；不同上游的字段位置由协议自动识别</span>
+      </div>
+      <button type="button" class="image-settings-switch canvas-settings-switch" role="switch" aria-label="接受 SVG" :aria-describedby="`${id}-svg`" :aria-checked="settings.acceptSvg" @click="emit('change', 'imageAcceptSvg', !settings.acceptSvg)"><i aria-hidden="true"/></button>
+    </div>
+
+    <div class="image-settings-line image-settings-background">
+      <div class="image-settings-background-copy">
+        <span class="image-settings-label">SVG 图层堆叠展开</span>
+        <span :id="`${id}-svg-layers`">图片节点里把 SVG 的图层组按堆叠展开，便于逐层查看</span>
+      </div>
+      <button type="button" class="image-settings-switch canvas-settings-switch" role="switch" aria-label="SVG 图层堆叠展开" :aria-describedby="`${id}-svg-layers`" :aria-checked="settings.svgLayers" @click="emit('change', 'imageSvgLayers', !settings.svgLayers)"><i aria-hidden="true"/></button>
+    </div>
+
     <section class="image-settings-group image-settings-count" role="group" :aria-labelledby="`${id}-count`">
       <span :id="`${id}-count`" class="image-settings-label">生成张数</span>
       <div class="image-settings-choices is-six">

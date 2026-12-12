@@ -2,9 +2,30 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { desktopFeatureLabels } from '../../shared/desktop-model-config.js'
 import { studioRequest } from '../utils/desktopStudio.js'
+import {
+  APPEARANCE_THEMES,
+  GLASS_LEVELS,
+  glassLevel,
+  appearance,
+  initAppearance,
+  resetTheme,
+  setTheme,
+  setThemeParam,
+  themeParams,
+} from '../utils/appearanceThemes.js'
 import DesktopChannelSettings from './DesktopChannelSettings.vue'
 import DesktopSettingsIcon from './DesktopSettingsIcon.vue'
 import DesktopStorageSettings from './DesktopStorageSettings.vue'
+import {
+  applyOptionPrefs,
+  addOption,
+  creationParamPrefs,
+  hideOption,
+  isGroupHidden,
+  removeOption,
+  resetMode,
+  setGroupHidden,
+} from '../utils/creationParamPrefs.js'
 
 const props = defineProps({
   projectId: String,
@@ -12,14 +33,60 @@ const props = defineProps({
   beforeSync: Function,
   canvasPlugins: { type: Array, default: () => [] },
   promptSource: { type: String, default: '' },
+  appVersion: { type: String, default: '' },
+  appBuild: { type: String, default: '' },
+  updateState: { type: Object, default: () => ({ checking: false, text: '', latest: '' }) },
 })
-const emit = defineEmits(['close', 'changed', 'project-changed', 'platform-status', 'theme', 'appearance', 'toggle-plugin', 'prompt-source', 'open-prompts'])
+const emit = defineEmits(['close', 'changed', 'project-changed', 'platform-status', 'theme', 'appearance', 'toggle-plugin', 'prompt-source', 'open-prompts', 'check-update', 'open-release'])
 
 const tabs = [
   ['channels', '渠道', 'channel'], ['routes', '功能路由', 'route'], ['plugins', '插件', 'plugin'],
   ['appearance', '外观', 'palette'], ['platform', '对象存储', 'server'], ['system', '偏好设置', 'sliders'],
-  ['prompts', '提示词来源', 'prompts'], ['storage', '本地存储', 'disk'],
+  ['prompts', '提示词来源', 'prompts'], ['storage', '本地存储', 'disk'], ['params', '创作参数', 'sliders'], ['about', '版本与更新', 'download'],
 ]
+const paramCustomGroups = [
+  { mode: 'image', modeLabel: '图片创作', key: 'ratio', label: '比例', options: ['auto', '1:1', '4:3', '3:4', '3:2', '2:3', '16:9', '9:16', '5:4', '4:5', '21:9', '9:21', '2:1', '1:2', '3:1'], labelOf: value => (value === 'auto' ? '自动' : value) },
+  { mode: 'image', modeLabel: '图片创作', key: 'resolution', label: '分辨率', options: ['auto', '1K', '2K', '4K'] },
+  { mode: 'image', modeLabel: '图片创作', key: 'quality', label: '质量', options: ['auto', 'low', 'medium', 'high'], labelOf: value => ({ auto: '自动', low: '低', medium: '中', high: '高' }[value] || value) },
+  { mode: 'image', modeLabel: '图片创作', key: 'imageBackground', label: '背景', options: ['auto', 'opaque', 'transparent'], labelOf: value => ({ auto: '自动', opaque: '不透明', transparent: '透明' }[value] || value) },
+  { mode: 'video', modeLabel: '视频创作', key: 'ratio', label: '比例', options: ['16:9', '9:16', '1:1', '4:3', '3:4'] },
+  { mode: 'video', modeLabel: '视频创作', key: 'resolution', label: '分辨率', options: ['480p', '720p', '1080p'] },
+  { mode: 'video', modeLabel: '视频创作', key: 'duration', label: '时长（滑杆）' },
+  { mode: 'agent', modeLabel: 'Agent', key: 'contextWindow', label: '上下文', options: ['200k', '500k', '1M'] },
+]
+const appearanceThemes = APPEARANCE_THEMES
+const currentThemeParams = computed(() => themeParams())
+const themeDetails = ref({})
+function toggleThemeDetails(id) { themeDetails.value = { ...themeDetails.value, [id]: !themeDetails.value[id] } }
+function chooseTheme(id) { setTheme(id) }
+function setAppearanceParam(key, value) { setThemeParam(key, value) }
+function resetAppearanceTheme() { resetTheme() }
+initAppearance()
+const paramDraft = ref({})
+const paramNotice = ref('')
+function paramKey(group) { return group.mode + ':' + group.key }
+function paramRow(group) { return creationParamPrefs?.[group.mode]?.[group.key] || {} }
+function paramOptions(group) {
+  const base = (group.options || []).map(value => ({ value, label: group.labelOf ? group.labelOf(value) : value }))
+  const visible = applyOptionPrefs(group.mode, group.key, base)
+  const hidden = (paramRow(group).hiddenOptions || []).map(value => ({ value, label: group.labelOf ? group.labelOf(value) : value, hidden: true }))
+  return [...visible.map(item => ({ ...item, hidden: false })), ...hidden.filter(row => !visible.some(item => String(item.value) === String(row.value)))]
+}
+function paramIsHidden(group) { return isGroupHidden(group.mode, group.key) }
+function toggleParamGroup(group) { setGroupHidden(group.mode, group.key, !paramIsHidden(group)); paramNotice.value = '' }
+function toggleParamOption(group, option) {
+  if (option.hidden) removeOption(group.mode, group.key, option.value)
+  else hideOption(group.mode, group.key, option.value)
+  paramNotice.value = ''
+}
+function addParamOption(group) {
+  const draft = String(paramDraft.value[paramKey(group)] || '')
+  const result = addOption(group.mode, group.key, draft)
+  if (!result.ok) { paramNotice.value = result.error; return }
+  paramDraft.value[paramKey(group)] = ''
+  paramNotice.value = '已添加 ' + draft
+}
+function resetParamMode(mode) { resetMode(mode); paramNotice.value = '已恢复默认参数' }
 const closeBehaviorOptions = [
   { value: 'ask', label: '每次询问我', desc: '关闭窗口时选择如何处理。' },
   { value: 'minimize', label: '最小化到托盘', desc: '窗口收进托盘，任务继续执行。' },
@@ -301,6 +368,59 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
         <section class="studio-settings-body" :class="{ 'studio-channel-page': section === 'channels' }" :aria-busy="busy" :key="'body'">
           <p v-if="error" class="studio-feedback studio-error" role="alert">{{ error }}</p>
           <p v-else-if="notice" class="studio-feedback" role="status">{{ notice }}</p>
+          <template v-if="section === 'params'">
+            <form aria-label="创作参数" @submit.prevent>
+              <p v-if="paramNotice" class="studio-feedback" role="status">{{ paramNotice }}</p>
+              <fieldset v-for="mode in ['image', 'video', 'agent']" :key="mode" class="studio-fieldset">
+                <legend>{{ { image: '图片创作', video: '视频创作', agent: 'Agent' }[mode] }}</legend>
+                <div v-for="group in paramCustomGroups.filter(item => item.mode === mode)" :key="group.key" class="studio-param-row" :data-settings-param="group.mode + ':' + group.key">
+                  <div class="studio-param-head">
+                    <strong>{{ group.label }}</strong>
+                    <label class="studio-param-toggle">
+                      <input type="checkbox" :checked="!paramIsHidden(group)" @change="toggleParamGroup(group)" />
+                      显示
+                    </label>
+                  </div>
+                  <div v-if="group.options" class="studio-param-chips">
+                    <button
+                      v-for="option in paramOptions(group)"
+                      :key="String(option.value)"
+                      type="button"
+                      class="studio-param-chip"
+                      :class="{ off: option.hidden }"
+                      :title="option.hidden ? '点击恢复' : '点击隐藏'"
+                      :data-param-option="group.key + ':' + option.value"
+                      @click="toggleParamOption(group, option)"
+                    >{{ option.label }}<span aria-hidden="true">{{ option.hidden ? '＋' : '×' }}</span></button>
+                  </div>
+                  <p v-else class="studio-param-hint">用滑杆选择 4–45 秒，上限由模型声明的时长决定。</p>
+                  <p class="studio-param-hint">这里勾选的选项就是首页控件里显示的项；取消勾选即在首页隐藏。</p>
+                  <div v-if="group.options" class="studio-param-add">
+                    <input v-model="paramDraft[paramKey(group)]" :aria-label="'添加' + group.label" :placeholder="'添加自定义' + group.label" maxlength="32" @keydown.enter.prevent="addParamOption(group)" />
+                    <button type="button" @click="addParamOption(group)">添加</button>
+                  </div>
+                </div>
+                <button class="studio-param-reset" type="button" @click="resetParamMode(mode)">恢复本组默认</button>
+              </fieldset>
+            </form>
+          </template>
+          <template v-if="section === 'about'">
+            <form aria-label="版本与更新" @submit.prevent="emit('check-update')">
+              <fieldset class="studio-fieldset">
+                <legend>当前版本</legend>
+                <p>工作台 <b>{{ appVersion || '未知' }}</b><template v-if="appBuild"> · 构建 <code>{{ appBuild.slice(0, 12) }}</code></template></p>
+                <p>更新只替换本机程序文件，项目、素材与对话都保留。</p>
+                <p v-if="updateState.latest">最新正式版 <b>{{ updateState.latest }}</b></p>
+              </fieldset>
+              <div class="studio-update-actions">
+                <button class="studio-primary" type="submit" :disabled="updateState.checking" data-settings-action="check-update">
+                  {{ updateState.checking ? '正在检查…' : '检查更新' }}
+                </button>
+                <button class="studio-update-secondary" v-if="updateState.latest" type="button" data-settings-action="open-release" @click="emit('open-release')">打开下载页</button>
+                <span class="studio-update-status" role="status" data-settings-status="update">{{ updateState.text }}</span>
+              </div>
+            </form>
+          </template>
           <DesktopChannelSettings v-show="section === 'channels'" ref="channelEditor" :busy="busy" :channels="connectionState.channels" :connections="connectionState.connections" :call-script-names="connectionState.callScriptNames" :theme="theme" @refresh="refreshModels" @group-saved="updateSavedGroup" @scripts-changed="updateScriptNames" />
           <template v-if="section === 'routes'">
             <form aria-label="功能路由" @submit.prevent="saveRoute">
@@ -329,45 +449,155 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
             </form>
           </template>
           <template v-else-if="section === 'plugins'">
-            <h3>画布插件</h3>
-            <p>选择显示在图片工具菜单中的本地插件。</p>
-            <div class="studio-option-list">
-              <label v-for="plugin in canvasPlugins" :key="plugin.id"><span>{{ plugin.label }}</span><input type="checkbox" :checked="plugin.enabled" @change="emit('toggle-plugin', plugin.id, $event.target.checked)" /></label>
-            </div>
+            <section class="studio-card" aria-labelledby="studio-plugins-title">
+              <header class="studio-section-head">
+                <div>
+                  <h3 id="studio-plugins-title">画布插件</h3>
+                  <p>勾选后会出现在图片工具菜单里；隐藏的插件不会加载。</p>
+                </div>
+                <span class="studio-count">{{ canvasPlugins.filter(item => item.enabled).length }} / {{ canvasPlugins.length }} 已启用</span>
+              </header>
+              <div class="studio-check-list">
+                <label v-for="plugin in canvasPlugins" :key="plugin.id" class="studio-check-row" :class="{ on: plugin.enabled }">
+                  <input type="checkbox" :checked="plugin.enabled" @change="emit('toggle-plugin', plugin.id, $event.target.checked)" />
+                  <span class="studio-check-copy">
+                    <strong>{{ plugin.label }}</strong>
+                    <small>{{ plugin.batch ? '批量处理' : '单张处理' }}</small>
+                  </span>
+                </label>
+              </div>
+            </section>
           </template>
           <template v-else-if="section === 'appearance'">
-            <h3>外观</h3>
-            <div class="studio-actions" role="group" aria-label="配色模式">
-              <button type="button" :aria-pressed="theme === 'light'" @click="emit('theme', 'light')">浅色</button>
-              <button type="button" :aria-pressed="theme === 'dark'" @click="emit('theme', 'dark')">深色</button>
-              <button type="button" @click="openWorkspaceSetting('appearance')">主题与壁纸…</button>
+            <div class="studio-theme-grid" role="radiogroup" aria-label="主题">
+              <div
+                v-for="item in appearanceThemes"
+                :key="item.id"
+                class="studio-theme-item"
+                :data-theme-card="item.id"
+              >
+                <div class="studio-theme-card" :class="{ on: appearance.theme === item.id }">
+                  <button
+                    type="button"
+                    role="radio"
+                    class="studio-theme-pick"
+                    :aria-checked="appearance.theme === item.id"
+                    :aria-label="`使用主题 ${item.name}`"
+                    @click="chooseTheme(item.id)"
+                  >
+                    <span class="studio-theme-scene" :class="'is-' + item.id" aria-hidden="true">
+                      <span class="studio-thumb-island"></span>
+                      <span class="studio-thumb-panel">
+                        <span class="studio-thumb-bar"></span>
+                        <span class="studio-thumb-line"></span>
+                        <span class="studio-thumb-line short"></span>
+                      </span>
+                      <span class="studio-thumb-card is-a"></span>
+                      <span class="studio-thumb-card is-b"></span>
+                      <span class="studio-thumb-card is-c"></span>
+                    </span>
+                    <span class="studio-theme-caption">
+                      <span class="studio-theme-name">
+                        <strong>{{ item.name }}</strong>
+                        <DesktopSettingsIcon v-if="appearance.theme === item.id" class="studio-theme-check" name="check" />
+                      </span>
+                      <small>{{ item.desc }}</small>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    class="studio-theme-detail-btn"
+                    :aria-expanded="themeDetails[item.id] === true"
+                    :aria-label="`${item.name}外观微调`"
+                    :title="`${item.name}外观微调`"
+                    :data-theme-detail="item.id"
+                    @click="toggleThemeDetails(item.id)"
+                  ><DesktopSettingsIcon name="sliders" /></button>
+                </div>
+
+                <div v-if="themeDetails[item.id] === true" class="studio-theme-params" :data-theme-params="item.id">
+                  <div class="studio-param-row">
+                    <span class="studio-param-name">明暗</span>
+                    <div class="studio-segmented" role="group" aria-label="明暗">
+                      <button type="button" :aria-pressed="theme === 'light'" @click="emit('theme', 'light')">浅色</button>
+                      <button type="button" :aria-pressed="theme === 'dark'" @click="emit('theme', 'dark')">深色</button>
+                    </div>
+                  </div>
+                  <div class="studio-param-row">
+                    <span class="studio-param-name">强调色</span>
+                    <div class="studio-param-inline">
+                      <input type="color" :value="currentThemeParams.accent || '#2563eb'" aria-label="强调色" @input="setAppearanceParam('accent', $event.target.value)" />
+                      <button type="button" class="studio-secondary" @click="setAppearanceParam('accent', '')">默认</button>
+                    </div>
+                  </div>
+                  <div class="studio-param-row">
+                    <span class="studio-param-name">圆角</span>
+                    <div class="studio-param-inline">
+                      <input type="range" min="6" max="24" step="1" :value="currentThemeParams.radius" :aria-label="`圆角 ${currentThemeParams.radius}px`" @input="setAppearanceParam('radius', $event.target.value)" />
+                      <b class="studio-param-value">{{ currentThemeParams.radius }}px</b>
+                    </div>
+                  </div>
+                  <div class="studio-param-row">
+                    <span class="studio-param-name">弹窗遮罩</span>
+                    <div class="studio-param-inline">
+                      <input type="range" min="20" max="90" step="1" :value="currentThemeParams.scrim" :aria-label="`遮罩 ${currentThemeParams.scrim}%`" @input="setAppearanceParam('scrim', $event.target.value)" />
+                      <b class="studio-param-value">{{ currentThemeParams.scrim }}%</b>
+                    </div>
+                  </div>
+                  <div v-if="item.id === 'glass'" class="studio-param-row">
+                    <span class="studio-param-name">玻璃强度</span>
+                    <div class="studio-segmented" role="group" aria-label="玻璃强度">
+                      <button v-for="level in GLASS_LEVELS" :key="level.value" type="button" :data-appearance="`glass-${level.value}`" :aria-pressed="glassLevel(currentThemeParams.glass).value === level.value" @click="setAppearanceParam('glass', level.value)">{{ level.label }}</button>
+                    </div>
+                  </div>
+                  <div class="studio-theme-foot">
+                    <button type="button" class="studio-secondary" data-appearance="reset" @click="resetAppearanceTheme">恢复本主题默认</button>
+                    <button type="button" class="studio-secondary" @click="openWorkspaceSetting('appearance')">壁纸与主题管理</button>
+                  </div>
+                </div>
+              </div>
             </div>
+            <p class="studio-theme-note">只影响本机界面，不改画布和对话。</p>
           </template>
           <template v-else-if="section === 'system'">
-            <h3>关闭窗口时</h3>
-            <div class="studio-option-list" role="group" aria-label="关闭窗口时">
-              <button v-for="option in closeBehaviorOptions" :key="option.value" type="button" :aria-pressed="closeBehavior === option.value" :disabled="busy" @click="saveCloseBehavior(option.value)">
-                <span><strong>{{ option.label }}</strong><small>{{ option.desc }}</small></span>
-                <span v-if="closeBehavior === option.value" aria-hidden="true">✓</span>
-              </button>
-            </div>
-            <div class="studio-actions studio-more">
-              <button type="button" @click="selectTab('storage')">储存设置</button>
-              <button type="button" @click="guarded(() => window.walangxDesktop.showTerms())">查看使用条款</button>
-            </div>
+            <section class="studio-card" aria-labelledby="studio-system-title">
+              <header class="studio-section-head">
+                <div>
+                  <h3 id="studio-system-title">偏好设置</h3>
+                  <p>控制关闭窗口的行为，以及更多本机选项。</p>
+                </div>
+              </header>
+              <div class="studio-option-list" role="group" aria-label="关闭窗口时">
+                <button v-for="option in closeBehaviorOptions" :key="option.value" type="button" :aria-pressed="closeBehavior === option.value" :disabled="busy" @click="saveCloseBehavior(option.value)">
+                  <span class="studio-option-radio" :class="{ on: closeBehavior === option.value }" aria-hidden="true"></span>
+                  <span class="studio-option-copy"><strong>{{ option.label }}</strong><small>{{ option.desc }}</small></span>
+                </button>
+              </div>
+              <div class="studio-actions studio-more">
+                <button type="button" class="studio-secondary" @click="selectTab('storage')">储存设置</button>
+                <button type="button" class="studio-secondary" @click="guarded(() => window.walangxDesktop.showTerms())">查看使用条款</button>
+              </div>
+            </section>
           </template>
           <template v-else-if="section === 'storage'">
             <DesktopStorageSettings />
           </template>
           <template v-else-if="section === 'prompts'">
-            <h3>提示词来源</h3>
-            <p>选择打开提示词库时默认显示的来源。提示词内容随桌面版保存。</p>
-            <div v-if="promptSources" class="studio-option-list" role="group" aria-label="默认提示词来源">
-              <button type="button" :aria-pressed="!promptSource" @click="emit('prompt-source', '')"><span>全部提示词</span><span>{{ promptSources.reduce((sum, row) => sum + row.count, 0) }} 条</span></button>
-              <button v-for="row in promptSources" :key="row.id" type="button" :aria-pressed="promptSource === row.id" @click="emit('prompt-source', row.id)"><span>{{ row.name }}</span><span>{{ row.count }} 条</span></button>
-            </div>
-            <p v-else-if="!error" role="status">正在读取提示词来源…</p>
-            <button type="button" class="studio-more" @click="openWorkspaceSetting('open-prompts')">打开提示词库</button>
+            <section class="studio-card" aria-labelledby="studio-prompts-title">
+              <header class="studio-section-head">
+                <div>
+                  <h3 id="studio-prompts-title">提示词来源</h3>
+                  <p>选择打开提示词库时默认显示的来源；内容随桌面版保存，离线可用。</p>
+                </div>
+              </header>
+              <div v-if="promptSources" class="studio-option-list" role="group" aria-label="默认提示词来源">
+                <button type="button" :aria-pressed="!promptSource" @click="emit('prompt-source', '')"><span>全部提示词</span><span>{{ promptSources.reduce((sum, row) => sum + row.count, 0) }} 条</span></button>
+                <button v-for="row in promptSources" :key="row.id" type="button" :aria-pressed="promptSource === row.id" @click="emit('prompt-source', row.id)"><span>{{ row.name }}</span><span>{{ row.count }} 条</span></button>
+              </div>
+              <div class="studio-actions studio-more">
+                <button type="button" class="studio-secondary" @click="emit('open-prompts')">打开提示词库</button>
+              </div>
+            </section>
           </template>
           <template v-else-if="section === 'platform'">
             <h3>哇浪云端</h3>
@@ -403,6 +633,8 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
   --field:var(--ui-surface,#202732); --field-hover:color-mix(in srgb,var(--ink) 7%,var(--field)); --pill:var(--bg);
   --active:color-mix(in srgb,var(--ui-action,#1d4ed8) 26%,var(--field)); --active-ink:var(--ink); --accent:var(--ui-focus,#8ab4ff); --placeholder:var(--ui-subtle,#a6b2c3);
   --primary:var(--ui-action,#1d4ed8); --on-primary:var(--ui-on-action,#fff); --danger:var(--ui-danger,#fda29b); --success:var(--ui-success,#6ce9a6); --storage-error:var(--danger); --r-sm:9px; --r-md:12px;
+  --thumb-bg:#0b0f16; --thumb-panel:#39424f; --thumb-line:rgba(255,255,255,.16);
+  --thumb-wall:#3b5473;
   color-scheme:dark; color:var(--ink); box-sizing:border-box; position:fixed; inset:0; margin:auto;
   padding:0; width:min(1280px,calc(100vw - 40px)); max-width:none; height:min(780px,calc(100dvh - 40px)); max-height:none;
   overflow:hidden; background:var(--bg);
@@ -415,6 +647,8 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
   --field:var(--ui-surface-raised,#fff); --field-hover:color-mix(in srgb,var(--ink) 4%,var(--field)); --pill:var(--ui-surface-sunken,#e8edf3);
   --active:color-mix(in srgb,var(--primary) 10%,var(--field)); --active-ink:var(--ink); --accent:var(--ui-focus,#1d4ed8); --placeholder:var(--ui-subtle,#5c687a);
   --danger:var(--ui-danger,#b42318); --success:var(--ui-success,#067647);
+  --thumb-bg:#eef2f7; --thumb-panel:#ffffff; --thumb-line:rgba(15,23,42,.10);
+  --thumb-wall:#c6d4e4;
   color-scheme:light; box-shadow:var(--wb-float-shadow,0 24px 80px rgba(15,23,42,.2));
 }
 .studio-settings[open] { display:flex; flex-direction:column; }
@@ -459,13 +693,17 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
 .studio-primary { justify-self:end; }
 .studio-fieldset { min-width:0; margin:0; border:1px solid var(--line); padding:12px; border-radius:var(--r-md); }
 .studio-fieldset legend { color:var(--muted); padding:0 6px; font-size:12px; }
-.studio-pill-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); gap:8px; }
+.studio-pill-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:8px; }
 .studio-pill { position:relative; display:grid; place-items:center; min-height:36px; padding:4px 9px; text-align:center; border-radius:9px; border:1px solid var(--line); background:var(--field); cursor:pointer; font-size:13px; overflow-wrap:anywhere; }
 .studio-pill.on { border-color:var(--accent); background:var(--active); color:var(--active-ink); }
 .studio-pill input { position:absolute; width:1px; height:1px; opacity:0; }
 .studio-pill:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; }
-.studio-checklist { display:grid; gap:10px; }
-.studio-checklist label,.studio-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.studio-checklist { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:10px 18px; }
+.studio-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.studio-checklist label { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start; gap:8px; min-width:0; overflow-wrap:anywhere; line-height:1.45; cursor:pointer; }
+.studio-checklist label input { margin-top:2px; }
+@media (max-width:1180px) { .studio-checklist { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:760px) { .studio-checklist { grid-template-columns:minmax(0,1fr); } }
 .studio-settings input[type=checkbox] { width:16px; height:16px; margin:0; flex:none; accent-color:var(--accent); }
 .studio-option-list { display:grid; max-width:740px; gap:8px; list-style:none; margin:12px 0; padding:0; }
 .studio-option-list > :is(button,label,li) { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:42px; text-align:left; padding:8px 12px; border-radius:10px; border:1px solid var(--line); background:var(--field); }
@@ -491,4 +729,141 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
   .studio-settings-sidebar nav button { padding:0 4px; justify-content:center; }
   .studio-settings-backup button { min-height:26px; }
 }
+.studio-param-row { display:grid; gap:6px; padding:8px 0; border-bottom:1px solid var(--studio-line, rgba(128,128,128,.18)); }
+.studio-param-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.studio-param-toggle { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--ui-muted); cursor:pointer; }
+.studio-param-chips { display:flex; flex-wrap:wrap; gap:6px; }
+.studio-param-chip { display:inline-flex; align-items:center; gap:6px; padding:3px 9px; border:1px solid var(--studio-line, rgba(128,128,128,.28)); border-radius:999px; background:transparent; color:inherit; font:inherit; font-size:12px; cursor:pointer; }
+.studio-param-chip span { opacity:.55; }
+.studio-param-chip.off { opacity:.45; text-decoration:line-through; }
+.studio-param-add { display:flex; gap:8px; align-items:center; }
+.studio-param-add input { flex:1 1 auto; min-width:0; padding:5px 9px; border:1px solid var(--studio-line, rgba(128,128,128,.28)); border-radius:8px; background:transparent; color:inherit; font:inherit; font-size:12px; }
+.studio-param-add button, .studio-param-reset { padding:4px 10px; border:1px solid var(--studio-line, rgba(128,128,128,.28)); border-radius:8px; background:transparent; color:inherit; font:inherit; font-size:12px; cursor:pointer; }
+.studio-param-hint { margin:0; font-size:11.5px; color:var(--ui-muted); }
+.studio-update-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:14px; }
+.studio-update-actions .studio-primary { justify-self:start; }
+.studio-update-secondary {
+  padding:8px 14px; border-radius:8px; font:inherit; font-size:13px; cursor:pointer;
+  border:1px solid var(--studio-line, rgba(128,128,128,.32)); background:transparent; color:inherit;
+}
+.studio-update-secondary:hover { background:rgba(128,128,128,.12); }
+.studio-update-status { font-size:12.5px; opacity:.72; min-height:18px; }
+/* ── 设置面板统一规范 ─────────────────────────────
+   内容铺满面板可用宽度：网格类分组按容器自适应列数，线性表单另设可读上限。 */
+.studio-settings-body { --studio-measure: 100%; }
+.studio-settings-body > :not(.studio-channel-page) { max-width: var(--studio-measure); }
+.studio-settings-body > form > *,
+.studio-settings-body > section { max-width: var(--studio-measure); }
+.studio-card { display: grid; gap: 14px; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--field); }
+.studio-card + .studio-card { margin-top: 16px; }
+.studio-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.studio-section-head h3 { margin: 0; font-size: 14px; font-weight: 650; }
+.studio-section-head p { margin: 4px 0 0; font-size: 12px; line-height: 1.55; color: var(--muted); }
+.studio-count { flex: none; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, currentColor 8%, transparent); color: var(--muted); font-size: 11px; line-height: 1.6; white-space: nowrap; }
+.studio-check-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.studio-check-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 10px; min-height: 74px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); cursor: pointer; transition: border-color .15s ease, background-color .15s ease; }
+.studio-check-row:hover { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); background: var(--field-hover); }
+.studio-check-row.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.studio-check-row input { margin: 2px 0 0; }
+.studio-check-copy { display: grid; gap: 3px; min-width: 0; }
+.studio-check-copy strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.studio-check-copy small { color: var(--muted); font-size: 11.5px; }
+@media (max-width: 1180px) { .studio-check-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 860px) { .studio-check-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .studio-check-list { grid-template-columns: minmax(0, 1fr); } }
+.studio-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.studio-card > .studio-row:first-of-type { padding-top: 0; border-top: 0; }
+.studio-row-copy { display: grid; gap: 3px; min-width: 0; }
+.studio-row-copy strong { font-size: 13px; font-weight: 600; }
+.studio-row-copy small { color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+.studio-segmented { display: inline-flex; flex: none; padding: 3px; gap: 3px; border: 1px solid var(--line); border-radius: 9px; background: color-mix(in srgb, currentColor 4%, transparent); }
+.studio-segmented button { padding: 5px 14px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.studio-segmented button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent, #fff); }
+.studio-secondary { flex: none; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
+.studio-secondary:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
+@media (max-width: 760px) {
+  .studio-row { flex-direction: column; align-items: stretch; gap: 8px; }
+  .studio-segmented, .studio-secondary { align-self: flex-start; }
+}
+/* 偏好设置：单选行与卡片一致 */
+.studio-option-list { max-width: 760px; gap: 4px; margin: 0; }
+/* 偏好设置：选项铺成等宽卡片，避免右侧留下大片空白。 */
+.studio-card[aria-labelledby="studio-system-title"] .studio-option-list {
+  max-width: none;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 8px;
+}
+.studio-option-list > button, .studio-option-list > label, .studio-option-list > li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 38px; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.studio-option-list > :is(button, label):has(.studio-option-radio) { display: grid; grid-template-columns: auto minmax(0, 1fr); justify-content: start; }
+.studio-option-list > button:hover, .studio-option-list > label:hover { background: color-mix(in srgb, currentColor 5%, transparent); }
+.studio-option-list > button[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 42%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.studio-option-radio { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, currentColor 34%, transparent); }
+.studio-option-radio.on { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 0 42%, transparent 46%); }
+.studio-option-copy { display: grid; gap: 2px; min-width: 0; }
+.studio-option-copy strong { font-size: 13px; font-weight: 600; }
+.studio-option-copy small { color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+/* 外观：一块底色、一组内容块、一行说明。内缩统一 6%，内间距与外间距按 10:16 取样。 */
+.studio-theme-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px; align-items: start; }
+.studio-theme-item { display: grid; gap: 10px; align-content: start; min-width: 0; }
+.studio-theme-card {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  overflow: hidden;
+  background-color: var(--thumb-bg);
+  /* 同色相的环境光 + 画布点阵，最多两层。 */
+  background-image:
+    radial-gradient(120% 82% at 0% 0%, color-mix(in srgb, var(--thumb-wall) 60%, transparent), transparent 70%),
+    radial-gradient(circle, color-mix(in srgb, var(--ink) 7%, transparent) 1px, transparent 1.1px);
+  background-size: 100% 100%, 16px 16px;
+  transition: box-shadow .15s ease;
+}
+.studio-theme-card:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); }
+.studio-theme-card.on { box-shadow: inset 0 0 0 2px var(--accent); }
+.studio-theme-card .studio-theme-pick { position: absolute; inset: 0; display: block; width: 100%; padding: 0; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.studio-theme-scene { position: absolute; inset: 0; }
+/* 顶栏、面板与画布卡片共用 6% 内缩和 6% 栏间距。 */
+.studio-thumb-island { position: absolute; left: 6%; top: 6%; width: 26%; height: 5%; border-radius: 999px; border: 0; background: color-mix(in srgb, var(--thumb-panel) 92%, transparent); }
+.studio-thumb-panel { position: absolute; left: 6%; top: 18%; width: 26%; height: 40%; display: grid; grid-template-rows: auto auto auto; align-content: start; gap: 7%; padding: 5%; border-radius: 6px; border: 0; background: var(--thumb-panel); }
+.studio-thumb-bar { display: block; width: 52%; height: 7%; min-height: 2px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 46%, transparent); }
+.studio-thumb-line { display: block; width: 100%; height: 6%; min-height: 2px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 24%, transparent); }
+.studio-thumb-line.short { width: 64%; }
+.studio-thumb-card { position: absolute; border-radius: 5px; border: 0; background: color-mix(in srgb, var(--thumb-panel) 80%, var(--thumb-bg)); }
+.studio-thumb-card.is-a { left: 38%; top: 18%; width: 26%; height: 22%; }
+.studio-thumb-card.is-b { left: 38%; top: 46%; width: 26%; height: 12%; }
+.studio-thumb-card.is-c { left: 70%; top: 18%; width: 24%; height: 12%; }
+.studio-theme-scene.is-glass .studio-thumb-panel,
+.studio-theme-scene.is-glass .studio-thumb-island,
+.studio-theme-scene.is-glass .studio-thumb-card {
+  border: 0;
+  background: color-mix(in srgb, var(--thumb-panel) 44%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55);
+  -webkit-backdrop-filter: blur(4px) saturate(1.05);
+  backdrop-filter: blur(4px) saturate(1.05);
+}
+.studio-theme-scene.is-glass .studio-thumb-line { background: color-mix(in srgb, var(--ink) 32%, transparent); }
+.studio-theme-scene.is-glass .studio-thumb-bar { background: color-mix(in srgb, var(--ink) 56%, transparent); }
+/* 说明压在底部渐隐带上，左右内缩与内容块同为 6%。 */
+.studio-theme-caption { position: absolute; left: 0; right: 0; bottom: 0; display: grid; gap: 3px; padding: 26px 6% 6%; background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--thumb-bg) 94%, transparent) 54%); color: var(--ink); }
+.studio-theme-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.studio-theme-name strong { min-width: 0; font-size: 13.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio-theme-check { flex: none; width: 14px; height: 14px; color: var(--accent); }
+.studio-theme-caption small { display: -webkit-box; font-size: 11.5px; line-height: 1.5; opacity: .76; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
+/* 微调：右上角的无框图标按钮，同样贴在 6% 内缩线上。 */
+.studio-theme-card .studio-theme-detail-btn { position: absolute; right: 6%; top: 6%; z-index: 2; display: grid; place-items: center; min-width: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--ink); opacity: .72; }
+.studio-theme-card .studio-theme-detail-btn svg { width: 15px; height: 15px; }
+.studio-theme-card .studio-theme-detail-btn:hover:not(:disabled) { opacity: 1; background: color-mix(in srgb, var(--ink) 14%, transparent); }
+.studio-theme-card .studio-theme-detail-btn[aria-expanded="true"] { opacity: 1; background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.studio-theme-params { display: grid; gap: 2px; }
+@media (max-width: 620px) {
+  .studio-theme-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.studio-theme-note { margin: 14px 2px 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.studio-param-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 10px; }
+.studio-param-name { color: var(--muted); font-size: 12px; }
+.studio-theme-foot { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 12px; }
+.studio-param-inline { display: inline-flex; align-items: center; gap: 10px; flex: none; }
+.studio-param-inline input[type="range"] { width: clamp(96px, 14vw, 168px); accent-color: var(--accent); }
+.studio-param-inline input[type="color"] { width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: transparent; cursor: pointer; }
+.studio-param-value { min-width: 42px; font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
 </style>

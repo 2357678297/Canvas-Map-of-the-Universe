@@ -17,6 +17,7 @@ export const CANVAS_LINK_ROLES = Object.freeze([
   { value: 'shot_script', label: '镜头脚本' },
   { value: 'reference_audio', label: '参考音频' },
   { value: 'product_info', label: '产品信息' },
+  { value: 'workflow_dependency', label: '任务依赖' },
   { value: 'edit_source', label: '编辑源图' },
   { value: 'result_source', label: '结果来源' },
   { value: 'result_output', label: '生成输出' },

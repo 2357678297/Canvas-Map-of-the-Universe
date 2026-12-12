@@ -301,10 +301,13 @@ test('image settings preserve native pixel size and send transparency only for s
     assert.ok(!catalog.find(model => model.id === 'desktop:basic-image').capabilities.controls.background.values.includes('transparent'));
     await req('/api/generate/image2', { _taskId: 'native-image-options', prompt: 'test', modelId: 'desktop:gpt-image', ratio: '3:2', resolution: '1K', quality: 'high', background: 'transparent' });
     await waitFor(req, '/api/generate/result/native-image-options', r => r.status === 'completed');
+    await req('/api/generate/image2', { _taskId: 'wide-image-options', prompt: 'test', modelId: 'desktop:basic-image', ratio: '16:9' });
+    await waitFor(req, '/api/generate/result/wide-image-options', r => r.status === 'completed');
     await req('/api/generate/image2', { _taskId: 'basic-image-options', prompt: 'test', modelId: 'desktop:basic-image', ratio: 'auto', background: 'transparent' });
     await waitFor(req, '/api/generate/result/basic-image-options', r => r.status === 'completed');
     assert.deepEqual(received, [
       { model: 'gpt-image-1', prompt: 'test', size: '1536x1024', n: 1, quality: 'high', background: 'transparent', output_format: 'png' },
+      { model: 'basic-image', prompt: 'test', size: '1536x864', n: 1 },
       { model: 'basic-image', prompt: 'test', size: 'auto', n: 1 },
     ]);
   } finally {
@@ -429,6 +432,84 @@ test('guest media storage stays local, can separate new images and videos, and c
   }
 });
 
+test('Responses 端点不可用时自动降级到 chat/completions，并保留真实状态码', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'walangx-agent-fallback-'));
+  let service;
+  const paths = [];
+  const provider = createServer(async (req, res) => {
+    for await (const _chunk of req) { /* 读空请求体 */ }
+    paths.push(req.url);
+    // 中转只实现了 chat/completions：/v1/responses 一律 400，并说明不支持。
+    if (req.url === '/v1/responses') {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: { message: 'unsupported endpoint /v1/responses' } }));
+    }
+    if (req.url === '/v1/chat/completions') {
+      return res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        .end('data: ' + JSON.stringify({ choices: [{ delta: { content: '降级后正常' }, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n');
+    }
+    res.writeHead(404, { 'Content-Type': 'application/json' }).end('{}');
+  });
+  provider.listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  try {
+    service = await openService(dataDir, new Set());
+    const req = service.request;
+    const baseUrl = 'http://127.0.0.1:' + provider.address().port + '/v1';
+    await req('/api/desktop/connections/fallback', {
+      baseUrl, protocol: 'openai',
+      models: [{ id: 'responses-agent', model: 'gpt-6.1-terra', adapter: 'responses', capabilities: ['agent', 'vision'] }],
+    }, 'PUT');
+    await req('/api/desktop/routes/agent', { candidates: [{ source: 'custom', modelId: 'responses-agent' }], default: { source: 'custom', modelId: 'responses-agent' } }, 'PUT');
+    const chat = await req('/api/chat', { messages: [{ role: 'user', content: '说中文' }], stream: false });
+    assert.equal(chat.content, '降级后正常');
+    assert.deepEqual(paths, ['/v1/responses', '/v1/chat/completions'], '应先试 Responses，再降级重试一次');
+  } finally {
+    await service?.close();
+    provider.closeAllConnections();
+    provider.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('认证失败时不降级，错误里带出上游状态码和说明', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'walangx-agent-status-'));
+  let service;
+  const paths = [];
+  const provider = createServer(async (req, res) => {
+    for await (const _chunk of req) { /* 读空请求体 */ }
+    paths.push(req.url);
+    res.writeHead(401, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'invalid api key' } }));
+  });
+  provider.listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  try {
+    service = await openService(dataDir, new Set());
+    const req = service.request;
+    const baseUrl = 'http://127.0.0.1:' + provider.address().port + '/v1';
+    await req('/api/desktop/connections/status', {
+      baseUrl, protocol: 'openai',
+      models: [{ id: 'responses-agent', model: 'gpt-6.1-terra', adapter: 'responses', capabilities: ['agent', 'vision'] }],
+    }, 'PUT');
+    await req('/api/desktop/routes/agent', { candidates: [{ source: 'custom', modelId: 'responses-agent' }], default: { source: 'custom', modelId: 'responses-agent' } }, 'PUT');
+    const response = await fetch(service.origin + '/api/chat', {
+      method: 'POST',
+      headers: { 'x-walangx-desktop-session': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }], stream: false }),
+    });
+    assert.equal(response.status, 502);
+    const payload = await response.json();
+    assert.match(payload.error, /HTTP 401/);
+    assert.match(payload.error, /invalid api key/);
+    assert.deepEqual(paths, ['/v1/responses'], '认证失败不应换协议重试');
+  } finally {
+    await service?.close();
+    provider.closeAllConnections();
+    provider.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
 test('desktop workspace persists local media, project chat and video work across restarts, including dot-prefixed folders', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), '.walangx-service-'));
   let service;
@@ -517,6 +598,20 @@ test('desktop workspace persists local media, project chat and video work across
     const chat = await req('/api/chat', { messages: [{ role: 'user', content: 'make an image' }], stream: false });
     assert.equal(chat.tasks[0].status, 'confirmation_required');
     assert.equal(chat.tasks[0].modelId, 'p');
+    const scenePrompt = '生成一张可口可乐放在背景是蓝天白云的白色水泥墙上的清朗场景上';
+    const beforeScene = paths.length;
+    const scene = await fetch(service.origin + '/api/chat', {
+      method: 'POST', headers: { 'x-walangx-desktop-session': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: scenePrompt }], modelId: 'desktop:a', assistantContext: { canvasWorkflow: true } }),
+    });
+    const events = (await scene.text()).split('\n\n').filter(line => line.startsWith('data: {')).map(line => JSON.parse(line.slice(6)));
+    const sceneTask = events.find(event => event._customApiTask)?._customApiTask;
+    assert.equal(sceneTask?.status, 'confirmation_required');
+    assert.equal(sceneTask?.kind, 'image');
+    assert.equal(sceneTask?.modelId, 'p');
+    assert.equal(sceneTask?.prompt, scenePrompt);
+    assert.deepEqual(events.filter(event => event._execution).map(event => [event._execution.id, event._execution.status]), [['imageModel', 'running'], ['imageModel', 'completed']]);
+    assert.equal(paths.length, beforeScene, '编排预览不调用文本或出图接口');
     const response = await fetch(service.origin + '/api/chat', { method: 'POST', headers: { 'x-walangx-desktop-session': token, 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] }) });
     assert.match(await response.text(), /本机对话正常.*\[DONE\]/s);
 

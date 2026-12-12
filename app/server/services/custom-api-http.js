@@ -52,6 +52,8 @@ export async function customApiRequest(urlValue, options = {}) {
 
 export function customApiUpstreamError(status, diagnostic = '') {
   if (/QuotaRound|quota conversion.*overflow/i.test(diagnostic)) return customApiError('上游额度换算溢出，请在自己的 API 服务调整额度或切换服务', 'CUSTOM_API_UPSTREAM_QUOTA_OVERFLOW', 502);
-  const message = status === 401 || status === 403 ? '上游认证失败，请检查 API Key 和访问权限' : status === 402 ? '上游余额不足，请在自己的 API 服务充值' : status === 404 ? '上游模型或请求接口不存在，请修改配置' : status === 429 ? '上游请求受限，请稍后重试' : '自定义服务请求失败，请检查模型和接口模板';
-  return customApiError(message, 'CUSTOM_API_UPSTREAM_' + status, 502);
+  const base = status === 401 || status === 403 ? '上游认证失败，请检查 API Key 和访问权限' : status === 402 ? '上游余额不足，请在自己的 API 服务充值' : status === 404 ? '上游模型或请求接口不存在，请修改配置' : status === 429 ? '上游请求受限，请稍后重试' : '自定义服务请求失败，请检查模型和接口模板';
+  // 带上真实状态码和上游的一句话说明，否则只剩通用提示，分不清是协议不兼容还是模型名不对。
+  const detail = String(diagnostic || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+  return customApiError(`${base}（HTTP ${status}${detail ? `：${detail}` : ''}）`, 'CUSTOM_API_UPSTREAM_' + status, 502);
 }

@@ -7,9 +7,17 @@
 .global-assistant .ga-panel .lalang-thread > .lc-row.cm--user { flex-direction: row; justify-content: flex-end; }
 .global-assistant .ga-panel .lalang-thread .cm--assistant .cm-b { width: 100%; }
 .global-assistant .ga-panel .lalang-thread .cm--user .cm-b { flex: 0 1 auto; width: auto; }
+.global-assistant .ga-panel:not(.ga-fullscreen) .lalang-thread .cm--user .cm-b {
+  --assistant-user-bubble-max: 70%;
+  max-width: var(--assistant-user-bubble-max);
+  overflow-wrap: anywhere;
+}
 .global-assistant .ga-panel .lalang-thread .lc-user { border: 0; background: color-mix(in srgb, var(--ui-muted) 12%, var(--ui-surface)); border-radius: 18px; padding: 10px 16px; font-size: 12px; }
 .global-assistant .ga-panel .deeix-assistant-message .cm-md { font-size: 13px; line-height: 1.75; color: var(--ui-text); }
 .global-assistant .ga-panel .deeix-assistant-message .cm-md-p { margin-bottom: 12px; }
+.global-assistant.light .ga-panel .custom-api-task {
+  --task-panel: color-mix(in srgb, var(--ui-text, #172033) 4%, #fff);
+}
 .global-assistant .ga-panel .cm-md-streaming > :last-child::after { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 5px; background: var(--ui-muted); vertical-align: baseline; animation: lalang-caret-pulse 1.2s ease-in-out infinite; }
 .global-assistant .ga-panel .cm-md-streaming > pre:last-child::after { display: none; }
 .global-assistant .ga-panel .deeix-composer-shell.agent-composer-shell { position: relative; min-height: 0; border: 1px solid color-mix(in srgb, var(--ui-muted) 22%, transparent) !important; border-radius: 24px !important; background: var(--ui-surface) !important; box-shadow: 0 1px 3px #00000008; padding: 12px 16px 10px !important; gap: 4px; }
@@ -176,6 +184,193 @@
   min-height:30px;
   padding:0 !important;
   overflow:visible;
+}
+.global-assistant .ga-panel .agent-composer-actions-row .agent-composer-footer.has-context-controls {
+  flex: 1 1 auto;
+}
+.agent-context-bar {
+  --context-ink: var(--ui-text, #eff0f2);
+  --context-surface: var(--ui-surface-raised, #2f3135);
+  --context-label: color-mix(in srgb, var(--context-ink) 76%, var(--context-surface));
+  --context-track: color-mix(in srgb, var(--context-ink) 50%, var(--context-surface));
+  --context-hover: color-mix(in srgb, var(--context-ink) 9%, transparent);
+  --context-focus: var(--ui-focus, var(--context-ink));
+  min-width: 0;
+  color: var(--context-label);
+  font-size: var(--ui-font-small, 12px);
+  line-height: 1.25;
+}
+[data-theme="light"] .agent-context-bar {
+  --context-ink: var(--ui-text, #27292e);
+  --context-surface: var(--ui-surface-raised, #fafbfc);
+}
+.agent-context-length {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.agent-context-length strong {
+  min-inline-size: 4ch;
+  color: var(--context-ink);
+  font-weight: 650;
+}
+.agent-context-length .cselect-chevron {
+  width: 6px;
+  height: 6px;
+  margin-inline: 2px;
+}
+.agent-context-bar:has(:popover-open) .agent-context-length {
+  background: var(--context-hover);
+}
+.agent-context-bar:has(:popover-open) .cselect-chevron {
+  transform: translateY(2px) rotate(225deg);
+}
+.agent-context-length:hover,
+.agent-context-option:hover,
+.agent-context-switch:hover,
+.agent-context-threshold:not(.is-disabled):hover {
+  background: var(--context-hover);
+}
+.agent-context-length:focus-visible,
+.agent-context-menu label:has(input:focus-visible) {
+  outline: 2px solid var(--context-focus);
+  outline-offset: -2px;
+}
+.agent-context-menu {
+  /* The popover's invoker is its implicit anchor. */
+  position: fixed;
+  inset: auto;
+  position-area: block-start span-inline-end;
+  position-try-fallbacks: flip-block;
+  justify-self: start;
+  width: min(208px, calc(100vw - 24px));
+  max-height: min(260px, calc(100dvh - 24px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--context-ink) 15%, transparent);
+  border-radius: 16px;
+  background: var(--context-surface);
+  color: var(--context-ink);
+  box-shadow: 0 8px 24px rgb(0 0 0 / .2);
+  font: inherit;
+}
+.agent-context-menu:popover-open {
+  display: grid;
+  gap: 4px;
+}
+.agent-context-options {
+  display: grid;
+}
+.agent-context-option,
+.agent-context-switch,
+.agent-context-threshold {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.agent-context-option,
+.agent-context-switch {
+  grid-template-columns: 1fr auto;
+}
+.agent-context-option {
+  position: relative;
+  font-weight: 650;
+}
+.agent-context-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.agent-context-switch input {
+  appearance: none;
+  display: grid;
+  align-items: center;
+  flex: none;
+  width: 22px;
+  height: 13px;
+  margin: 0;
+  padding: 0 2px;
+  border: 1px solid var(--context-track);
+  border-radius: 999px;
+  background: transparent;
+  cursor: inherit;
+}
+.agent-context-switch input::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--context-label);
+}
+.agent-context-switch input:checked {
+  border-color: var(--context-label);
+  background: var(--context-label);
+}
+.agent-context-switch input:checked::before {
+  justify-self: end;
+  background: var(--context-surface);
+}
+.agent-context-threshold {
+  grid-template-columns: auto minmax(24px, 1fr) 3ch;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.agent-context-threshold input {
+  appearance: none;
+  min-width: 0;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: inherit;
+}
+.agent-context-threshold input::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--context-label) var(--context-threshold-fill), var(--context-track) var(--context-threshold-fill));
+}
+.agent-context-threshold input::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: var(--context-ink);
+}
+.agent-context-threshold > span {
+  min-width: 3ch;
+}
+.agent-context-threshold.is-disabled {
+  opacity: .55;
+  cursor: default;
+}
+@media (forced-colors: active) {
+  .agent-context-switch input,
+  .agent-context-threshold input {
+    appearance: auto;
+  }
+  .agent-context-switch input::before {
+    content: none;
+  }
 }
 .global-assistant .ga-panel .agent-composer-actions-row .deeix-composer-actions__submit {
   order:var(--composer-submit-order,3);

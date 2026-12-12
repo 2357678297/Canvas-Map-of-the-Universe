@@ -5,7 +5,8 @@ import { buildCustomMediaRequest, limitedResponse, parseCustomMediaResult } from
 import { normalizeEditMask } from '../../server/utils/ai-edit-mask.js';
 import { buildEditSelectionMaskForSource, normalizeEditSelection, EDIT_SELECTION_CONTRACT } from '../../server/utils/edit-selection.js';
 import { joinCustomApiUrl } from '../../shared/user-custom-api.js';
-import { OPENAI_FIXED_IMAGE_SIZES, supportsDesktopGptImageControls } from '../../shared/image-size-presets.js';
+import { IMAGE_RATIO_CHOICES, OPENAI_FIXED_IMAGE_SIZES, imageSizeForRatio, supportsDesktopGptImageControls } from '../../shared/image-size-presets.js';
+import { resolveImageOutputFields, withPromptHints } from '../../shared/image-output-fields.js';
 import { LOOPBACK } from './models.js';
 import { dataMedia, mediaId } from './assets.js';
 import { downloadRemoteMedia, resolveRemoteMediaUrl } from './media-proxy.js';
@@ -16,6 +17,8 @@ import { desktopError } from './store.js';
 import { isExtraVideoAdapter, runExtraVideo, videoReferences, videoResultAuthScheme, videoTaskId } from './video-adapters.js';
 
 const remoteError = () => desktopError('上游请求失败，请检查服务地址及网络', 'DESKTOP_UPSTREAM_CONNECTION', 502);
+// 认证、余额、限流类错误换协议也没用，其余状态都值得往 chat/completions 试一次。
+const RESPONSES_NO_RETRY = new Set([401, 402, 403, 429]);
 const isData = value => /^data:/i.test(String(value || ''));
 const signalWithTimeout = (signal, timeout) => signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
 
@@ -122,14 +125,27 @@ export function createUpstream({ assets, credentials, store }) {
 
   async function agentBuiltin(selection, messages, { signal, onEvent, tools = [] } = {}) {
     const config = modelConfig(selection);
-    const request = buildCustomAgentRequest(config, await getKey(selection), messages, { tools, messagesMaxTokens: 16_384 });
-    if (!tools.length) delete request.body.tools;
-    for (const header of ['Authorization', 'x-api-key', 'x-goog-api-key']) {
-      if (['', 'Bearer '].includes(request.headers[header])) delete request.headers[header];
+    const key = await getKey(selection);
+    const build = endpointMode => {
+      const request = buildCustomAgentRequest({ ...config, agent: { ...config.agent, endpointMode } }, key, messages, { tools, messagesMaxTokens: 16_384 });
+      if (!tools.length) delete request.body.tools;
+      for (const header of ['Authorization', 'x-api-key', 'x-goog-api-key']) {
+        if (['', 'Bearer '].includes(request.headers[header])) delete request.headers[header];
+      }
+      return request;
+    };
+    const send = async endpointMode => {
+      const request = build(endpointMode);
+      const response = await requestFor(selection, request.url, { method: 'POST', headers: request.headers, body: JSON.stringify(request.body), signal });
+      return { response, collector: createCustomAgentCollector(config.protocol, endpointMode, onEvent) };
+    };
+    let attempt = await send(config.agent.endpointMode);
+    // 不少中转只实现了 /v1/chat/completions：Responses 端点报错时按同一模型自动降级重试一次。
+    if (!attempt.response.ok && config.agent.endpointMode === 'responses' && !RESPONSES_NO_RETRY.has(attempt.response.status)) {
+      try { await attempt.response.body?.cancel?.() } catch { /* 丢弃失败响应体 */ }
+      attempt = await send('chat_completions');
     }
-    const response = await requestFor(selection, request.url, { method: 'POST', headers: request.headers, body: JSON.stringify(request.body), signal });
-    const collector = createCustomAgentCollector(config.protocol, config.agent.endpointMode, onEvent);
-    const result = await readCustomAgentResponse(response, collector, signal);
+    const result = await readCustomAgentResponse(attempt.response, attempt.collector, signal);
     if (!result.content && !result.toolCalls.length) throw desktopError('上游未返回回复', 'DESKTOP_AGENT_EMPTY', 502);
     return result;
   }
@@ -225,16 +241,19 @@ export function createUpstream({ assets, credentials, store }) {
       return { status: 'processing', upstreamTaskId: payload.name, urls: [] };
     }
     if (model.adapter === 'openai-images') {
-      const size = parameters.ratio === 'auto' ? 'auto' : OPENAI_FIXED_IMAGE_SIZES[parameters.ratio];
+      const size = imageSizeForRatio(parameters.ratio);
       if (!size || parameters.resolution !== '1K') throw desktopError('OpenAI Images 模板支持 1K 及 1:1、3:2、2:3 或自动比例');
       const multipart = imageUrls.length > 0;
       const url = joinCustomApiUrl(config.baseUrl, multipart ? config.image.editPath : config.image.generationPath);
       const headers = key ? { Authorization: `Bearer ${key}` } : {};
-      const fields = { model: model.model, prompt, size, n: parameters.count, ...(parameters.quality ? { quality: parameters.quality } : {}) };
+      // 透明背景与 SVG 按协议落到不同字段：OpenAI 走 background / output_format。
+      const output = resolveImageOutputFields('openai-images', { background: parameters.background, acceptSvg: parameters.acceptSvg === true });
+      const fields = { model: model.model, prompt: withPromptHints(prompt, output.promptHints), size, n: parameters.count, ...(parameters.quality ? { quality: parameters.quality } : {}) };
       if (supportsDesktopGptImageControls(model) && ['opaque', 'transparent'].includes(parameters.background)) {
         fields.background = parameters.background;
         if (parameters.background === 'transparent') fields.output_format = 'png';
       }
+      if (parameters.acceptSvg === true) fields.output_format = 'png';
       let body;
       if (multipart) {
         body = new FormData();

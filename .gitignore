@@ -6,6 +6,12 @@ app/server/data/*
 !app/server/data/prompt-library.json
 app/logs/
 .codex-work/
+.prompt-card-work/
+.shots/
+.release-mirror/
+.release-out/
+app/desktop/web-sync-final-dist/
+app/desktop/web-sync-qa-dist/
 .tmp/
 .env*
 *.log

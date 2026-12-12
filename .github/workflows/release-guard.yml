@@ -1,0 +1,29 @@
+name: release-guard
+
+# 独立守卫：版本号进了一位，就必须有对应的 GitHub Release。
+# 它不依赖发布器，也不看本地状态，只比对仓库里的版本号、标签和 Release 资产。
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: 校验版本与发布一致
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: node app/desktop/scripts/release-guard.mjs
