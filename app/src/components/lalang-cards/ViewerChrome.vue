@@ -15,8 +15,17 @@
       </div>
       <div class="lc-viewer-actions" role="group" aria-label="操作">
         <button v-if="chatSource" type="button" :class="{ on: selectMode }" @click="$emit('toggle-select')">{{ selectMode ? '退出框选' : '框选工具' }}</button>
+        <button v-if="svgLayers" type="button" :aria-expanded="svgLayers.open" @click="$emit('toggle-layers')">SVG 图层</button>
         <button v-if="localFolder" type="button" :disabled="folderOpening" @click="$emit('open-folder')">打开本地保存目录</button>
         <button v-else type="button" @click="$emit('download')">下载原图</button>
+      </div>
+      <div v-if="svgLayers?.open" class="lc-viewer-layers" @wheel.stop>
+        <select v-if="svgLayers.labels.length" aria-label="查看 SVG 图层" :value="svgLayers.index" @change="$emit('set-layer', Number($event.target.value))">
+          <option :value="-1">合成预览</option>
+          <option v-for="(label, index) in svgLayers.labels" :key="index" :value="index">{{ label }}</option>
+        </select>
+        <span v-else-if="svgLayers.loading" role="status">正在读取图层</span>
+        <span v-else-if="svgLayers.error" role="alert">{{ svgLayers.error }}</span>
       </div>
       <p v-if="localFolder && folderError" class="lc-viewer-error" role="alert">{{ folderError }}</p>
     </div>
@@ -35,8 +44,9 @@ export default {
     localFolder: { type: Boolean, default: false },
     folderOpening: { type: Boolean, default: false },
     folderError: { type: String, default: '' },
+    svgLayers: { type: Object, default: null },
   },
-  emits: ['update:prompt', 'clear', 'fill', 'step-zoom', 'set-zoom', 'toggle-select', 'open-folder', 'download'],
+  emits: ['update:prompt', 'clear', 'fill', 'step-zoom', 'set-zoom', 'toggle-select', 'open-folder', 'download', 'toggle-layers', 'set-layer'],
   data() {
     return { presets: [10, 25, 50, 75, 100, 150, 200] }
   },
@@ -56,7 +66,9 @@ export default {
 .lc-viewer-bar button.on{background:rgba(255,255,255,.15);border-color:rgba(255,255,255,.4);color:#fff}
 .lc-viewer-zooms{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));align-items:center;gap:4px;width:100%;min-width:0}
 .lc-viewer-zooms span{min-width:0;color:rgba(255,255,255,.65);font-size:12px;font-variant-numeric:tabular-nums;text-align:center;white-space:nowrap}
-.lc-viewer-actions{display:flex;align-items:center;justify-content:center;gap:6px}
+.lc-viewer-actions{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px}
+.lc-viewer-layers{max-width:100%;color:#fff;font-size:12px}
+.lc-viewer-layers select{width:min(272px,100%);min-height:34px;background:#27282a;color:#fff;color-scheme:dark;border:1px solid #777;border-radius:6px;padding:0 8px;font:inherit}
 .lc-viewer-actions button{padding:0 14px}
 .lc-viewer-actions button:disabled{opacity:.65;cursor:wait}
 .lc-viewer-error{margin:0;color:#fff;font-size:12px;line-height:1.5;text-align:center;overflow-wrap:anywhere}

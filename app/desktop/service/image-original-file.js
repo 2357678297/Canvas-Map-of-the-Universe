@@ -3,11 +3,8 @@ import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { formatFromBytes } from './media-proxy.js';
 import { desktopError, MAX_IMAGE_BYTES } from './store.js';
-
-const extensions = new Map([
-  ['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'], ['image/gif', 'gif'],
-  ['image/avif', 'avif'], ['image/bmp', 'bmp'], ['image/heic', 'heic'], ['image/heif', 'heif'],
-]);
+import { resultFormat } from '../../shared/canvas-result-preferences.js';
+import { validateSvg } from './svg-result.js';
 
 function imageStem(asset) {
   const name = String(asset.name || '').split(/[\\/]/).at(-1).replace(/\.[a-z\d]+$/i, '');
@@ -21,10 +18,11 @@ export async function saveVisibleOriginal(asset, original, picturesDir) {
     throw desktopError('本机原图已损坏或不可用。', 'DESKTOP_ASSET_MISSING', 404);
   }
   const bytes = await readFile(original.path);
-  const ext = extensions.get(formatFromBytes(bytes));
+  const ext = resultFormat(formatFromBytes(bytes))?.id;
   if (!ext || createHash('sha256').update(bytes).digest('hex') !== asset.sha256) {
     throw desktopError('本机原图的内容校验失败。', 'DESKTOP_ASSET_TYPE');
   }
+  if (ext === 'svg') validateSvg(bytes, { layered: asset.svgInfo?.layered === true });
 
   const parent = asset.storageKey ? original.root : picturesDir;
   if (typeof parent !== 'string' || !isAbsolute(parent)) throw desktopError('找不到图片目录。');

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import sharp from 'sharp';
@@ -35,7 +35,7 @@ const platform = { status: async () => ({ connected: false }) };
 const scriptId = 'script_images_test';
 const savedEntry = builtInCallTemplates[0];
 
-async function setup(t) {
+async function setup(t, handleResponse) {
   const dirs = [];
   const instances = [];
   const calls = [];
@@ -44,8 +44,9 @@ async function setup(t) {
     for await (const part of req) parts.push(part);
     const raw = Buffer.concat(parts).toString();
     const multipart = String(req.headers['content-type']).startsWith('multipart/');
-    const body = raw && !multipart ? JSON.parse(raw) : {};
+    const body = multipart ? Object.fromEntries(await new Response(Buffer.concat(parts), { headers: { 'Content-Type': req.headers['content-type'] } }).formData()) : raw ? JSON.parse(raw) : {};
     calls.push({ url: req.url, authorization: req.headers.authorization, googleKey: req.headers['x-goog-api-key'], body });
+    if (handleResponse?.(res, req)) return;
     if (req.url === '/v1/audio/speech' || req.url === '/sample.wav') {
       res.setHeader('content-type', 'audio/x-wav');
       return res.end(sample);
@@ -197,6 +198,232 @@ test('transparent backgrounds follow the image model and adapter, and switch off
     await generate(`normal-${id}`, id, { background: 'auto' });
     assert.doesNotMatch(JSON.stringify(calls.at(-1).body), /transparent|透明背景|output_format/i);
   }
+});
+
+test('Gemini 4K waits for the full image and distinguishes timeouts from interrupted transfers without retrying', async t => {
+  let scenario = 'normal';
+  let deadline;
+  const { calls, saveModels, generate, request } = await setup(t, res => {
+    if (scenario === 'normal') return false;
+    if (scenario !== 'waiting') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('{"candidates":[');
+    }
+    const current = deadline;
+    const action = scenario;
+    setTimeout(() => {
+      if (action === 'reset') res.destroy();
+      else current.abort(new DOMException('time limit', 'TimeoutError'));
+    }, 40);
+    return true;
+  });
+  await saveModels([{ id: 'slow', model: 'nano-banana-3', adapter: 'gemini-image' }]);
+  const nativeTimeout = AbortSignal.timeout.bind(AbortSignal);
+  const limits = [];
+  t.mock.method(AbortSignal, 'timeout', ms => {
+    if (![180_000, 360_000, 485_000].includes(ms)) return nativeTimeout(ms);
+    limits.push(ms);
+    deadline = new AbortController();
+    return deadline.signal;
+  });
+  await generate('normal-gemini', 'slow', { resolution: '1K' });
+  assert.deepEqual(limits, [360_000]);
+  const { canvasResults } = await request('/api/desktop/settings');
+  await request('/api/desktop/settings/canvas-results', { ...canvasResults, timeoutSeconds: 485 }, 'PUT');
+  const params = { resolution: '4K', ratio: 'auto', referenceImages: [image], background: 'transparent', acceptSvg: true };
+  for (scenario of ['waiting', 'streaming', 'reset']) {
+    const id = `gemini-${scenario}`;
+    const result = await generate(id, 'slow', params, 'failed');
+    assert.equal(limits.at(-1), 485_000);
+    const expected = { waiting: /等待渠道响应超时.*485 秒/, streaming: /接收图片超时.*485 秒/, reset: /传输中断/ };
+    assert.match(result.error, expected[scenario]);
+    assert.doesNotMatch(result.error, /检查模型和参数/);
+    const { task } = await request(`/api/desktop/tasks/${id}`);
+    assert.equal(task.error.code, scenario === 'reset' ? 'DESKTOP_IMAGE_INTERRUPTED' : 'DESKTOP_IMAGE_TIMEOUT');
+  }
+  scenario = 'normal';
+  const result = await generate('gemini-after-timeout', 'slow', params);
+  assert.equal(result.data[0].mime, 'image/png');
+  assert.equal(calls.length, 5);
+  assert.deepEqual(limits, [360_000, 485_000, 485_000, 485_000, 485_000]);
+  assert.deepEqual(calls.at(-1).body.generationConfig.imageConfig, { imageSize: '4K', task: 'SVG_LAYERING' });
+  assert.match(result.data[0].resultNotice, /未返回分层 SVG/);
+});
+
+test('canvas result preferences persist and apply to real SVG and GIF bytes, not the file name', async t => {
+  let reply;
+  const { service, dir, start, request, generate, saveModels, calls } = await setup(t, res => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify(reply));
+    return true;
+  });
+  const settings = '/api/desktop/settings';
+  const set = (body, status = 200) => request(`${settings}/canvas-results`, body, 'PUT', status);
+  const defaults = (await request(settings)).canvasResults;
+  assert.equal(defaults.timeoutSeconds, 360);
+  assert.equal(defaults.transport, 'auto');
+  assert.equal(defaults.autoExpandSvgLayers, false);
+  await set({ ...defaults, transport: 'text' }, 400);
+  for (const bad of [null, 0, 'true']) await set({ ...defaults, autoExpandSvgLayers: bad }, 400);
+  assert.ok(defaults.formats.includes('gif') && defaults.formats.includes('svg'));
+  for (const bad of [0, 3601, -1, 1.1, null, '120']) await set({ ...defaults, timeoutSeconds: bad }, 400);
+  for (const formats of [[], ['none'], ['png','text']]) await set({ ...defaults, formats }, 400);
+  assert.deepEqual((await request(settings)).canvasResults, defaults);
+  await saveModels([{ id: 'vector', model: 'nano-banana-3', adapter: 'gemini-image' }]);
+  const config = { formats: ['svg'], timeoutSeconds: 485, autoExpandSvgLayers: true };
+  await set(config);
+  assert.equal((await set({ formats: ['svg'], timeoutSeconds: 485 })).canvasResults.autoExpandSvgLayers, true);
+  const jpeg = (await sharp(png).jpeg().toBuffer()).toString('base64');
+  const source = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="32"><defs><filter id="print"><feImage href="data:image/jpeg;base64,${jpeg}" result="texture"/><feBlend in="SourceGraphic" in2="texture" mode="multiply"/></filter></defs><g transform="translate(1 0)"><g id="底层"><image width="40" height="32" href="${image}"/></g><g id="图案" filter="url(#print)"><path fill="red" d="M0 0h20v10H0Z"/></g></g></svg>`;
+  const gemini = parts => ({ candidates: [{ content: { parts } }] });
+  const raster = { inlineData: { data: base64, mimeType: 'image/png' } };
+  reply = gemini([{ thought: true, ...raster }, raster, { inline_data: { mime_type: 'image/svg+xml', data: Buffer.from(source).toString('base64') } }]);
+  const result = await generate('mixed', 'vector', { background: 'transparent' });
+  assert.match(calls.at(-1).body.contents[0].parts[0].text, /SVG/);
+  assert.match(calls.at(-1).body.contents[0].parts[0].text, /镂空/);
+  assert.deepEqual(calls.at(-1).body.generationConfig, {
+    responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: '1:1', imageSize: '1K', task: 'SVG_LAYERING' },
+    thinkingConfig: { thinkingLevel: 'HIGH' },
+  });
+  assert.equal(result.data.length, 1);
+  const vector = result.data[0];
+  assert.equal(vector.mime, 'image/svg+xml');
+  assert.equal(vector.previewMime, 'image/png');
+  assert.equal(vector.previewUrl, vector.url + '/preview');
+  assert.deepEqual(vector.svgInfo, { layered: true, layerCount: 2, embeddedImages: 2 });
+  const headers = { 'x-walangx-desktop-session': token };
+  const preview = await fetch(service.origin + vector.previewUrl, { headers });
+  assert.equal(preview.headers.get('Content-Type'), 'image/png');
+  assert.deepEqual(Buffer.from(await preview.arrayBuffer()), png);
+  assert.equal((await request(vector.url + '/preview-format')).mime, 'image/png');
+  assert.deepEqual((await request(vector.url + '/svg-layers')).layers, ['底层', '图案']);
+  const layer = await fetch(service.origin + vector.url + '/svg-layers/1', { headers });
+  assert.equal(layer.headers.get('Content-Type')?.split(';', 1)[0], 'image/svg+xml');
+  const layerText = await layer.text();
+  assert.match(layerText, /translate\(1 0\).*id="图案"/);
+  assert.doesNotMatch(layerText, /<image/);
+  const path = await service.storage.prepareImageFile(vector.id, join(dir, 'pictures'));
+  assert.match(path, /\.svg$/);
+  assert.equal(await readFile(path, 'utf8'), source);
+  const { image: info } = await request(vector.url + '/info');
+  assert.equal(info.width, 40);
+  assert.equal(info.mime, 'image/svg+xml');
+  reply = gemini([raster]);
+  const excluded = await generate('excluded', 'vector', {}, 'failed');
+  assert.match(excluded.error, /PNG.*资产库/);
+  assert.equal((await request('/api/canvas/images/mine')).items.some(item => item.id === 'excluded-output-1'), true);
+  reply = gemini([{ text: source.replace('<g ', '<g onload="test" ') }]);
+  assert.match((await generate('bad-svg', 'vector', {}, 'failed')).error, /静态矢量图/);
+  reply = gemini([{ text: source.replace(image, 'https://fixture.invalid/plate.png') }]);
+  assert.match((await generate('external-svg', 'vector', {}, 'failed')).error, /外链/);
+  const frames = Buffer.from([255,0,0,0,0,255]);
+  const gif = await sharp(frames, { raw: { width: 1, height: 2, channels: 3, pageHeight: 1 } }).gif({ delay: [150,150], loop: 0 }).toBuffer();
+  reply = { data: [{ b64_json: gif.toString('base64') }] };
+  const next = { formats: ['gif'], timeoutSeconds: 125, transport: 'base64', autoExpandSvgLayers: true };
+  await set(next);
+  const movie = (await generate('animated', 'vector', { acceptSvg: true })).data[0];
+  assert.doesNotMatch(calls.at(-1).body.contents[0].parts[0].text, /SVG/);
+  assert.equal(movie.mime, 'image/gif');
+  const gifPath = await service.storage.prepareImageFile(movie.id, join(dir, 'pictures'));
+  assert.match(gifPath, /\.gif$/);
+  assert.deepEqual(await readFile(gifPath), gif);
+  assert.equal((await sharp(gifPath).metadata()).pages, 2);
+  await service.close();
+  const reopened = await start(dir);
+  assert.deepEqual((await reopened.request(settings)).canvasResults, next);
+  assert.deepEqual((await reopened.request(`${settings}/canvas-results`, defaults, 'PUT')).canvasResults, defaults);
+  assert.equal(calls.length, 5);
+});
+
+test('canvas transport chooses one representation per result and falls back without regenerating', async t => {
+  const linked = await sharp(png).webp().toBuffer();
+  let variant = 'both';
+  const { calls, saveModels, generate, request, baseUrl } = await setup(t, (res, req) => {
+    if (req.url === '/generated.webp') {
+      res.writeHead(200, { 'Content-Type': 'image/webp' });
+      res.end(linked);
+      return true;
+    }
+    const url = baseUrl + '/generated.webp';
+    const fields = variant === 'url' ? { url } : variant === 'base64' ? { base64 } : { url, b64_json: base64 };
+    const reply = req.url.includes('generateContent')
+      ? { candidates: [{ content: { parts: [{ inlineData: { data: base64, mimeType: 'image/png' }, fileData: { fileUri: url } }] } }] }
+      : { data: [fields] };
+    res.end(JSON.stringify(reply));
+    return true;
+  });
+  await saveModels([{ id: 'wire', model: 'gpt-image-2.5-c', adapter: 'openai-images' }, { id: 'gem', model: 'nano-banana-3', adapter: 'gemini-image' }]);
+  const { canvasResults } = await request('/api/desktop/settings');
+  const set = transport => request('/api/desktop/settings/canvas-results', { ...canvasResults, transport }, 'PUT');
+  const posts = () => calls.filter(row => row.url !== '/generated.webp');
+  await set('base64');
+  assert.equal((await generate('wire-b64', 'wire')).data[0].mime, 'image/png');
+  assert.equal(posts().at(-1).body.response_format, 'b64_json');
+  assert.equal((await generate('gem-b64', 'gem')).data[0].mime, 'image/png');
+  assert.equal(posts().at(-1).body.response_format, undefined);
+  assert.equal(calls.length, 2);
+  await set('url');
+  assert.equal((await generate('wire-url', 'wire', { referenceImages: [image] })).data[0].mime, 'image/webp');
+  assert.equal(posts().at(-1).body.response_format, 'url');
+  assert.equal((await generate('gem-url', 'gem')).data[0].mime, 'image/webp');
+  variant = 'base64';
+  assert.equal((await generate('wire-url-only-base64', 'wire')).data[0].mime, 'image/png');
+  await set('base64');
+  variant = 'url';
+  assert.equal((await generate('wire-base64-only-url', 'wire')).data[0].mime, 'image/webp');
+  await set('auto');
+  assert.equal((await generate('wire-auto', 'wire')).data[0].mime, 'image/webp');
+  assert.equal(posts().at(-1).body.response_format, undefined);
+  assert.equal(posts().length, 7);
+  assert.equal(calls.length, 11);
+});
+
+test('a running image keeps its timeout and formats; the next call uses the saved seconds', async t => {
+  const pending = Promise.withResolvers();
+  const { request, saveModels, generate, calls } = await setup(t, res => {
+    pending.resolve(res);
+    return true;
+  });
+  await saveModels([{ id: 'images', model: 'gpt-image-2.5-c', adapter: 'openai-images' }]);
+  const set = (formats, timeoutSeconds) => request('/api/desktop/settings/canvas-results', { formats, timeoutSeconds }, 'PUT');
+  await set(['png'], 120);
+  const running = generate('before-settings', 'images');
+  const res = await pending.promise;
+  await set(['gif'], 1);
+  res.end(JSON.stringify({ data: [{ b64_json: base64 }] }));
+  assert.equal((await running).data[0].mime, 'image/png');
+  const start = performance.now();
+  const timed = await generate('after-settings', 'images', {}, 'failed');
+  assert.match(timed.error, /超时（1 秒）/);
+  assert.ok(performance.now() - start >= 900);
+  assert.equal(calls.length, 2);
+});
+
+test('Gemini 4K preserves user cancellation and provider rate limits', async t => {
+  const started = Promise.withResolvers();
+  const closed = Promise.withResolvers();
+  const { calls, saveModels, generate, request } = await setup(t, res => {
+    if (calls.length === 1) {
+      res.once('close', closed.resolve);
+      started.resolve();
+    } else {
+      res.writeHead(429, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'busy' } }));
+    }
+    return true;
+  });
+  await saveModels([{ id: 'cancel-test', model: 'nano-banana-3', adapter: 'gemini-image' }]);
+  const params = { resolution: '4K', referenceImages: [image] };
+  const wait = promise => Promise.race([promise, once(AbortSignal.timeout(3000), 'abort').then(() => assert.fail('Provider did not change state'))]);
+  const taskPath = '/api/desktop/tasks/stop-gemini';
+  await request('/api/generate/image2', { ...params, modelId: 'desktop:cancel-test', prompt: 'test', _taskId: 'stop-gemini' });
+  await wait(started.promise);
+  await request(`${taskPath}/cancel`, {});
+  await wait(closed.promise);
+  assert.equal((await request(taskPath)).task.status, 'cancelled');
+  const limited = await generate('limited-gemini', 'cancel-test', params, 'failed');
+  assert.match(limited.error, /HTTP 429/);
+  assert.equal(calls.length, 2);
 });
 
 test('call script clones persist and execute with the chosen channel; backups remap references and never copy its key by default', async t => {

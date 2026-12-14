@@ -1,6 +1,6 @@
 import { joinCustomApiUrl } from '../../shared/user-custom-api.js';
 import { desktopGptImageProfile, STANDARD_IMAGE_QUALITIES } from '../../shared/image-size-presets.js';
-import { limitedResponse, parseCustomMediaResult } from '../../server/services/custom-api-media.js';
+import { imageReturnSource, limitedResponse, parseCustomMediaResult } from '../../server/services/custom-api-media.js';
 import { runCallScript } from './call-script-runtime.js';
 import { desktopError } from './store.js';
 
@@ -42,10 +42,10 @@ function recordMediaUrls(value, received, depth = 0) {
   if (value && typeof value === 'object') for (const item of Object.values(value)) recordMediaUrls(item, received, depth + 1);
 }
 
-export function invokeModelScript(selection, params, { request, getKey, native, signal, received }) {
+export function invokeModelScript(selection, params, { request, getKey, native, signal, received, timeout }) {
   const { model, connection, callScript } = selection;
   return runCallScript(callScript.code, { model: model.model, prompt: '', images: [], options: {}, ...params }, {
-    signal,
+    signal, timeout,
     runBuiltin: native,
     async request(input, requestSignal) {
       if (!input || typeof input !== 'object' || Array.isArray(input) || !Object.keys(input).every(key => ['method', 'path', 'body'].includes(key))) {
@@ -83,19 +83,21 @@ export function scriptOptions(input, base, kind, model) {
       || (quality && !qualities.includes(quality)) || (background && !['auto', 'opaque', 'transparent'].includes(background))) {
     throw invalid('脚本提供的生成参数无效。');
   }
-  return { ratio, resolution, duration, count, quality, background, ...(kind === 'video' && typeof generateAudio === 'boolean' ? { generateAudio } : {}) };
+  return { ratio, resolution, duration, count, quality, background,
+    ...(kind === 'image' && base.acceptSvg ? { acceptSvg: true } : {}),
+    ...(kind === 'video' && typeof generateAudio === 'boolean' ? { generateAudio } : {}) };
 }
 
-function outputUrls(value) {
+function outputUrls(value, transport) {
   if (typeof value === 'string') return [value];
   if (!Array.isArray(value)) return [];
   if (value.length > 4) throw failed('调用脚本每次最多返回 4 个结果。');
-  const urls = value.map(item => typeof item === 'string' ? item : item?.url || (typeof item?.b64_json === 'string' && `data:image/png;base64,${item.b64_json}`));
+  const urls = value.map(item => imageReturnSource(item, transport));
   if (urls.some(url => typeof url !== 'string' || !url.trim())) throw failed('调用脚本返回了无效的素材。');
   return urls;
 }
 
-export function scriptMediaResult(result, kind, nativeResult, selection, received) {
+export function scriptMediaResult(result, kind, nativeResult, selection, received, transport) {
   const nativeUrls = nativeResult?.urls || [];
   const { baseUrl } = selection.connection;
   const origin = new URL(baseUrl).origin;
@@ -112,9 +114,9 @@ export function scriptMediaResult(result, kind, nativeResult, selection, receive
     return { status: 'completed', urls, authorize: nativeResult?.authorize === true && urls.every(url => nativeUrls.includes(url)) };
   }
   if (kind === 'image') {
-    const urls = outputUrls(result?.urls ?? result ?? []);
+    const urls = outputUrls(result?.urls ?? result ?? [], transport);
     if (urls.length) return completed(urls);
-    if (result && typeof result === 'object' && !Array.isArray(result)) return completed(parseCustomMediaResult(result, 'image').urls);
+    if (result && typeof result === 'object' && !Array.isArray(result)) return completed(parseCustomMediaResult(result, 'image', { svg: true, transport }).urls);
     throw failed('调用脚本没有返回图片。');
   }
   const urls = outputUrls(result?.urls ?? (typeof result === 'string' || Array.isArray(result) ? result : []));

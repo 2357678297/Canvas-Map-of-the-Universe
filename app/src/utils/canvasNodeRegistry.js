@@ -5,6 +5,7 @@ const CORE_NODE_DEFINITIONS = [
   { type: 'info', title: '产品信息', description: '任意文本，可连接输出', icon: 'info', accept: '' },
   { type: 'prompt', title: '文本提示词', description: '控制图片或视频生成任务', icon: 'sparkles', accept: '' },
   { type: 'canvas-import-tool', title: '图片拆解', description: '上传 / 媒体 / 网页素材拆解', icon: 'layout', accept: '' },
+  { type: 'directorStage', title: '导演台', description: '3D 场景、运镜与分镜预演', icon: 'director', accept: '' },
   { type: 'frame', title: '画板', description: '整理一组节点', icon: 'frame', accept: '' },
 ]
 

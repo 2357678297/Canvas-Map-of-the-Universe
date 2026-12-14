@@ -64,13 +64,10 @@ export function openMediaFolders(dataDir, store) {
     if (!validStorageKind(kind)) throw storageError('未知的储存类别。', 'DESKTOP_STORAGE_KIND');
     return checkDirectory(pathFor(activeKey(kind)));
   }
-  function summary(items) {
+  function summary(totals) {
     const media = {};
     for (const kind of ['image', 'video']) {
-      const rows = items.filter(row => row.kind === kind || (!row.kind && row.mime?.startsWith(`${kind}/`)));
-      // Disk estimate for saved originals: the same bytes in a single folder are stored once.
-      const unique = new Map(rows.map(row => [`${row.storageKey || ''}:${row.sha256}`, Number(row.size) || 0]));
-      media[kind] = { ...mediaFolder(kind), count: rows.length, bytes: [...unique.values()].reduce((total, size) => total + size, 0) };
+      media[kind] = { ...mediaFolder(kind), ...(totals[kind] || { count: 0, bytes: 0 }) };
     }
     return {
       local: { path: local, count: media.image.count + media.video.count, bytes: media.image.bytes + media.video.bytes },

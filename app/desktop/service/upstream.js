@@ -6,7 +6,8 @@ import { normalizeEditMask } from '../../server/utils/ai-edit-mask.js';
 import { buildEditSelectionMaskForSource, normalizeEditSelection, EDIT_SELECTION_CONTRACT } from '../../server/utils/edit-selection.js';
 import { joinCustomApiUrl } from '../../shared/user-custom-api.js';
 import { imageSizeForRatio, desktopGptImageProfile } from '../../shared/image-size-presets.js';
-import { imageBackgroundMode, resolveImageOutputFields, withPromptHints } from '../../shared/image-output-fields.js';
+import { IMAGE_TIMEOUT_DEFAULT } from '../../shared/canvas-result-preferences.js';
+import { geminiSvgLayering, imageBackgroundMode, resolveImageOutputFields, withPromptHints } from '../../shared/image-output-fields.js';
 import { LOOPBACK } from './models.js';
 import { dataMedia, mediaId } from './assets.js';
 import { downloadRemoteMedia, resolveRemoteMediaUrl } from './media-proxy.js';
@@ -20,15 +21,16 @@ const remoteError = () => desktopError('上游请求失败，请检查服务地�
 // 认证、余额、限流类错误换协议也没用，其余状态都值得往 chat/completions 试一次。
 const RESPONSES_NO_RETRY = new Set([401, 402, 403, 429]);
 const isData = value => /^data:/i.test(String(value || ''));
-const signalWithTimeout = (signal, timeout) => signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
+const withDeadline = (signal, deadline) => signal ? AbortSignal.any([signal, deadline]) : deadline;
 
 export async function desktopRequest(urlValue, options = {}, expectedOrigin = '') {
   const url = new URL(urlValue);
   if (url.username || url.password || (expectedOrigin && url.origin !== expectedOrigin)) throw remoteError();
-  const signal = signalWithTimeout(options.signal, options.timeout || 180_000);
-  if (!LOOPBACK.has(url.hostname)) return customApiRequest(url, { ...options, signal });
+  const { timeout = 180_000, deadline = AbortSignal.timeout(timeout), ...init } = options;
+  const signal = withDeadline(init.signal, deadline);
+  if (!LOOPBACK.has(url.hostname)) return customApiRequest(url, { ...init, signal });
   if (!expectedOrigin || !['http:', 'https:'].includes(url.protocol)) throw remoteError();
-  try { return await fetch(url, { ...options, signal, redirect: 'error' }); }
+  try { return await fetch(url, { ...init, signal, redirect: 'error' }); }
   catch { throw remoteError(); }
 }
 
@@ -41,7 +43,7 @@ export function createUpstream({ assets, credentials, store }) {
     const headers = key && (protocol === 'gemini' ? { 'x-goog-api-key': key }
       : protocol === 'anthropic' ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
         : { Authorization: `${videoResultAuthScheme(selection.model?.adapter)} ${key}` });
-    return downloadRemoteMedia(url.href, { baseUrl, headers, signal, kind });
+    return downloadRemoteMedia(url.href, { baseUrl, headers, signal, kind, imageResult: kind === 'image' });
   }
 
   async function readMedia(input, signal, kind) {
@@ -86,7 +88,7 @@ export function createUpstream({ assets, credentials, store }) {
     if (!key && !LOOPBACK.has(new URL(baseUrl).hostname)) throw desktopError('请填写连接的 API Key', 'DESKTOP_KEY_REQUIRED', 409);
     const headers = key ? (protocol === 'gemini' ? { 'x-goog-api-key': key } : protocol === 'anthropic' ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : { Authorization: `Bearer ${key}` }) : {};
     const catalogUrl = joinCustomApiUrl(baseUrl, protocol === 'gemini' ? '/v1beta/models' : '/v1/models');
-    const deadline = signalWithTimeout(signal, 25_000);
+    const deadline = withDeadline(signal, AbortSignal.timeout(25_000));
     let nextPage = '';
     const models = new Map();
     for (let page = 0; page < 10; page++) {
@@ -113,6 +115,33 @@ export function createUpstream({ assets, credentials, store }) {
   function requestFor(selection, path, options) {
     const origin = new URL(selection.connection.baseUrl).origin;
     return desktopRequest(path, options, origin);
+  }
+
+  async function generate(task, signal) {
+    if (task.kind !== 'image') return generateMedia(task, signal, requestFor);
+    const seconds = task.imagePreferences?.timeoutSeconds ?? IMAGE_TIMEOUT_DEFAULT;
+    const timeout = seconds * 1000;
+    // One deadline across script calls, builtin requests and response-body reads.
+    const deadline = AbortSignal.timeout(timeout);
+    let response;
+    const send = async (selection, url, options) => {
+      response = undefined;
+      response = await requestFor(selection, url, { ...options, deadline });
+      return response;
+    };
+    try {
+      return await generateMedia(task, withDeadline(signal, deadline), send, timeout);
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason;
+      if (deadline.aborted) {
+        const stage = response ? '接收图片' : '等待渠道响应';
+        throw desktopError(`${stage}超时（${seconds} 秒），请先核对渠道记录再重试。`, 'DESKTOP_IMAGE_TIMEOUT', 504);
+      }
+      if (response?.ok && ['ECONNRESET', 'ERR_STREAM_PREMATURE_CLOSE', 'UND_ERR_SOCKET', 'EPIPE'].includes(error?.cause?.code || error?.code)) {
+        throw desktopError('图片传输中断，未收到完整结果。请先核对渠道记录再重试。', 'DESKTOP_IMAGE_INTERRUPTED', 502);
+      }
+      throw error;
+    }
   }
 
   function modelConfig(selection) {
@@ -181,7 +210,7 @@ export function createUpstream({ assets, credentials, store }) {
     return { base64: data.bytes.toString('base64'), mime: data.mime, name: data.name || 'reference', type: 'reference' };
   }
 
-  async function generate(task, signal) {
+  async function generateMedia(task, signal, send, timeout) {
     const { selection, parameters, kind, prompt, feature } = task;
     const extraVideo = kind === 'video' && isExtraVideoAdapter(selection.model.adapter);
     const refs = kind === 'video' ? videoReferences(task) : null;
@@ -190,27 +219,28 @@ export function createUpstream({ assets, credentials, store }) {
       throw desktopError('当前视频协议仅支持图片参考');
     }
     const imageUrls = extraVideo ? [] : await inputImages(legacyInputs, signal);
-    if (!selection.callScript) return generateBuiltin(task, signal, imageUrls);
+    if (!selection.callScript) return generateBuiltin(task, signal, imageUrls, send);
     let nativeResult;
     const received = new Set();
     const result = await invokeModelScript(selection, { capability: kind, feature, prompt, images: imageUrls, options: parameters, ...(extraVideo ? { references: refs } : {}) }, {
-      request: requestFor, getKey, signal, received,
+      request: send, getKey, signal, received, timeout,
       native: async (overrides, requestSignal) => {
         nativeResult = await generateBuiltin({ ...task,
           prompt: scriptPrompt(overrides?.prompt, prompt),
           parameters: scriptOptions(overrides?.options, parameters, kind, selection.model),
-        }, requestSignal, imageUrls);
+        }, requestSignal, imageUrls, send);
         const { authorize, ...result } = nativeResult;
         return result;
       },
     });
-    const media = scriptMediaResult(result, kind, nativeResult, selection, received);
+    const media = scriptMediaResult(result, kind, nativeResult, selection, received, task.imagePreferences?.transport);
     if (media.status === 'processing' && !media.upstreamTaskId) throw desktopError('调用脚本未返回视频任务编号。', 'DESKTOP_VIDEO_ID', 502);
     return media;
   }
 
-  async function generateBuiltin(task, signal, imageUrls) {
+  async function generateBuiltin(task, signal, imageUrls, send) {
     const { selection, parameters, kind, prompt } = task;
+    const transport = task.imagePreferences?.transport || 'auto';
     const config = modelConfig(selection);
     const key = await getKey(selection);
     const model = selection.model;
@@ -219,8 +249,8 @@ export function createUpstream({ assets, credentials, store }) {
     }
     if (kind === 'image' && isExtraImageAdapter(model.adapter)) {
       return generateExtraImage(model.adapter, {
-        model: model.model, prompt, parameters, imageUrls,
-        request: (path, options) => requestFor(selection, joinCustomApiUrl(config.baseUrl, path), {
+        model: model.model, prompt, parameters, imageUrls, transport,
+        request: (path, options) => send(selection, joinCustomApiUrl(config.baseUrl, path), {
           ...options, headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) }, signal,
         }),
       });
@@ -255,7 +285,10 @@ export function createUpstream({ assets, credentials, store }) {
       if (imageBackgroundMode(model.adapter, model.model) === 'images' && ['opaque', 'transparent'].includes(parameters.background)) {
         Object.assign(fields, output.fields);
       }
-      if (parameters.acceptSvg === true) fields.output_format = 'png';
+      // Native GPT Image has a fixed base64 transport; compatible gateways may offer a choice.
+      if (transport !== 'auto' && !(profile && new URL(config.baseUrl).hostname === 'api.openai.com')) {
+        fields.response_format = transport === 'url' ? 'url' : 'b64_json';
+      }
       let body;
       if (multipart) {
         body = new FormData();
@@ -282,12 +315,16 @@ export function createUpstream({ assets, credentials, store }) {
         headers['Content-Type'] = 'application/json';
         body = JSON.stringify(fields);
       }
-      return parseCustomMediaResult(JSON.parse(await limitedResponse(await requestFor(selection, url, { method: 'POST', body, headers, signal }), 128 * 1024 * 1024)), kind);
+      return parseCustomMediaResult(JSON.parse(await limitedResponse(await send(selection, url, { method: 'POST', body, headers, signal }), 128 * 1024 * 1024)), kind, { svg: true, transport });
     }
-    const request = buildCustomMediaRequest({ kind, prompt, parameters: { ...parameters, imageUrls }, snapshot: { config } }, key);
+    const layered = kind === 'image' && model.adapter === 'gemini-image' && geminiSvgLayering(model.model, parameters.acceptSvg);
+    const imagePrompt = kind === 'image' && parameters.acceptSvg && !layered
+      ? withPromptHints(prompt, ['优先返回可编辑的静态 SVG 源码，使用独立的 <svg xmlns="http://www.w3.org/2000/svg"> 和分组路径，不嵌入位图。若渠道不支持 SVG，请返回原始图片。'])
+      : prompt;
+    const request = buildCustomMediaRequest({ kind, prompt: imagePrompt, parameters: { ...parameters, imageUrls }, snapshot: { config } }, key);
     if (!key) delete request.headers.Authorization;
-    const response = await requestFor(selection, request.url, { method: 'POST', headers: request.headers, body: request.body, signal });
-    const result = parseCustomMediaResult(JSON.parse(await limitedResponse(response, 128 * 1024 * 1024)), kind);
+    const response = await send(selection, request.url, { method: 'POST', headers: request.headers, body: request.body, signal });
+    const result = parseCustomMediaResult(JSON.parse(await limitedResponse(response, 128 * 1024 * 1024)), kind, { svg: kind === 'image', transport });
     if (kind === 'video') {
       if (result.urls.length) return { ...result, authorize: true };
       const id = videoTaskId(result.upstreamTaskId);

@@ -1,13 +1,10 @@
 #!/usr/bin/env node
 /**
- * 版本发布器：一条命令完成「版本进位 → 源码推送 → 打标 → 构建安装包 → 发布 GitHub Release → 守卫复核」。
- *
- * 规则（与 版本发布.md 一致）：每次小改进一位末位版本号，2.0.20 → 2.0.21；
- * 版本号进了一位，就必须有对应的 GitHub Release，否则 release-guard 会报红。
+ * 用户确认后，将已在本机验收的版本发布到 GitHub；此脚本不修改版本号。
  *
  * 用法：
- *   node app/desktop/scripts/release-version.mjs                  # 末位 +1 并完整发布
- *   node app/desktop/scripts/release-version.mjs --version 2.0.21 # 指定版本号
+ *   node app/desktop/scripts/release-version.mjs                  # 发布本机版本
+ *   node app/desktop/scripts/release-version.mjs --version 2.1.33 # 核对本机版本号
  *   node app/desktop/scripts/release-version.mjs --dry-run        # 只打印计划
  *   node app/desktop/scripts/release-version.mjs --with-local     # 同时更新本机 .studio-live
  *   node app/desktop/scripts/release-version.mjs --skip-build     # 只提交打标，不建安装包
@@ -48,10 +45,10 @@ const note = message => console.log(`      ${message}`)
 
 if (options.help) {
   console.log([
-    '版本发布器：一条命令完成 版本进位 → 源码推送 → 打标 → 构建安装包 → GitHub Release → 守卫复核。',
+    'GitHub 发布器：用户确认后发布当前本机版本，不另外进位。',
     '',
-    '  node app/desktop/scripts/release-version.mjs                  末位 +1 并完整发布（2.0.20 → 2.0.21）',
-    '  node app/desktop/scripts/release-version.mjs --version 2.1.0   指定版本号',
+    '  node app/desktop/scripts/release-version.mjs                  发布本机版本',
+    '  node app/desktop/scripts/release-version.mjs --version 2.1.33  核对本机版本号',
     '  node app/desktop/scripts/release-version.mjs --dry-run         只打印计划，不改动任何文件',
     '  node app/desktop/scripts/release-version.mjs --with-local      同时更新本机 .studio-live',
     '  node app/desktop/scripts/release-version.mjs --skip-build      只提交并打标，不建安装包',
@@ -61,28 +58,25 @@ if (options.help) {
     '      --out <dir>    产物目录（默认 .release-out/<版本>，需 ≥2500 MB 空闲）',
     '      --skip-tests   跳过桌面回归；--no-push 只提交到本地镜像',
     '',
-    '规则：版本号每进一位位，就必须有对应的 GitHub Release；守卫见 release-guard.mjs，说明见 版本发布.md。',
+    '本机只需通过离线守卫；GitHub 发布完成后复核同名 Release。',
   ].join('\n'))
   process.exit(0)
 }
 
 // ── 0. 版本号 ────────────────────────────────────────────────
 const readVersion = file => JSON.parse(readFileSync(file, 'utf8')).version
-const bump = value => {
-  const [major, minor, patch] = String(value).split('.').map(Number)
-  if (![major, minor, patch].every(Number.isInteger)) fail(`当前版本号无法解析：${value}`)
-  return `${major}.${minor}.${patch + 1}`
+const versionPattern = /^\d+\.\d+\.\d+$/
+const nextVersion = readVersion(join(desktop, 'package.json'))
+if (!versionPattern.test(nextVersion)) fail(`本机版本号无效：${nextVersion}`)
+if (options.version !== undefined && options.version !== nextVersion) {
+  fail(`确认版本 ${options.version} 与本机版本 ${nextVersion} 不一致`)
 }
-const currentVersion = readVersion(join(desktop, 'package.json'))
-const nextVersion = options.version ? String(options.version) : bump(currentVersion)
-if (!/^\d+\.\d+\.\d+$/.test(nextVersion)) fail(`目标版本号无效：${nextVersion}`)
 const tag = `v${nextVersion}`
 const mirror = resolve(options.mirror || process.env.RELEASE_MIRROR || join(workspace, '.release-mirror'))
 const out = resolve(options.out || process.env.RELEASE_OUT || join(workspace, '.release-out', nextVersion))
-const total = options['skip-build'] ? 6 : 9
+const total = 9
 
-if (!(nextVersion > currentVersion)) fail(`目标版本 ${nextVersion} 必须大于当前版本 ${currentVersion}`)
-console.log(`发布 ${currentVersion} → ${nextVersion}（${tag}）`)
+console.log(`GitHub 发布目标：本机 ${nextVersion}（${tag}，不进位）`)
 if (options['dry-run']) console.log('DRY RUN：只打印计划，不写文件、不推送、不发布。')
 
 const run = (file, args, cwd, { quiet = false } = {}) => {
@@ -96,11 +90,13 @@ const gh = (args, opts) => run(process.env.GH_BIN || 'gh', args, workspace, opts
 
 // ── 1. 预检 ──────────────────────────────────────────────────
 step(1, total, '预检')
-if (!options['no-push'] && !options['dry-run']) gh(['auth', 'status'], { quiet: true })
-note(`GitHub 凭据可用（gh）`)
+if (!options['no-push'] && !options['dry-run']) {
+  gh(['auth', 'status'], { quiet: true })
+  note('GitHub 凭据可用（gh）')
+}
 if (existsSync(join(workspace, 'app/desktop/package-lock.json'))) {
   const lock = JSON.parse(readFileSync(join(desktop, 'package-lock.json'), 'utf8'))
-  if (lock.version !== currentVersion || lock.packages?.['']?.version !== currentVersion) fail('package-lock.json 与 package.json 版本不一致，先修正再发布')
+  if (lock.version !== nextVersion || lock.packages?.['']?.version !== nextVersion) fail('package-lock.json 与 package.json 版本不一致，先修正再发布')
 }
 if (!options['skip-build']) {
   const probe = existsSync(out) ? out : dirname(out)
@@ -128,6 +124,7 @@ const skipFile = name => /\.(?:log|sqlite3?|db|pem|pfx|p12|key)$/i.test(name) ||
 
 // ── 2. 源码镜像 ──────────────────────────────────────────────
 step(2, total, '准备源码镜像')
+let previousVersion = ''
 if (!options['dry-run']) {
   if (!existsSync(join(mirror, '.git'))) {
     note(`克隆 ${repoUrl} → ${mirror}`)
@@ -136,8 +133,15 @@ if (!options['dry-run']) {
   } else {
     const dirty = git(['status', '--porcelain'], mirror, { quiet: true }).trim()
     if (dirty) fail(`镜像仓库有未提交改动：${mirror}`)
-    git(['-c', 'core.longpaths=true', 'fetch', '--quiet', 'origin'], mirror)
+    git(['-c', 'core.longpaths=true', 'fetch', '--quiet', '--tags', 'origin'], mirror)
     git(['reset', '--hard', '--quiet', 'origin/main'], mirror)
+  }
+  previousVersion = JSON.parse(git(['show', 'origin/main:app/desktop/package.json'], mirror, { quiet: true })).version
+  if (!options['no-push']) {
+    if (!versionPattern.test(previousVersion) || nextVersion.localeCompare(previousVersion, 'en', { numeric: true }) <= 0) {
+      fail(`本机版本 ${nextVersion} 必须高于 GitHub 源码版本 ${previousVersion}`)
+    }
+    if (git(['tag', '--list', tag], mirror, { quiet: true }).trim()) fail(`${tag} 已存在，未提交或推送`)
   }
   note(git(['log', '-1', '--format=%h %s'], mirror, { quiet: true }).trim())
   // 本机通常没有全局提交身份，镜像仓库单独固定一个，避免 commit 因缺身份失败。
@@ -149,7 +153,7 @@ if (!options['dry-run']) {
 const branch = 'main'
 
 // ── 3. 同步源码 + 版本进位 ──────────────────────────────────
-step(3, total, '同步源码并进位版本')
+step(3, total, '同步已验收的本机源码和版本')
 const copyFilter = source => {
   const name = source.split(/[\\/]/).pop()
   if (skipDirs.has(name)) return false
@@ -167,19 +171,7 @@ if (!options['dry-run']) {
   if (existsSync(join(workspace, '.github'))) cpSync(join(workspace, '.github'), join(mirror, '.github'), { recursive: true })
 }
 
-function writeVersion(file) {
-  if (options['dry-run'] || !existsSync(file)) return
-  const raw = readFileSync(file, 'utf8')
-  const manifest = JSON.parse(raw)
-  manifest.version = nextVersion
-  if (manifest.packages?.['']) manifest.packages[''].version = nextVersion
-  writeFileSync(file, JSON.stringify(manifest, null, 2) + '\n')
-}
-writeVersion(join(desktop, 'package.json'))
-writeVersion(join(desktop, 'package-lock.json'))
-writeVersion(join(mirror, 'app', 'desktop', 'package.json'))
-writeVersion(join(mirror, 'app', 'desktop', 'package-lock.json'))
-note(`package.json / package-lock.json → ${nextVersion}`)
+note(`沿用本机版本 ${nextVersion}`)
 
 if (!options['dry-run']) {
   git(['add', '-A'], mirror)
@@ -257,7 +249,7 @@ if (!options['skip-build'] && !options['dry-run']) {
     const notesFile = options.notes ? resolve(options.notes) : join(workspace, '版本发布说明.md')
     const notesArgs = existsSync(notesFile)
       ? ['--notes-file', notesFile]
-      : ['--notes', `浪浪创意工作台 ${nextVersion}。变更见 ${repoSlug}/compare/v${currentVersion}...${tag}`]
+      : ['--notes', `浪浪创意工作台 ${nextVersion}。变更见 https://github.com/${repoSlug}/compare/v${previousVersion}...${tag}`]
     git(['tag', '-a', tag, '-m', `Walangx Studio ${nextVersion}`], mirror)
     const token = process.env.GH_TOKEN || gh(['auth', 'token'], { quiet: true }).trim()
     const url = token ? `https://x-access-token:${token}@github.com/${repoSlug}.git` : repoUrl

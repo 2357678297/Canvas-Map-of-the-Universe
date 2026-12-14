@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { desktopFeatureLabels } from '../../shared/desktop-model-config.js'
+import { defaultResultPreferences, resultPreferenceError, IMAGE_TIMEOUT_DEFAULT, IMAGE_TIMEOUT_MAX, RESULT_FORMATS, RESULT_TRANSPORTS } from '../../shared/canvas-result-preferences.js'
 import { studioRequest } from '../utils/desktopStudio.js'
 import {
   APPEARANCE_THEMES,
@@ -16,6 +17,9 @@ import {
 import DesktopChannelSettings from './DesktopChannelSettings.vue'
 import DesktopSettingsIcon from './DesktopSettingsIcon.vue'
 import DesktopStorageSettings from './DesktopStorageSettings.vue'
+import DesktopVersionPane from './DesktopVersionPane.vue'
+import StudioRelayBanner from './StudioRelayBanner.vue'
+import DesktopCloudPane from './DesktopCloudPane.vue'
 import {
   applyOptionPrefs,
   addOption,
@@ -29,6 +33,7 @@ import {
 
 const props = defineProps({
   projectId: String,
+  projectName: String,
   theme: String,
   beforeSync: Function,
   canvasPlugins: { type: Array, default: () => [] },
@@ -37,12 +42,12 @@ const props = defineProps({
   appBuild: { type: String, default: '' },
   updateState: { type: Object, default: () => ({ checking: false, text: '', latest: '' }) },
 })
-const emit = defineEmits(['close', 'changed', 'project-changed', 'platform-status', 'theme', 'appearance', 'toggle-plugin', 'prompt-source', 'open-prompts', 'check-update'])
+const emit = defineEmits(['close', 'changed', 'project-changed', 'platform-status', 'theme', 'appearance', 'toggle-plugin', 'prompt-source', 'open-prompts', 'check-update', 'canvas-results'])
 
 const tabs = [
   ['channels', '渠道', 'channel'], ['routes', '功能路由', 'route'], ['plugins', '插件', 'plugin'],
-  ['appearance', '外观', 'palette'], ['platform', '对象存储', 'server'], ['system', '偏好设置', 'sliders'],
-  ['prompts', '提示词来源', 'prompts'], ['storage', '本地存储', 'disk'], ['params', '创作参数', 'sliders'], ['about', '版本与更新', 'download'],
+  ['appearance', '外观', 'palette'], ['platform', '云端模式', 'cloud'], ['system', '偏好设置', 'sliders'],
+  ['storage', '本地存储', 'disk'], ['params', '创作参数', 'sliders'], ['about', '版本与更新', 'download'],
 ]
 const paramCustomGroups = [
   { mode: 'image', modeLabel: '图片创作', key: 'ratio', label: '比例', options: ['auto', '1:1', '4:3', '3:4', '3:2', '2:3', '16:9', '9:16', '5:4', '4:5', '21:9', '9:21', '2:1', '1:2', '3:1'], labelOf: value => (value === 'auto' ? '自动' : value) },
@@ -107,6 +112,32 @@ const pending = ref(null)
 const cloudProjects = ref([])
 const syncState = ref(null)
 const closeBehavior = ref('ask')
+const savedResults = ref(null)
+const resultDraft = ref(defaultResultPreferences())
+const resultNotice = ref('')
+const resultFailure = ref('')
+const resultIssue = computed(() => resultPreferenceError(resultDraft.value))
+const resultDirty = computed(() => savedResults.value && (resultDraft.value.timeoutSeconds !== savedResults.value.timeoutSeconds ||
+  resultDraft.value.transport !== savedResults.value.transport ||
+  resultDraft.value.autoExpandSvgLayers !== savedResults.value.autoExpandSvgLayers ||
+  RESULT_FORMATS.some(({ id }) => resultDraft.value.formats.includes(id) !== savedResults.value.formats.includes(id))))
+function loadResultValues(value) {
+  savedResults.value = { autoExpandSvgLayers: false, ...value }
+  resultDraft.value = { ...savedResults.value, formats: [...value.formats] }
+}
+function resultEdited() { resultNotice.value = ''; resultFailure.value = '' }
+async function saveResults() {
+  if (!resultDirty.value || resultIssue.value || busy.value) return
+  busy.value = true
+  resultEdited()
+  try {
+    const { canvasResults } = await studioRequest('settings/canvas-results', 'PUT', resultDraft.value)
+    loadResultValues(canvasResults)
+    emit('canvas-results', canvasResults)
+    resultNotice.value = '已保存。'
+  } catch (reason) { resultFailure.value = reason.message || '保存失败，请重试。' }
+  finally { busy.value = false }
+}
 const promptSources = ref(null)
 const feature = ref('agent')
 const selected = ref([])
@@ -146,6 +177,7 @@ async function guarded(operation) {
 
 async function reloadSettings() {
   const data = await studioRequest('settings')
+  if (!resultDirty.value) loadResultValues(data.canvasResults || defaultResultPreferences())
   connectionState.value = { channels: data.channels || [], connections: data.connections || [], routes: data.routes || {}, callScriptNames: data.callScriptNames || {} }
   const response = await fetch('/api/models').catch(() => null)
   platformModels.value = response?.ok ? (await response.json()).models || [] : []
@@ -179,18 +211,49 @@ function saveRoute() {
   })
 }
 
+const cloudLoading = ref(false)
+const cloudListError = ref('')
+const cloudSyncError = ref('')
+let cloudRequest = 0
 async function reloadPlatform() {
-  platform.value = await studioRequest('platform')
-  pending.value = platform.value.pending
-  if (!platform.value.connected) {
-    syncState.value = null
-    cloudProjects.value = []
-    return
+  const request = ++cloudRequest
+  const projectId = props.projectId
+  cloudLoading.value = true
+  cloudSyncError.value = cloudListError.value = ''
+  try {
+    const status = await studioRequest('platform')
+    if (destroyed || request !== cloudRequest) return
+    if (!status.connected || platform.value?.account?.id !== status.account?.id) {
+      syncState.value = null
+      cloudProjects.value = []
+    }
+    platform.value = status
+    pending.value = status.pending
+    if (!status.connected) return
+    const [state, list] = await Promise.allSettled([
+      projectId ? studioRequest('sync/' + encodeURIComponent(projectId)) : null,
+      studioRequest('sync/projects'),
+    ])
+    if (destroyed || request !== cloudRequest || projectId !== props.projectId) return
+    syncState.value = state.status === 'fulfilled' ? state.value : null
+    if (state.status === 'rejected') cloudSyncError.value = state.reason?.message || '同步状态读取失败。'
+    if (list.status === 'fulfilled') cloudProjects.value = list.value.projects || []
+    else cloudListError.value = list.reason?.message || '云项目列表读取失败。'
+  } finally {
+    if (request === cloudRequest) cloudLoading.value = false
   }
-  if (props.projectId) syncState.value = await studioRequest('sync/' + encodeURIComponent(props.projectId))
-  try { cloudProjects.value = (await studioRequest('sync/projects')).projects || [] }
-  catch (reason) { cloudProjects.value = []; if (!syncState.value?.pending) throw reason }
 }
+function refreshCloud() {
+  if (cloudLoading.value) return
+  error.value = notice.value = ''
+  void reloadPlatform().catch(reason => { if (section.value === 'platform') error.value = reason.message })
+}
+watch(() => props.projectId, () => {
+  syncState.value = null
+  if (section.value === 'platform' && platform.value?.connected) {
+    void reloadPlatform().catch(reason => { if (section.value === 'platform') error.value = reason.message })
+  }
+})
 
 function poll() {
   clearTimeout(pollId)
@@ -274,15 +337,27 @@ async function selectTab(tab) {
     notice.value = ''
     error.value = ''
   }
-  if (tab === 'platform') void reloadPlatform().catch(reason => { if (section.value === tab) error.value = reason.message })
-  if (tab === 'system') void loadCloseBehavior()
-  if (tab === 'prompts' && !promptSources.value) {
-    void loadPromptSources().catch(reason => { if (section.value === tab) error.value = reason.message })
+  if (tab === 'platform') refreshCloud()
+  if (tab === 'system') {
+    void loadCloseBehavior()
+    if (!promptSources.value) void loadPromptSources()
   }
 }
 
+const sourceLoading = ref(false)
+const sourceError = ref('')
+const sourceTotal = ref(0)
 async function loadPromptSources() {
-  promptSources.value = (await studioRequest('prompts?pageSize=1')).sources || []
+  if (sourceLoading.value) return
+  sourceLoading.value = true
+  sourceError.value = ''
+  try {
+    const library = await studioRequest('prompts?pageSize=1')
+    promptSources.value = library.sources || []
+    sourceTotal.value = library.total ?? promptSources.value.reduce((sum, row) => sum + row.count, 0)
+  } catch (reason) {
+    sourceError.value = reason.message || '读取提示词来源失败。'
+  } finally { sourceLoading.value = false }
 }
 
 async function loadCloseBehavior() {
@@ -301,8 +376,9 @@ async function saveCloseBehavior(value) {
   })
 }
 
-async function canClose() {
+async function canClose({ discardResults = true } = {}) {
   if (busy.value || backupBusy.value) return false
+  if (discardResults && resultDirty.value && !window.confirm('画布结果偏好尚未保存，放弃更改并关闭？')) return false
   return await channelEditor.value?.confirmClose() !== false && !busy.value && !backupBusy.value
 }
 
@@ -319,7 +395,7 @@ async function openWorkspaceSetting(target) {
 }
 
 async function backup(mode) {
-  if (!await canClose()) return
+  if (!await canClose({ discardResults: false })) return
   backupBusy.value = true
   await guarded(async () => {
     const method = mode === 'import' ? 'importChannelSettings' : 'exportChannelSettings'
@@ -359,6 +435,7 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
           <nav aria-label="设置分类">
             <button v-for="[tab, label, icon] in tabs" :key="tab" type="button" :aria-current="section === tab ? 'page' : undefined" @click="selectTab(tab)"><DesktopSettingsIcon :name="icon" /><span>{{ label }}</span></button>
           </nav>
+          <StudioRelayBanner @failure="error = $event" />
           <div class="studio-settings-backup" aria-label="渠道配置备份">
             <div>
               <button type="button" aria-label="导入配置" :disabled="busy" @click="backup('import')"><DesktopSettingsIcon name="import" />导入</button>
@@ -367,7 +444,7 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
             <small>含密钥的备份请妥善保管</small>
           </div>
         </aside>
-        <section class="studio-settings-body" :class="{ 'studio-channel-page': section === 'channels' }" :aria-busy="busy" :key="'body'">
+        <section class="studio-settings-body" :class="{ 'studio-channel-page': section === 'channels', 'studio-storage-page': section === 'storage' }" :aria-busy="busy" :key="'body'">
           <p v-if="error" class="studio-feedback studio-error" role="alert">{{ error }}</p>
           <p v-else-if="notice" class="studio-feedback" role="status">{{ notice }}</p>
           <template v-if="section === 'params'">
@@ -406,23 +483,7 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
               </fieldset>
             </form>
           </template>
-          <template v-if="section === 'about'">
-            <form aria-label="版本与更新" @submit.prevent="emit('check-update')">
-              <fieldset class="studio-fieldset">
-                <legend>当前版本</legend>
-                <p>工作台 <b>{{ appVersion || '未知' }}</b><template v-if="appBuild"> · 构建 <code>{{ appBuild.slice(0, 12) }}</code></template></p>
-                <p>{{ appBuild ? '本机发布通道' : 'Windows x64 安装版' }}</p>
-                <p v-if="updateState.latest">最新正式版 <b>{{ updateState.latest }}</b></p>
-              </fieldset>
-              <div class="studio-update-actions">
-                <button class="studio-primary" type="submit" :disabled="updateState.checking" data-settings-action="check-update">
-                  <DesktopSettingsIcon :name="updateState.latest ? 'download' : 'refresh'" />
-                  {{ updateState.checking ? '正在检查…' : updateState.latest ? '查看更新' : '检查更新' }}
-                </button>
-                <span class="studio-update-status" role="status" data-settings-status="update">{{ updateState.text }}</span>
-              </div>
-            </form>
-          </template>
+          <DesktopVersionPane v-if="section === 'about'" :version="appVersion" :build="appBuild" :update="updateState" @check="emit('check-update')" />
           <DesktopChannelSettings v-show="section === 'channels'" ref="channelEditor" :busy="busy" :channels="connectionState.channels" :connections="connectionState.connections" :call-script-names="connectionState.callScriptNames" :theme="theme" @refresh="refreshModels" @group-saved="updateSavedGroup" @scripts-changed="updateScriptNames" />
           <template v-if="section === 'routes'">
             <form aria-label="功能路由" @submit.prevent="saveRoute">
@@ -565,8 +626,7 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
             <section class="studio-card" aria-labelledby="studio-system-title">
               <header class="studio-section-head">
                 <div>
-                  <h3 id="studio-system-title">偏好设置</h3>
-                  <p>控制关闭窗口的行为，以及更多本机选项。</p>
+                  <h3 id="studio-system-title">关闭窗口时</h3>
                 </div>
               </header>
               <div class="studio-option-list" role="group" aria-label="关闭窗口时">
@@ -580,48 +640,73 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
                 <button type="button" class="studio-secondary" @click="guarded(() => window.walangxDesktop.showTerms())">查看使用条款</button>
               </div>
             </section>
+            <form class="studio-card result-preferences" aria-labelledby="studio-results-title" novalidate @submit.prevent="saveResults">
+              <header class="studio-section-head"><h3 id="studio-results-title">画布结果节点</h3></header>
+              <fieldset class="result-formats" :disabled="busy || !savedResults" @change="resultEdited">
+                <legend>接收格式</legend>
+                <div class="result-format-options">
+                  <label v-for="format in RESULT_FORMATS" :key="format.id">
+                    <input v-model="resultDraft.formats" type="checkbox" :value="format.id" />{{ format.label }}
+                  </label>
+                </div>
+              </fieldset>
+              <div class="result-control">
+                <span id="studio-transport-label">接收协议</span>
+                <div class="studio-segmented result-transport" role="group" aria-labelledby="studio-transport-label">
+                  <button v-for="option in RESULT_TRANSPORTS" :key="option.id" type="button" :aria-pressed="resultDraft.transport === option.id" :disabled="busy || !savedResults" @click="resultDraft.transport = option.id; resultEdited()">{{ option.label }}</button>
+                </div>
+              </div>
+              <div class="result-control">
+                <label for="studio-image-timeout">自定义渠道生图超时</label>
+                <div class="result-timeout-value">
+                  <input id="studio-image-timeout" v-model.number="resultDraft.timeoutSeconds" type="number" min="1" :max="IMAGE_TIMEOUT_MAX" step="1" required :disabled="busy || !savedResults" aria-describedby="result-timeout-hint" @input="resultEdited" /> 秒
+                  <span id="result-timeout-hint">默认 {{ IMAGE_TIMEOUT_DEFAULT }} 秒 · 1–{{ IMAGE_TIMEOUT_MAX }} 秒</span>
+                </div>
+              </div>
+              <div class="result-control result-layer-control">
+                <label for="studio-svg-expand-layers">打开 SVG 时展开图层</label>
+                <input id="studio-svg-expand-layers" v-model="resultDraft.autoExpandSvgLayers" type="checkbox" role="switch" :disabled="busy || !savedResults" @change="resultEdited" />
+              </div>
+              <div class="studio-actions result-footer">
+                <button class="studio-primary" type="submit" :disabled="busy || !resultDirty || !!resultIssue">保存设置</button>
+                <button type="button" class="studio-secondary" :disabled="busy || !savedResults" @click="resultDraft = defaultResultPreferences(); resultEdited()">恢复默认</button>
+                <span v-if="resultIssue || resultFailure" role="alert" class="studio-error">{{ resultIssue || resultFailure }}</span>
+                <span v-else role="status">{{ resultDirty ? '有未保存的更改' : resultNotice }}</span>
+              </div>
+            </form>
+            <section class="studio-card prompt-preferences" aria-labelledby="studio-prompts-title">
+              <header class="studio-section-head">
+                <div>
+                  <h3 id="studio-prompts-title">提示词来源</h3>
+                  <p id="studio-prompts-hint">打开提示词库时默认显示的内容。选择后自动保存。</p>
+                </div>
+              </header>
+              <div class="prompt-source-actions">
+                <template v-if="sourceError">
+                  <span class="studio-error" role="alert">{{ sourceError }}</span>
+                  <button type="button" @click="loadPromptSources">重试</button>
+                </template>
+                <select v-else aria-label="默认提示词来源" aria-describedby="studio-prompts-hint" :value="promptSource" :disabled="!promptSources" @change="emit('prompt-source', $event.target.value)">
+                  <option v-if="!promptSources" :value="promptSource">正在读取…</option>
+                  <template v-else>
+                    <option v-if="promptSource && !promptSources.some(row => row.id === promptSource)" :value="promptSource" disabled>原来源暂不可用</option>
+                    <option value="">全部提示词 · {{ sourceTotal }} 条</option>
+                    <option v-for="row in promptSources" :key="row.id" :value="row.id">{{ row.name }} · {{ row.count }} 条</option>
+                  </template>
+                </select>
+                <button type="button" class="studio-secondary" :disabled="busy" @click="openWorkspaceSetting('open-prompts')">打开提示词库</button>
+              </div>
+            </section>
           </template>
           <template v-else-if="section === 'storage'">
             <DesktopStorageSettings />
           </template>
-          <template v-else-if="section === 'prompts'">
-            <section class="studio-card" aria-labelledby="studio-prompts-title">
-              <header class="studio-section-head">
-                <div>
-                  <h3 id="studio-prompts-title">提示词来源</h3>
-                  <p>选择打开提示词库时默认显示的来源；内容随桌面版保存，离线可用。</p>
-                </div>
-              </header>
-              <div v-if="promptSources" class="studio-option-list" role="group" aria-label="默认提示词来源">
-                <button type="button" :aria-pressed="!promptSource" @click="emit('prompt-source', '')"><span>全部提示词</span><span>{{ promptSources.reduce((sum, row) => sum + row.count, 0) }} 条</span></button>
-                <button v-for="row in promptSources" :key="row.id" type="button" :aria-pressed="promptSource === row.id" @click="emit('prompt-source', row.id)"><span>{{ row.name }}</span><span>{{ row.count }} 条</span></button>
-              </div>
-              <div class="studio-actions studio-more">
-                <button type="button" class="studio-secondary" @click="emit('open-prompts')">打开提示词库</button>
-              </div>
-            </section>
-          </template>
-          <template v-else-if="section === 'platform'">
-            <h3>哇浪云端</h3>
-            <p>按项目同步画布、对话和引用素材。</p>
-            <div v-if="platform?.connected" class="studio-actions"><span>{{ platform.account?.name }}</span><button type="button" :disabled="busy" @click="disconnectPlatform">退出平台</button></div>
-            <div v-else-if="pending">
-              <p>在浏览器中确认授权码 <strong>{{ pending.userCode }}</strong>。</p>
-              <button type="button" :disabled="busy" @click="guarded(() => studioRequest('platform/open', 'POST'))">重新打开授权页</button>
-            </div>
-            <button v-else class="studio-primary" type="button" :disabled="busy" @click="startLogin">在浏览器登录</button>
-            <template v-if="platform?.connected && projectId">
-              <h3>当前项目云同步</h3>
-              <div class="studio-actions">
-                <span>{{ syncState?.attention ? '需要手动同步' : syncState?.pending ? '等待同步' : syncState?.enabled ? '已开启同步' : '仅本机' }}</span>
-                <button v-if="syncState?.enabled || syncState?.pending" type="button" :disabled="busy" @click="sync(syncState.pending || 'sync')">{{ syncState.pending ? '重试同步' : '立即同步' }}</button>
-                <button v-if="syncState?.enabled || syncState?.pending" type="button" :disabled="busy" @click="sync('disable')">关闭同步</button>
-                <button v-else type="button" :disabled="busy" @click="sync('enable')">开启同步</button>
-              </div>
-              <h3>我的云项目</h3>
-              <ul class="studio-option-list studio-cloud-list"><li v-for="row in cloudProjects" :key="row.id"><span>{{ row.name }}</span><button type="button" :disabled="busy" @click="sync('open', row.id)">打开</button></li></ul>
-            </template>
-          </template>
+          <DesktopCloudPane v-else-if="section === 'platform'"
+            :platform="platform" :pending="pending" :project-id="projectId" :project-name="projectName"
+            :sync-state="syncState" :projects="cloudProjects" :loading="cloudLoading" :busy="busy"
+            :list-error="cloudListError" :sync-error="cloudSyncError"
+            @login="startLogin" @logout="disconnectPlatform" @refresh="refreshCloud" @sync="sync"
+            @reopen="guarded(() => studioRequest('platform/open', 'POST'))" />
         </section>
       </div>
     </dialog>
@@ -678,6 +763,7 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
 .studio-settings-backup svg { width:16px; height:16px; }
 .studio-settings-backup small { font-size:11px; color:var(--muted); }
 .studio-settings-body { min-width:0; min-height:0; overflow:auto; padding:22px; }
+.studio-settings-body.studio-storage-page { display:flex;flex-direction:column;overflow:hidden;padding-block-end:14px; }
 .studio-channel-page { display:flex; flex-direction:column; padding:0; overflow:hidden; }
 .studio-channel-page > :deep(.channels-layout) { flex:1; height:auto; }
 .studio-settings ::-webkit-scrollbar { width:10px; height:10px; }
@@ -712,21 +798,29 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
 .studio-option-list button strong,.studio-option-list button small { display:block; }
 .studio-option-list button small { color:var(--muted); margin-top:2px; }
 .studio-more { margin:14px 0; }
-@media(max-width:1180px) { .studio-settings-sidebar nav button{font-size:13px;gap:8px} }
+@media(max-width:1180px) {
+  .studio-settings-sidebar nav button{font-size:13px;gap:7px;padding-inline:8px}
+  .studio-settings-backup button{gap:3px;padding-inline:4px;font-size:12px}
+  .studio-settings-backup small{white-space:normal;overflow-wrap:anywhere;text-wrap:balance}
+}
+@media(min-width:871px) and (max-height:740px) {
+  .studio-settings-sidebar{padding-block:12px;gap:9px}
+  .studio-settings-sidebar nav button{min-height:35px}
+}
 @media(max-width:870px) {
   .studio-settings { width:calc(100vw - 20px); height:calc(100dvh - 20px); border-radius:22px; }
   .studio-settings-layout { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
   .studio-settings-sidebar { padding:6px 10px; flex-direction:row; align-items:center; border-inline-end:0; border-bottom:1px solid var(--line-soft); min-width:0; }
-  .studio-settings-sidebar nav { grid-template-columns:repeat(4,minmax(0,1fr)); flex:1; }
+  .studio-settings-sidebar nav { grid-template-columns:repeat(3,minmax(0,1fr)); flex:1; }
   .studio-settings-sidebar nav button { min-height:32px; padding:0 8px; font-size:12px; }
   .studio-settings-sidebar nav svg,.studio-settings-backup small { display:none; }
   .studio-settings-backup { border:0; padding:0; }
   .studio-settings-backup > div { flex-wrap:wrap; }
   .studio-channel-page { display:block; overflow:auto; }
 }
-@media(max-width:490px) {
+@media(max-width:620px) {
   .studio-settings-head { flex-basis:48px; }
-  .studio-settings-sidebar { flex-wrap:wrap; }
+  .studio-settings-sidebar { flex-wrap:wrap; gap:6px 12px; }
   .studio-settings-sidebar nav { flex-basis:100%; }
   .studio-settings-sidebar nav button { padding:0 4px; justify-content:center; }
   .studio-settings-backup button { min-height:26px; }
@@ -742,9 +836,13 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
 .studio-param-add input { flex:1 1 auto; min-width:0; padding:5px 9px; border:1px solid var(--studio-line, rgba(128,128,128,.28)); border-radius:8px; background:transparent; color:inherit; font:inherit; font-size:12px; }
 .studio-param-add button, .studio-param-reset { padding:4px 10px; border:1px solid var(--studio-line, rgba(128,128,128,.28)); border-radius:8px; background:transparent; color:inherit; font:inherit; font-size:12px; cursor:pointer; }
 .studio-param-hint { margin:0; font-size:11.5px; color:var(--ui-muted); }
-.studio-update-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-.studio-update-actions .studio-primary { display:inline-flex;align-items:center;gap:8px;min-height:44px;border-radius:24px;padding:0 20px; }
-.studio-update-status { font-size:13px; color:var(--muted); }
+.studio-card.prompt-preferences { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px 20px; }
+.prompt-preferences .studio-section-head { flex:1 1 280px; }
+.prompt-source-actions { display:flex; flex:0 1 392px; align-items:center; gap:10px; max-width:100%; min-width:0; }
+.prompt-source-actions select { font:inherit; font-size:13px; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:var(--r-sm); padding:0 10px; width:min(265px,100%); min-width:0; height:36px; cursor:pointer; text-overflow:ellipsis; }
+.prompt-source-actions .studio-error { max-width:320px; font-size:13px; }
+.prompt-source-actions .studio-secondary { min-height:36px; }
+@media(max-width:760px) { .prompt-source-actions { flex-basis:100%; flex-wrap:wrap } .prompt-source-actions select { flex:1 1 220px; } }
 /* ── 设置面板统一规范 ─────────────────────────────
    内容铺满面板可用宽度：网格类分组按容器自适应列数，线性表单另设可读上限。 */
 .studio-settings-body { --studio-measure: 100%; }
@@ -753,6 +851,24 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
 .studio-settings-body > section { max-width: var(--studio-measure); }
 .studio-card { display: grid; gap: 14px; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--field); }
 .studio-card + .studio-card { margin-top: 16px; }
+.studio-card[aria-labelledby="studio-system-title"] .studio-more { margin: 0; }
+.studio-settings-body .result-preferences { gap: 18px; min-width: 0; }
+.result-formats { border: 0; margin: 0; padding: 0; min-width: 0; }
+.result-formats legend, .result-control > :first-child { padding: 0; font-weight: 500; font-size: 13px; }
+.result-format-options { display: flex; align-items: center; gap: 4px 24px; flex-wrap: wrap; margin-top: 6px; }
+.result-format-options label { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; font-size: 13px; cursor: pointer; }
+.result-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
+.result-control > :first-child { flex-basis: 124px; }
+.result-layer-control label { min-height: 30px; display: inline-flex; align-items: center; cursor: pointer; }
+.result-layer-control input { width: 16px; height: 16px; margin: 0; accent-color: var(--primary); cursor: pointer; }
+.result-layer-control input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.result-formats + .result-control { padding-top: 16px; border-top: 1px solid var(--line); }
+.result-control .result-transport { max-width: 100%; flex-wrap: wrap; }
+.result-control .result-transport button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); font-weight: 600; }
+.result-timeout-value { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; }
+.result-timeout-value input { box-sizing: border-box; width: 98px; height: 36px; padding: 0 10px; border-radius: var(--r-sm); border: 1px solid var(--line); color: var(--ink); background: var(--panel); font: inherit; font-variant-numeric:tabular-nums; }
+.result-timeout-value span, .result-footer span { font-size: 12px; color: var(--muted); }
+.result-footer span { overflow-wrap: anywhere; }
 .studio-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .studio-section-head h3 { margin: 0; font-size: 14px; font-weight: 650; }
 .studio-section-head p { margin: 4px 0 0; font-size: 12px; line-height: 1.55; color: var(--muted); }

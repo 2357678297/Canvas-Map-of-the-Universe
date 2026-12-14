@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { taggedCommit } from './release-tag.mjs'
 
 const scripts = dirname(fileURLToPath(import.meta.url))
 const desktop = join(scripts, '..')
@@ -15,6 +16,7 @@ async function scaffold(t) {
   t.after(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, 'app', 'desktop', 'scripts'), { recursive: true })
   await cp(guard, join(root, 'app', 'desktop', 'scripts', 'release-guard.mjs'))
+  await cp(join(scripts, 'release-tag.mjs'), join(root, 'app', 'desktop', 'scripts', 'release-tag.mjs'))
   const pkg = JSON.parse(await readFile(join(desktop, 'package.json'), 'utf8'))
   const lock = JSON.parse(await readFile(join(desktop, 'package-lock.json'), 'utf8'))
   const write = async (name, value) => writeFile(join(root, 'app', 'desktop', name), JSON.stringify(value, null, 2))
@@ -53,6 +55,28 @@ test('package-lock 与 package.json 版本不一致时守卫报红', async t => 
   const result = runGuard(root)
   assert.equal(result.status, 1)
   assert.match(result.stdout, /FAIL {2}package-lock\.version/)
+})
+
+test('release tag resolves both lightweight and annotated refs to the pushed commit', async () => {
+  const repo = '2357678297/Canvas-Map-of-the-Universe', commit = 'a'.repeat(40)
+  const tag = 'b'.repeat(40), repoUrl = `https://api.github.com/repos/${repo}`
+  const calls = []
+  const fetchImpl = async url => {
+    calls.push(url)
+    return Response.json(url.endsWith('/git/ref/tags/v2.1.42')
+      ? { object: { type: 'tag', sha: tag, url: `${repoUrl}/git/tags/${tag}` } }
+      : { object: { type: 'commit', sha: commit } })
+  }
+  assert.equal(await taggedCommit(repo, 'v2.1.42', fetchImpl), commit)
+  assert.deepEqual(calls, [`${repoUrl}/git/ref/tags/v2.1.42`, `${repoUrl}/git/tags/${tag}`])
+  calls.length = 0
+  assert.equal(await taggedCommit(repo, 'v2.1.42', async url => {
+    calls.push(url)
+    return Response.json({ object: { type: 'commit', sha: commit } })
+  }), commit)
+  assert.equal(calls.length, 1)
+  await assert.rejects(taggedCommit(repo, 'v2.1.42', async () => Response.json({ object: { type: 'blob', sha: tag } })), /标签未指向提交/)
+  await assert.rejects(taggedCommit(repo, 'v2.1.42', async () => new Response(null, { status: 404 })), /GitHub API 404/)
 })
 
 test('守卫的 JSON 输出可被 CI 直接消费', async t => {

@@ -1,123 +1,156 @@
 <script setup>
-import { nextTick, onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref, computed } from 'vue'
+import Icon from './DesktopSettingsIcon.vue'
+import DesktopGalleryViewer from './DesktopGalleryViewer.vue'
+import { useLocalGallery } from '../composables/useLocalGallery.js'
+import { mediaBytes as bytes, mediaFormat } from '../utils/galleryBudget.js'
 
 const bridge = window.walangxDesktop
-const state = ref(null)
-const busy = ref('')
-const error = ref('')
-const notice = ref('')
-const confirmCache = ref(false)
-const clearTrigger = ref(null)
-const cancelClear = ref(null)
-const media = [{ kind: 'image', title: '图片储存' }, { kind: 'video', title: '视频存储' }]
-const decimal = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
-
-function bytes(value) {
-  let size = Number(value) || 0
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  let unit = 0
-  while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit++ }
-  return `${decimal.format(size)} ${units[unit]}`
-}
-
-async function run(method, label, options = {}) {
-  if (busy.value) return
-  busy.value = label
-  error.value = ''
-  notice.value = ''
+const state=ref(null), busy=ref(''), error=ref(''), notice=ref('')
+const settings=ref(null), settingsTrigger=ref(null), confirmCache=ref(false),clearTrigger=ref(null),cancelClear=ref(null)
+const {viewport,total,loading,error:pageError,kind,order,text,query,compact,paused,layout,tiles,images,index,active,current,policy,
+  refresh:reload,scroll,gridKey,navigate,close}=useLocalGallery()
+const media=[{kind:'image',title:'图片'},{kind:'video',title:'视频'}]
+const filters=[{kind:'all',title:'全部'},...media]
+const directoryIssue=computed(()=>state.value && media.some(row=>!state.value[row.kind].available))
+const date=new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric'})
+function summary(m){return `${m.name} · ${mediaFormat(m)} · ${bytes(m.size)} · ${date.format(m.createdAt)}`}
+function duration(n){return n>0 ? `${Math.floor(n/60)}:${String(Math.floor(n%60)).padStart(2,'0')}`:'视频'}
+async function run(method,label,options={}) {
+  if(busy.value) return
+  busy.value=label;error.value='';notice.value=''
   try {
-    const result = await bridge?.[method]?.(options.kind)
-    if (!result?.ok) throw new Error(result?.error || '无法访问本机储存，请重试。')
-    if (result.canceled) return
-    if (result.local) state.value = result
-    if (options.notice) notice.value = options.notice
-  } catch (reason) {
-    error.value = reason.message
-  } finally { busy.value = '' }
+    const result=await bridge?.[method]?.(options.kind)
+    if (!result?.ok) throw Error(result?.error || '本机存储读取失败，请重试。')
+    if(result.canceled) return
+    if(result.local) state.value=result
+    if(options.notice) notice.value=options.notice
+  } catch (reason) {error.value=reason.message}
+  finally {busy.value=''}
 }
-
-function refresh() { return run('getStorage', '正在读取占用…') }
-function open(kind) { return run('openStorageFolder', '正在打开目录…', { kind }) }
-function choose(kind) { return run('chooseStorageFolder', '等待选择文件夹…', { kind, notice: '已更新储存目录。旧素材留在原位置。' }) }
-function reset(kind) { return run('resetStorageFolder', '正在恢复默认目录…', { kind, notice: '新素材将写入默认目录，旧素材不移动。' }) }
-async function showCacheConfirmation() {
-  confirmCache.value = true
-  await nextTick()
-  cancelClear.value?.focus()
-}
-async function hideCacheConfirmation() {
-  confirmCache.value = false
-  await nextTick()
-  clearTrigger.value?.focus()
-}
-async function clear() {
-  if (busy.value) return
-  await run('clearLocalCache', '正在清理缓存…', { notice: '缓存已清理。项目、草稿和原始素材均已保留。' })
+function readUsage(){return run('getStorage','正在读取占用…')}
+function refresh(){readUsage();reload(true)}
+function open(type){return run('openStorageFolder','正在打开目录…',{kind:type})}
+function choose(type){return run('chooseStorageFolder','等待选择文件夹…',{kind:type,notice:'新文件将写入所选目录，旧素材保留在原位置。'})}
+function reset(type){return run('resetStorageFolder','正在恢复默认目录…',{kind:type,notice:'新文件将写入默认目录，旧素材保留在原位置。'})}
+async function showCacheConfirmation(){confirmCache.value=true;await nextTick();cancelClear.value?.focus()}
+async function hideCacheConfirmation(){confirmCache.value=false;await nextTick();clearTrigger.value?.focus()}
+async function clear(){
+  if(busy.value) return
+  await run('clearLocalCache','正在清理缓存…',{notice:'缓存已清理，项目、草稿和原始素材均已保留。'})
   await hideCacheConfirmation()
 }
-onMounted(refresh)
+function showSettings(){paused.value=true;notice.value='';settings.value.showModal()}
+function dismissSettings(){
+  if(busy.value) return
+  if(confirmCache.value) return hideCacheConfirmation()
+  settings.value.close();paused.value=false;notice.value='';settingsTrigger.value?.focus()
+}
+function resetFilters(){kind.value='all';text.value='';query.value=''}
+onMounted(readUsage)
 </script>
 
 <template>
-  <section class="desktop-storage" aria-labelledby="desktop-storage-title" :aria-busy="!!busy">
+  <section class="desktop-storage" aria-labelledby="desktop-storage-title" @keydown.stop @keyup.stop @paste.stop>
     <header class="storage-heading">
-      <div>
-        <h3 id="desktop-storage-title">储存设置</h3>
-        <p>未登录也能在本机保存项目和素材。更改目录只影响新文件，不移动或删除旧素材。</p>
+      <div class="storage-title"><h3 id="desktop-storage-title">本地图库</h3><span v-if="state">{{state.local.count}} 项 · {{bytes(state.local.bytes)}}</span></div>
+      <div class="storage-actions">
+        <button type="button" :disabled="!!busy || loading" class="storage-icon" title="刷新图库和占用" aria-label="刷新图库和占用" @click="refresh"><Icon name="refresh"/></button>
+        <button type="button" ref="settingsTrigger" class="manage-storage" aria-haspopup="dialog" @click="showSettings"><Icon name="sliders"/>存储管理</button>
       </div>
-      <button type="button" :disabled="!!busy" @click="refresh">刷新占用</button>
     </header>
-    <p v-if="error" class="storage-error" role="alert">{{ error }}</p>
-    <p v-else-if="notice || busy" class="storage-notice" role="status">{{ notice || busy }}</p>
-    <div v-if="state" class="storage-cards">
-      <article class="storage-card" aria-label="本地素材">
-        <div class="storage-card-head"><h4>本地素材</h4><span>{{ state.local.count }} 项 · {{ bytes(state.local.bytes) }}</span></div>
-        <p>项目、对话和素材索引所在的工作台数据目录。占用按已登记的图片、视频原文件统计。</p>
-        <code class="storage-path">{{ state.local.path }}</code>
-        <div class="storage-actions"><button type="button" :disabled="!!busy" @click="open('local')">打开数据目录</button></div>
-      </article>
-      <article class="storage-card" aria-label="本地缓存">
-        <div class="storage-card-head"><h4>本地缓存</h4><span>{{ bytes(state.cacheBytes) }}</span></div>
-        <p>提示词封面及界面网络缓存。不会清除项目、待保存素材、原图或视频。</p>
-        <div v-if="confirmCache" class="storage-confirm" role="group" aria-label="确认清理本地缓存" @keydown.esc.stop.prevent="hideCacheConfirmation">
-          <p>清理后，部分封面需要联网重新加载。</p>
-          <div class="storage-actions"><button ref="cancelClear" type="button" :disabled="!!busy" @click="hideCacheConfirmation">取消</button><button type="button" class="storage-danger" :disabled="!!busy" @click="clear">确认清理</button></div>
-        </div>
-        <div v-else class="storage-actions"><button ref="clearTrigger" type="button" :disabled="!!busy" @click="showCacheConfirmation">清理缓存</button></div>
-      </article>
-      <article v-for="entry in media" :key="entry.kind" :aria-label="entry.title" class="storage-card">
-        <div class="storage-card-head"><h4>{{ entry.title }}</h4><span>{{ state[entry.kind].count }} 项 · {{ bytes(state[entry.kind].bytes) }}</span></div>
-        <p>{{ state[entry.kind].custom ? '新文件写入下方目录' : '新文件写入默认资产库' }}<span v-if="!state[entry.kind].available" class="storage-error"> · 目录不可用</span></p>
-        <code class="storage-path">{{ state[entry.kind].path }}</code>
-        <div class="storage-actions">
-          <button type="button" :aria-label="`更改${entry.title}目录`" :disabled="!!busy" @click="choose(entry.kind)">更改目录</button>
-          <button type="button" :aria-label="`打开${entry.title}目录`" :disabled="!!busy || !state[entry.kind].available" @click="open(entry.kind)">打开目录</button>
-          <button v-if="state[entry.kind].custom" type="button" :aria-label="`恢复${entry.title}默认目录`" :disabled="!!busy" @click="reset(entry.kind)">恢复默认</button>
-        </div>
-      </article>
+    <p v-if="directoryIssue || (error&&!paused)" class="storage-error" role="alert">{{error||'部分目录不可用，请在存储管理中检查磁盘。'}}</p>
+    <div class="gallery-tools">
+      <div class="gallery-kinds" role="group" aria-label="素材类型">
+        <button type="button" v-for="f in filters" :key="f.kind" :aria-pressed="kind===f.kind" :aria-label="f.title" @click="kind=f.kind">{{f.title}}<span v-if="state && f.kind!=='all'">{{state[f.kind].count}}</span></button>
+      </div>
+      <div class="gallery-controls">
+        <label class="gallery-search"><Icon name="search"/><input type="search" placeholder="搜索文件名" aria-label="搜索文件名" maxlength="128" v-model="text"/></label>
+        <select v-model="order" aria-label="素材排序"><option value="newest">最新优先</option><option value="oldest">最早优先</option><option value="size">文件从大到小</option></select>
+        <button class="storage-icon" type="button" :title="compact?'切换大图':'切换紧凑视图'" :aria-label="compact?'切换大图':'切换紧凑视图'" @click="compact=!compact">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><rect v-for="n in (compact?4:9)" :key="n" :x="3+(n-1)%(compact?2:3)*(compact?11:7)" :y="3+Math.floor((n-1)/(compact?2:3))*(compact?11:7)" :width="compact?7:4" :height="compact?7:4" rx="1"/></svg>
+        </button>
+      </div>
     </div>
+    <div ref="viewport" class="gallery-viewport" :data-parallel="policy.parallel" :data-cache-size="images.size" :aria-busy="loading" aria-label="本机素材列表" role="region" @scroll.passive="scroll">
+      <div v-if="loading || pageError || !total" class="gallery-state" role="status">
+        <Icon :name="pageError?'refresh':query?'search':'image'"/>
+        <strong>{{loading?'正在读取图库…':pageError||(query?'没有匹配的素材':kind==='video'?'还没有本地视频':kind==='image'?'还没有本地图片':'本地图库还没有素材')}}</strong>
+        <button v-if="pageError" type="button" @click="refresh">重新加载</button>
+        <button v-else-if="query||kind!=='all'" type="button" @click="resetFilters">查看全部</button>
+        <p v-else-if="!loading">工作台保存的图片和视频会显示在这里。</p>
+      </div>
+      <div v-else class="gallery-track" :style="{height:layout.height+'px'}">
+        <div class="gallery-grid" :style="{gridTemplateColumns:`repeat(${layout.columns},minmax(0,1fr))`,gridAutoRows:(layout.pitch-12)+'px',transform:`translateY(${Math.floor(layout.start/layout.columns)*layout.pitch}px)`}">
+          <template v-for="tile in tiles" :key="tile.i">
+            <button v-if="tile.item" type="button" class="gallery-tile" :data-tile="tile.i" :data-id="tile.item.id" :tabindex="active===tile.i?0:-1" :title="summary(tile.item)" :aria-label="`查看 ${tile.item.name}，第 ${tile.i+1} 项，共 ${total} 项`" aria-haspopup="dialog" @focus="active=tile.i" @keydown="gridKey($event,tile.i)" @click="navigate(tile.i)">
+              <span class="gallery-cover">
+                <img v-if="images.get(tile.item.id)" :src="images.get(tile.item.id)" alt="" draggable="false" decoding="async"/>
+                <span v-else-if="images.has(tile.item.id) && tile.item.kind!=='video'" class="gallery-missing"><Icon name="image"/>预览不可用</span>
+                <Icon v-else-if="tile.item.kind==='video'" name="play"/>
+                <span v-if="tile.item.kind==='video'" class="gallery-badge"><Icon name="play"/>{{duration(tile.item.duration)}}</span>
+                <span v-else-if="['image/gif','image/svg+xml'].includes(tile.item.mime)" class="gallery-badge">{{mediaFormat(tile.item)}}</span>
+              </span>
+              <span class="gallery-name">{{tile.item.name}}</span>
+            </button>
+            <div v-else class="gallery-placeholder" aria-hidden="true"></div>
+          </template>
+        </div>
+      </div>
+    </div>
+    <footer class="gallery-footer" v-if="total&&!pageError"><span>{{layout.visibleStart+1}}–{{layout.visibleEnd}} / {{total}} 项</span><span>点击查看大图　← → 切换素材</span></footer>
+    <DesktopGalleryViewer v-if="current" :item="current" :index="index" :total="total" :page-error="pageError" @navigate="navigate" @close="close"/>
+    <dialog ref="settings" class="storage-manager" aria-labelledby="storage-manager-title" @cancel.stop.prevent="dismissSettings">
+      <header class="storage-heading"><h3 id="storage-manager-title">存储管理</h3><button type="button" class="storage-icon" aria-label="关闭存储管理" :disabled="!!busy" @click="dismissSettings"><Icon name="close"/></button></header>
+      <p>更改目录仅影响新文件，已保存的素材仍可在图库中查看。</p>
+      <div v-if="state" class="storage-list">
+        <section v-for="entry in media" :key="entry.kind" class="storage-row">
+          <div><h4><Icon :name="entry.kind==='image'?'image':'play'"/>{{entry.title}}目录 <span>{{state[entry.kind].count}} 项 · {{bytes(state[entry.kind].bytes)}}</span></h4>
+            <span v-if="!state[entry.kind].available" class="storage-error">目录不可用</span>
+            <code>{{state[entry.kind].path}}</code>
+          </div>
+          <div class="storage-actions">
+            <button v-if="state[entry.kind].custom" type="button" :aria-label="`恢复${entry.title}默认目录`" :disabled="!!busy" @click="reset(entry.kind)">恢复默认</button>
+            <button type="button" :aria-label="`更改${entry.title}目录`" :disabled="!!busy" @click="choose(entry.kind)">更改目录</button>
+            <button type="button" class="storage-icon" :aria-label="`打开${entry.title}目录`" title="打开目录" :disabled="!!busy||!state[entry.kind].available" @click="open(entry.kind)"><Icon name="folder"/></button>
+          </div>
+        </section>
+        <section class="storage-row"><div><h4><Icon name="disk"/>工作台数据目录</h4><code>{{state.local.path}}</code></div>
+          <button type="button" :disabled="!!busy" @click="open('local')">打开数据目录</button>
+        </section>
+        <section class="storage-row"><div><h4><Icon name="bin"/>本地缓存 <span>{{bytes(state.cacheBytes)}}</span></h4>
+          <p>{{confirmCache?'清理后，部分封面需要联网重新加载。':'仅清理封面和界面缓存，保留项目、草稿和原始素材。'}}</p></div>
+          <div v-if="confirmCache" class="storage-actions" role="group" aria-label="确认清理本地缓存"><button type="button" ref="cancelClear" :disabled="!!busy" @click="hideCacheConfirmation">取消</button><button type="button" class="storage-danger" :disabled="!!busy" @click="clear">确认清理</button></div>
+          <button v-else ref="clearTrigger" type="button" :disabled="!!busy" @click="showCacheConfirmation">清理缓存</button>
+        </section>
+      </div>
+      <p v-if="error" class="storage-error" role="alert">{{error}}</p>
+      <p v-else-if="notice||busy" role="status">{{notice||busy}}</p>
+      <button v-if="!state && !busy" type="button" @click="readUsage">重新读取</button>
+    </dialog>
   </section>
 </template>
 
 <style scoped>
-.desktop-storage{display:grid;gap:12px;font-size:13px;color:var(--ink)}
-.storage-heading,.storage-card-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px 12px;flex-wrap:wrap}
-.storage-heading>div{flex:1 1 260px;min-width:0}
-.desktop-storage h3,.desktop-storage h4,.desktop-storage p{margin:0}
-.desktop-storage h3{font-size:16px;font-weight:650}
-.desktop-storage button{min-height:34px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r-sm,8px);background:var(--field,var(--panel));color:var(--ink);font:inherit;cursor:pointer}
-.desktop-storage button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.desktop-storage button:disabled{opacity:.6;cursor:default}
-.storage-heading p{margin-top:5px}
-.desktop-storage p,.storage-card-head span{color:var(--muted)}
-.storage-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,238px),1fr));gap:10px}
-.storage-card{display:grid;align-content:start;gap:7px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);min-width:0}
-.storage-card h4{font-size:14px;font-weight:650}.storage-card-head span{font-variant-numeric:tabular-nums}
-.storage-path{padding:6px 8px;border-radius:6px;color:var(--ink);background:var(--bg);overflow-wrap:anywhere;user-select:text;font-size:12px}
-.storage-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
-.desktop-storage .storage-actions button{min-height:34px;background:var(--bg)}
-.desktop-storage button:hover:not(:disabled){border-color:var(--accent)}
-.storage-confirm{display:grid;gap:8px;padding:9px;border:1px solid var(--line);border-radius:7px}
-.desktop-storage .storage-error,.desktop-storage .storage-danger{color:var(--storage-error)}
-.desktop-storage .storage-notice{color:var(--accent)}
+.desktop-storage{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;gap:16px;font-size:13px;color:var(--ink);container-type:inline-size;--quiet:color-mix(in srgb,var(--ink) 72%,var(--bg));--soft:color-mix(in srgb,var(--ink) 6%,var(--bg));--focus:color-mix(in srgb,var(--accent) 55%,var(--ink))}
+.desktop-storage *{box-sizing:border-box}
+.desktop-storage :is(h3,h4,p){margin:0}.desktop-storage h3{font-size:19px;font-weight:650}.desktop-storage p,.gallery-footer,.storage-title span,.storage-row h4 span{color:var(--quiet)}
+.storage-heading,.storage-title,.storage-actions,.gallery-tools,.gallery-kinds,.gallery-controls,.gallery-search,.gallery-footer,.storage-row,.storage-row h4{display:flex;align-items:center;gap:10px;min-width:0}
+.storage-heading,.storage-row,.gallery-tools,.gallery-footer{justify-content:space-between;flex:none}.storage-title{gap:13px;align-items:baseline;flex-wrap:wrap}.storage-title span,.gallery-footer{font-variant-numeric:tabular-nums}
+.desktop-storage :is(button,select){font:inherit;color:inherit;display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;min-height:34px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--field);white-space:nowrap}
+.desktop-storage button:hover:enabled,.gallery-tools select:hover{background:var(--field-hover)}.desktop-storage button:disabled{opacity:.5;cursor:default}.desktop-storage :is(button,select):focus-visible,.gallery-search:focus-within{outline:2px solid var(--focus);outline-offset:1px}
+.desktop-storage .storage-icon{width:34px;padding:0;flex:none}.storage-heading .storage-icon{border-color:transparent;background:none}.storage-actions{gap:8px;flex-wrap:wrap}
+.gallery-tools{gap:12px;flex-wrap:wrap}.gallery-kinds{gap:2px;padding:3px;background:var(--soft);border-radius:11px}.gallery-kinds button{border:none;background:transparent;color:var(--quiet);min-height:30px;gap:6px;border-radius:8px}.gallery-kinds button span{font-size:12px;font-variant-numeric:tabular-nums}.gallery-kinds button[aria-pressed=true]{color:var(--ink);background:var(--panel);box-shadow:0 1px 4px #0002;font-weight:600}.gallery-kinds button:focus-visible{outline-offset:-2px}
+.gallery-controls{gap:8px}.gallery-controls select{height:35px;padding:0 8px;max-width:135px}.gallery-controls .gallery-search{background:var(--field);border:1px solid var(--line);border-radius:var(--r-sm);padding:0 10px;height:35px;width:clamp(180px,24cqw,288px);color:var(--quiet);gap:7px}.gallery-search svg{flex:none;width:16px}.gallery-search input{border:none;background:none;color:var(--ink);padding:0;width:100%;min-width:0;font:inherit;outline:none}.gallery-search input::placeholder{color:var(--quiet)}.desktop-storage .gallery-search input:focus-visible{outline:none;box-shadow:none}
+.gallery-viewport{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;position:relative;scrollbar-width:thin;overflow-anchor:none;scrollbar-gutter:stable;contain:strict}.gallery-track{position:relative;width:100%}.gallery-grid{display:grid;position:absolute;top:0;left:0;width:100%;gap:12px}
+.gallery-grid .gallery-tile{min-width:0;display:grid;grid-template-rows:minmax(0,1fr) 23px;grid-template-columns:minmax(0,1fr);height:100%;gap:7px;padding:0;align-items:stretch;border:0;border-radius:12px;background:none;text-align:left;contain:layout paint}.gallery-grid .gallery-tile:hover:enabled{background:none}.gallery-tile:focus-visible{outline-offset:-2px!important}
+.gallery-cover,.gallery-placeholder{border-radius:12px;display:grid;place-items:center;background:var(--soft);height:100%;width:100%;overflow:hidden;position:relative;color:var(--quiet)}.gallery-placeholder{height:calc(100% - 30px)}
+.gallery-cover img{width:100%;height:100%;object-fit:cover;display:block;min-width:0;min-height:0;pointer-events:none}.gallery-tile:hover .gallery-cover::after,.gallery-tile:focus-visible .gallery-cover::after{position:absolute;content:'';inset:0;box-shadow:inset 0 0 0 2px var(--focus);border-radius:inherit;pointer-events:none}
+.gallery-name{display:block;text-overflow:ellipsis;overflow:hidden;font-size:12px;line-height:18px;min-width:0;align-self:start;padding:0 3px;color:var(--ink)}.gallery-missing{display:grid;justify-items:center;gap:6px;font-size:12px}.gallery-badge{position:absolute;bottom:8px;left:8px;padding:3px 7px;border-radius:6px;display:flex;gap:4px;align-items:center;color:white;background:#0c101acc;font-size:11px;font-weight:600}.gallery-badge svg{width:13px;height:13px;fill:currentColor}
+.gallery-footer{font-size:12px;gap:5px;flex-wrap:wrap}.gallery-state{min-height:100%;display:flex;gap:10px;align-items:center;justify-content:center;flex-direction:column;color:var(--quiet);text-align:center}.gallery-state strong{font-size:15px;color:var(--ink)}.gallery-state svg{width:42px;height:42px;stroke-width:1.25}
+.storage-manager{margin:auto;inset:0;position:fixed;width:min(740px,94vw);max-height:90dvh;overflow:auto;padding:22px 24px;background:var(--panel);border:1px solid var(--line);border-radius:20px;color:var(--ink);font:inherit;box-shadow:var(--wb-float-shadow,0 24px 80px #0004)}.storage-manager::backdrop{background:#090e177d}.storage-manager>p{margin:8px 0 10px;line-height:1.65}.storage-list{margin-top:14px}.storage-row{gap:18px;padding:18px 0;border-top:1px solid var(--line-soft)}.storage-row:last-child{padding-bottom:2px}.storage-row>div:first-child{flex:1;min-width:0}.storage-row h4{font-size:14px;font-weight:600;flex-wrap:wrap;gap:7px}.storage-row h4 span{font-size:12px;font-weight:400;margin-left:3px}.storage-row code,.storage-row p{margin-top:7px;display:block;user-select:text;overflow-wrap:anywhere;font:inherit;font-size:12px;color:var(--quiet)}.desktop-storage .storage-error,.desktop-storage .storage-danger{color:var(--storage-error)}
+@container(max-width:675px){.gallery-controls{width:100%}.gallery-controls .gallery-search{flex:1}.desktop-storage .storage-title{gap:4px 10px}.gallery-kinds button{padding-inline:10px}}
+@container(max-width:420px){.storage-title span,.gallery-footer span:last-child{display:none}.desktop-storage h3{font-size:16px}.gallery-controls select{max-width:110px}.manage-storage svg{display:none}.gallery-kinds{width:100%}.gallery-kinds button{flex:1}}
+@media(max-width:670px){.storage-row{flex-direction:column;align-items:start;gap:12px;padding:14px 0}.storage-manager{padding:16px}}
+@media(forced-colors:active){.gallery-kinds button[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-2px}}
 </style>

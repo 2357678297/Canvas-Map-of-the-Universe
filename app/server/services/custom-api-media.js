@@ -1,5 +1,5 @@
 import { customApiEndpointPath, joinCustomApiUrl } from '../../shared/user-custom-api.js';
-import { geminiImageBackground, imageBackgroundMode, resolveImageOutputFields, withPromptHints } from '../../shared/image-output-fields.js';
+import { geminiImageBackground, geminiSvgLayering, GEMINI_LAYERED_SVG_HINT, imageBackgroundMode, resolveImageOutputFields, withPromptHints } from '../../shared/image-output-fields.js';
 import { customApiRequest, customApiUpstreamError } from './custom-api-http.js';
 import { customApiError } from './user-custom-api-service.js';
 export const customMediaHeaders = (config, key, gemini = false) => gemini ? { 'x-goog-api-key': key } : { Authorization: 'Bearer ' + key };
@@ -27,16 +27,21 @@ export function buildCustomMediaRequest(task, key) {
       body = { model: binding.model, messages: [{ role: 'user', content }], stream: false, aspect_ratio: p.ratio, resolution: p.resolution, n: p.count };
     } else if (binding.endpointMode==='gemini-image') {
       if (p.count!==1) throw customApiError('Gemini 图片模板每次生成一张，请把数量改为 1');
+      const layered = geminiSvgLayering(binding.model, p.acceptSvg);
+      if (layered && !['1K', '2K', '4K'].includes(p.resolution)) throw customApiError('Banana 3 分层 SVG 请使用 1K、2K 或 4K。');
       const imageConfig = {
         ...(p.ratio !== 'auto' ? { aspectRatio: p.ratio } : {}), imageSize: p.resolution,
-        ...geminiImageBackground(binding.model, p.background),
+        ...(layered ? { task: 'SVG_LAYERING' } : geminiImageBackground(binding.model, p.background)),
       };
-      const parts = [{ text: task.prompt }, ...p.imageUrls.map(url => {
+      const hints = layered ? [GEMINI_LAYERED_SVG_HINT, ...(p.background === 'transparent' ? ['图案外和图层间的镂空保持透明。'] : [])] : [];
+      const parts = [{ text: withPromptHints(task.prompt, hints) }, ...p.imageUrls.map(url => {
         const m = url.match(/^data:([^;]+);base64,(.+)$/s);
         if (!m) throw customApiError('参考图必须先上传');
         return { inlineData: { mimeType: m[1], data: m[2] } };
       })];
-      body = { contents: [{ role: 'user', parts }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig } };
+      body = { contents: [{ role: 'user', parts }], generationConfig: {
+        responseModalities: ['TEXT', 'IMAGE'], imageConfig, ...(layered ? { thinkingConfig: { thinkingLevel: 'HIGH' } } : {}),
+      } };
     } else if (edit&&binding.endpointMode==='openai-images') {
       body=new FormData(); body.set('model',binding.model);body.set('prompt',task.prompt);body.set('n',String(p.count));body.set('size',dimensions(p.ratio,p.resolution));
       p.imageUrls.forEach((url,i)=>body.append('image[]',imageBlob(url),`reference-${i}.png`));
@@ -51,7 +56,23 @@ export function buildCustomMediaRequest(task, key) {
   if(!(body instanceof FormData))headers['Content-Type']='application/json';
   return {url,headers,body:body instanceof FormData?body:JSON.stringify(body)};
 }
-export function parseCustomMediaResult(data,kind) {
+// Keep a single result when a channel supplies two representations of the same image.
+export function imageReturnSource(item, transport = 'auto') {
+  if (typeof item === 'string') return item;
+  if (!item || typeof item !== 'object') return '';
+  const inline = item.inlineData || item.inline_data;
+  const file = item.fileData || item.file_data;
+  const links = [item.originalUrl, item.url, item.publicUrl, item.image_url?.url, item.image_url, file?.fileUri, file?.file_uri];
+  const link = links.find(value => typeof value === 'string' && value.trim() && !value.startsWith('data:'));
+  const encoded = [item.b64_json, item.base64, item.image_base64, inline?.data, ...links.filter(value => typeof value === 'string' && value.startsWith('data:'))]
+    .find(value => typeof value === 'string' && value.trim());
+  if (!encoded || (link && transport !== 'base64')) return link || '';
+  if (encoded.startsWith('data:')) return encoded;
+  const mime = String(inline?.mimeType || inline?.mime_type || item.mimeType || item.mime_type || item.mime || 'image/png').split(';', 1)[0].trim();
+  return `data:${mime};base64,${encoded}`;
+}
+
+export function parseCustomMediaResult(data,kind,{ svg = false, transport = 'auto' } = {}) {
   const payload=data.data&&!Array.isArray(data.data)?data.data:data;
   if(data.error||payload.error||['failed','error','cancelled'].includes(payload.status))throw customApiError('上游生成失败，请检查提示词或模型','CUSTOM_API_GENERATION_FAILED',502);
   if(kind==='video') {
@@ -59,17 +80,40 @@ export function parseCustomMediaResult(data,kind) {
     return {upstreamTaskId:id?String(id):'',status:url||['completed','succeeded','finished','success','done','complete','succeed','ok'].includes(payload.status)?'completed':'processing',urls:url?[url]:[],progress:Math.max(0,Math.min(100,Number(payload.progress)||0))};
   }
   const urls=[];
-  for(const item of (Array.isArray(data.data)?data.data:data.images||[])) {
-    if(typeof item==='string')urls.push(item);else if(item.url)urls.push(item.url);else if(item.b64_json)urls.push('data:image/png;base64,'+item.b64_json);
+  const addSvg = text => {
+    if (!svg || typeof text !== 'string' || text.length > 8 * 1024 * 1024) return false;
+    const begin = text.search(/<svg[\s>]/);
+    const end = text.indexOf('</svg>', begin);
+    if (begin < 0 || end < 0) return false;
+    const source = text.slice(begin, end + 6);
+    urls.push('data:image/svg+xml;base64,' + Buffer.from(source).toString('base64'));
+    return true;
+  };
+  const addText = text => {
+    if (typeof text !== 'string' || addSvg(text)) return;
+    for (const match of text.matchAll(/!\[[^\]]*\]\((https:\/\/[^\s)]+|data:image\/[^\s)]+)\)/g)) urls.push(match[1]);
+    if (/^(https:\/\/|data:image\/)/.test(text.trim())) urls.push(text.trim());
+  };
+  const addImage = item => {
+    if (addSvg(typeof item === 'string' ? item : item?.svg)) return;
+    const source = imageReturnSource(item, transport);
+    if (source) urls.push(source);
+  };
+  for (const item of (Array.isArray(data.data) ? data.data : payload.images || [])) addImage(item);
+  addImage(payload);
+  const content = payload.choices?.[0]?.message?.content;
+  if (Array.isArray(content)) for (const part of content) { addImage(part); addText(part.text); }
+  else addText(content);
+  for (const candidate of payload.candidates || []) {
+    const parts = candidate.content?.parts || [];
+    if (svg) addText(parts.filter(part => !part.thought && typeof part.text === 'string').map(part => part.text).join(''));
+    for (const part of parts) if (!part.thought) addImage(part);
   }
-  if(data.url)urls.push(data.url);
-  const content=data.choices?.[0]?.message?.content;
-  if(typeof content==='string') {
-    for(const match of content.matchAll(/!\[[^\]]*\]\((https:\/\/[^\s)]+|data:image\/[^\s)]+)\)/g))urls.push(match[1]);
-    if(/^(https:\/\/|data:image\/)/.test(content.trim()))urls.push(content.trim());
-  } else if(Array.isArray(content))for(const part of content)if(part.image_url?.url)urls.push(part.image_url.url);
-  for(const candidate of data.candidates||[])for(const part of candidate.content?.parts||[])if(part.inlineData?.data)urls.push(`data:${part.inlineData.mimeType||'image/png'};base64,${part.inlineData.data}`);
   if(!urls.length)throw customApiError('上游没有返回图片，请检查图片模型和接口模板','CUSTOM_API_IMAGE_MISSING',502);
+  if (transport !== 'auto') {
+    const preferred = url => Number(url.startsWith('data:') === (transport === 'base64'));
+    urls.sort((a, b) => preferred(b) - preferred(a));
+  }
   return {status:'completed',urls:urls.slice(0,4)};
 }
 export async function limitedResponse(response,maxBytes=64*1024*1024) {

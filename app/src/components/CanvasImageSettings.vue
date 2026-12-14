@@ -72,7 +72,7 @@
     <div class="image-settings-line image-settings-background">
       <div class="image-settings-background-copy">
         <span class="image-settings-label">透明背景</span>
-        <span :id="`${id}-transparency`">{{ !settings.canTransparent ? '当前模型未开放透明背景' : settings.promptTransparency ? '通过提示词请求透明 PNG，效果取决于渠道' : '开启后请求带透明通道的 PNG' }}</span>
+        <span :id="`${id}-transparency`">{{ !settings.canTransparent ? '当前模型未开放透明背景' : settings.nativeSvgLayering && settings.acceptSvg ? '在分层 SVG 提示词中保留透明镂空' : settings.promptTransparency ? '通过提示词请求透明 PNG，效果取决于渠道' : '开启后请求带透明通道的 PNG' }}</span>
       </div>
       <button type="button" class="image-settings-switch canvas-settings-switch" role="switch" aria-label="透明背景" :aria-describedby="`${id}-transparency`" :aria-checked="settings.transparent" :disabled="!settings.canTransparent" :title="settings.canTransparent ? undefined : '当前模型未开放透明背景'" @click="emit('change', 'imageBackground', settings.transparent ? 'auto' : 'transparent')"><i aria-hidden="true"/></button>
     </div>
@@ -80,17 +80,9 @@
     <div class="image-settings-line image-settings-background">
       <div class="image-settings-background-copy">
         <span class="image-settings-label">接受 SVG</span>
-        <span :id="`${id}-svg`">开启后按协议补上矢量输出要求；不同上游的字段位置由协议自动识别</span>
+        <span :id="`${id}-svg`">{{ settings.svgAllowed === false ? '偏好设置中未勾选 SVG' : settings.nativeSvgLayering ? '请求 Banana 3 分层 SVG 和合成预览' : settings.svgOnly ? '画布仅接收 SVG' : '优先请求 SVG，实际格式由渠道决定' }}</span>
       </div>
-      <button type="button" class="image-settings-switch canvas-settings-switch" role="switch" aria-label="接受 SVG" :aria-describedby="`${id}-svg`" :aria-checked="settings.acceptSvg" @click="emit('change', 'imageAcceptSvg', !settings.acceptSvg)"><i aria-hidden="true"/></button>
-    </div>
-
-    <div class="image-settings-line image-settings-background">
-      <div class="image-settings-background-copy">
-        <span class="image-settings-label">SVG 图层堆叠展开</span>
-        <span :id="`${id}-svg-layers`">图片节点里把 SVG 的图层组按堆叠展开，便于逐层查看</span>
-      </div>
-      <button type="button" class="image-settings-switch canvas-settings-switch" role="switch" aria-label="SVG 图层堆叠展开" :aria-describedby="`${id}-svg-layers`" :aria-checked="settings.svgLayers" @click="emit('change', 'imageSvgLayers', !settings.svgLayers)"><i aria-hidden="true"/></button>
+      <button type="button" class="image-settings-switch canvas-settings-switch" role="switch" aria-label="接受 SVG" :aria-describedby="`${id}-svg`" :aria-checked="settings.acceptSvg" :disabled="settings.svgAllowed === false || settings.svgOnly" @click="emit('change', 'imageAcceptSvg', !settings.acceptSvg)"><i aria-hidden="true"/></button>
     </div>
 
     <section class="image-settings-group image-settings-count" role="group" :aria-labelledby="`${id}-count`">
@@ -218,10 +210,10 @@ useCanvasAnchoredPanel(panel, () => props.anchor, () => props.viewport)
 .canvas-image-settings button, .canvas-image-settings input { font-family: inherit; }
 .canvas-image-settings button { cursor: pointer; }
 .canvas-image-settings button:disabled { cursor: default; }
-.image-settings-switch[aria-label="透明背景"] { min-width: 40px; min-height: 28px; justify-content: flex-end; }
-.image-settings-switch[aria-label="透明背景"]::before { inset: 0; }
-.image-settings-switch[aria-label="透明背景"]:disabled { opacity: .48; cursor: not-allowed; }
-.image-settings-switch[aria-label="透明背景"][aria-checked="true"] { --canvas-settings-on: var(--ui-action, #2563eb); }
+.image-settings-background .image-settings-switch { min-width: 40px; min-height: 28px; justify-content: flex-end; }
+.image-settings-background .image-settings-switch::before { inset: 0; }
+.image-settings-background .image-settings-switch:disabled { opacity: .58; cursor: not-allowed; }
+.image-settings-background .image-settings-switch[aria-checked="true"] { --canvas-settings-on: var(--ui-action, #2563eb); }
 .image-settings-chip {
   display: grid;
   place-content: center;

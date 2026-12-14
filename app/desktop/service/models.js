@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { effectiveCapabilities, normalizeCapabilitySpec } from '../../shared/model-capability-schema.js';
 import { IMAGE_RATIO_CHOICES, STANDARD_IMAGE_QUALITIES, desktopGptImageProfile } from '../../shared/image-size-presets.js';
-import { imageBackgroundMode } from '../../shared/image-output-fields.js';
+import { geminiSvgLayering, imageBackgroundMode } from '../../shared/image-output-fields.js';
 import { desktopError } from './store.js';
 import { desktopAdapters as ADAPTERS, desktopFeatureLabels, desktopListFormats } from '../../shared/desktop-model-config.js';
 import { createCallScriptLibrary } from './call-scripts.js';
@@ -127,6 +127,7 @@ function customCatalog(connection, model) {
   } });
   return { id: desktop, modelId: desktop, role: video ? 'video-generate' : image ? 'generate' : family, label: model.label, name: model.label, source: 'custom', active: true, available: true, visible: true, allowed: true, tierAllowed: true, adapterId: model.adapter, protocol: connection.protocol, desktopFeatures: enabled, supportsRefs: allowsReference, supportsMask: enabled.includes('masked-edit'), maxReferenceImages: capabilitySpec.inputs.referenceImages.max, capabilities: capabilitySpec, capabilitySpec,
     ...(backgroundMode ? { backgroundMode } : {}),
+    ...(image && model.adapter === 'gemini-image' && geminiSvgLayering(model.model, true) ? { nativeSvgLayering: true } : {}),
     ...(videoProfile?.bindings ? { desktopVideoBindings: true, publicVideoReferences: videoProfile.publicReferences } : {}),
     ...(imageQuality ? { supportedQualities, defaultQuality: 'auto' } : {}) };
 }

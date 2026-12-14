@@ -1,11 +1,45 @@
 import test from 'node:test'
 import { deepStrictEqual, equal, ok, rejects } from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, writeFile, symlink, statfs } from 'node:fs/promises'
+import { createProgramSpaceReader } from '../program-space.mjs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createDesktopUsage } from '../usage.mjs'
 import { createStudioHandler, ONBOARDING_URL, SESSION_HEADER, STUDIO_ORIGIN, WORKBENCH_URL } from '../host.mjs'
+
+test('program space counts the current installation only, without following linked directories', async t => {
+  const parent = await mkdtemp(join(tmpdir(), 'studio-space-'))
+  t.after(() => rm(parent, { recursive: true, force: true }))
+  const current = join(parent, 'current')
+  const previous = join(parent, 'previous')
+  await mkdir(join(current, 'resources'), { recursive: true })
+  await mkdir(previous)
+  const exe = join(current, 'Studio.exe')
+  await writeFile(exe, Buffer.alloc(11))
+  await writeFile(join(current, 'resources', 'app.asar'), Buffer.alloc(99))
+  await writeFile(join(previous, 'Studio.exe'), Buffer.alloc(300))
+  await symlink(previous, join(current, 'link'), process.platform === 'win32' ? 'junction' : 'dir')
+  const read = createProgramSpaceReader(exe)
+  const pending = read()
+  equal(pending, read())
+  const result = await pending
+  equal(result.programBytes, 110)
+  const volume = await statfs(current)
+  ok(Math.abs(result.availableBytes - volume.bavail * volume.bsize) < 128 * 1024 * 1024)
+  await writeFile(join(current, 'new.dat'), Buffer.alloc(5))
+  equal((await read()).programBytes, 115)
+})
+
+test('failed folder scan leaves a valid zero free-space reading intact', async () => {
+  const read = createProgramSpaceReader(join(tmpdir(), 'current', 'app.exe'), {
+    statfs: async () => ({ bavail: 0n, bsize: 4096n }),
+    readdir: async () => { throw Error('offline') },
+  })
+  const result = await read()
+  equal(result.availableBytes, 0)
+  equal(result.programBytes, null)
+})
 
 test('activation and creative records are retried with the same batch and send only public counters', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'walangx-usage-'))

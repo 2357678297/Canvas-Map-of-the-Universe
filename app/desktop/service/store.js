@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { openMediaFolders, unavailableFolder } from './storage-paths.js';
+import { openGalleryIndex } from './local-gallery.js';
 
 export const MAX_ASSET_BYTES = 256 * 1024 * 1024;
 export const MAX_IMAGE_BYTES = 48 * 1024 * 1024;
@@ -14,8 +15,9 @@ export function desktopError(message, code = 'DESKTOP_INVALID_REQUEST', status =
   return Object.assign(new Error(message), { code, status });
 }
 
-export function assetMime(value) {
+export function assetMime(value, imageResult = false) {
   const mime = String(value || '').split(';')[0].trim().toLowerCase();
+  if (imageResult === true && mime === 'image/svg+xml') return mime;
   if (IMAGE_TYPES.has(mime) || VIDEO_TYPES.has(mime)) return mime;
   throw desktopError('不支持此媒体文件格式', 'DESKTOP_ASSET_TYPE');
 }
@@ -80,7 +82,7 @@ export function openStore(dataDir) {
     }
   }
   return {
-    read, list, write, once, transaction,
+    read, list, write, once, transaction, gallery: openGalleryIndex(db),
     hasActiveGeneration: () => Boolean(activeGeneration.get()),
     remove: (category, id) => remove.run(category, id),
     chat: id => read('chat', id) || { messages: [], summary: '' },
@@ -111,7 +113,7 @@ export function openAssets(dataDir, store) {
     const path = file(root, hasPreview ? record.previewSha256 : record.sha256);
     try {
       const info = lstatSync(path);
-      if (info.isFile() && !info.isSymbolicLink()) return { root, path, mime: hasPreview ? 'image/webp' : record.mime };
+      if (info.isFile() && !info.isSymbolicLink()) return { root, path, mime: hasPreview ? record.previewMime || 'image/webp' : record.mime };
     } catch { /* The drive or original may have been moved outside Studio. */ }
     throw desktopError('本机文件不存在，请检查储存目录和磁盘。', 'DESKTOP_ASSET_MISSING', 404);
   }
@@ -132,9 +134,9 @@ export function openAssets(dataDir, store) {
     }
     return sha256;
   }
-  async function save({ bytes, mime, name, source = 'upload', layout = {}, id = randomUUID(), previewBytes }) {
+  async function save({ bytes, mime, name, source = 'upload', layout = {}, id = randomUUID(), previewBytes, previewMime, svgInfo }) {
     if (!Buffer.isBuffer(bytes)) bytes = Buffer.from(bytes || []);
-    mime = assetMime(mime);
+    mime = assetMime(mime, source === 'generated');
     const kind = mime.startsWith('video/') ? 'video' : 'image';
     if (!bytes.length || bytes.length > (kind === 'image' ? MAX_IMAGE_BYTES : MAX_ASSET_BYTES)) {
       throw desktopError('媒体文件为空或超过大小限制', 'DESKTOP_ASSET_SIZE', 413);
@@ -151,7 +153,9 @@ export function openAssets(dataDir, store) {
       return store.write('asset', id, {
         id, assetId: id, url, originalUrl: url, publicUrl: url, previewUrl: previewSha256 ? `${url}/preview` : url,
         name: String(name || (kind === 'video' ? 'video.mp4' : 'image.png')).slice(0, 255),
-        mime, size: bytes.length, sha256, previewSha256, ...(storageKey ? { storageKey } : {}), kind, type: kind, mediaType: kind, source, layout,
+        mime, size: bytes.length, sha256, previewSha256, ...(previewSha256 && previewMime === 'image/png' ? { previewMime } : {}),
+        ...(mime === 'image/svg+xml' && svgInfo ? { svgInfo } : {}),
+        ...(storageKey ? { storageKey } : {}), kind, type: kind, mediaType: kind, source, layout,
         expiresAt: null, persistent: true, createdAt: Date.now(),
       });
     });
@@ -177,5 +181,5 @@ export function openAssets(dataDir, store) {
     if (!item) throw desktopError('素材不存在', 'DESKTOP_ASSET_MISSING', 404);
     return store.write('asset', id, { ...item, layout: { ...item.layout, ...update } });
   }
-  return { get, list, locate, folders, save, remove, updateLayout, wait: () => operations };
+  return { get, list, locate, folders, gallery: store.gallery, save, remove, updateLayout, wait: () => operations };
 }

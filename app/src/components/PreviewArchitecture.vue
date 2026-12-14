@@ -33,6 +33,7 @@
         <symbol id="wc-icon-layout" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
         <symbol id="wc-icon-grid-cut" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM9.3 4v16M14.7 4v16M4 9.3h16M4 14.7h16"/></symbol>
         <symbol id="wc-icon-ungroup" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><path d="m14 7 3-3 3 3M17 4v6M10 17l-3 3-3-3M7 20v-6"/></symbol>
+        <symbol id="wc-icon-director" viewBox="0 0 24 24"><path d="M3 10h18v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zm0 0L2 6l18-4 1 4zM6 5l3 3m3-4 3 3M3 14h18m-12-4-2 4m8-4-2 4"/></symbol>
         <symbol id="wc-icon-frame" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
         <symbol id="wc-icon-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></symbol>
         <symbol id="wc-icon-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 2-2 6 6"/></symbol>
@@ -278,9 +279,10 @@
         <button v-else-if="!isDesktopStudio" class="theme-btn" type="button" @click="goHomeForAuth" style="font-size:12px;padding:0 10px" title="登录" aria-label="登录"><span class="sg-legacy-label">登录</span><svg class="sg-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.4"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></svg></button>
         </div>
     </header>
-    <DesktopStudioSettings v-if="isDesktopStudio && showStudioSettings" ref="studioSettings" :project-id="activeProjectId" :theme="theme"
+    <DesktopStudioSettings v-if="isDesktopStudio && showStudioSettings" ref="studioSettings" :project-id="activeProjectId" :project-name="activeCanvasProject?.name" :theme="theme"
       :app-version="desktopVersion" :app-build="desktopBuildId" :update-state="updateStateView"
       @check-update="manualCheckUpdate"
+      @canvas-results="setCanvasResults"
       :before-sync="saveDesktopStudioProject" :canvas-plugins="desktopCanvasPlugins" :prompt-source="desktopPromptSource"
       @close="showStudioSettings = false" @changed="loadModels" @platform-status="desktopPlatformConnected = $event"
       @project-changed="refreshDesktopStudioProject" @theme="theme !== $event && toggleTheme()" @appearance="showWallpaper = true"
@@ -401,7 +403,7 @@
               @import-url="openMediaLinkImport"
               @toggle-node="contextNodeExpanded = !contextNodeExpanded"
               @choose-node="chooseContextNode"
-              @toggle-tool="contextToolExpanded = !contextToolExpanded"
+              @toggle-tool="contextToolExpanded = !contextToolExpanded; repositionCanvasContextMenu()"
               @paste="pasteFromClipboard"
               @import-workflow="importGroupWorkflowFromContext"
               @reset-card-size="resetContextCardSize"
@@ -557,9 +559,10 @@
                 <span
                   v-if="isCanvasDisplayMedia(c) && !isVideoCard(c) && imageResolutionLabel(c._pixelW, c._pixelH)"
                   class="canvas-resolution-badge"
-                  title="原始媒体分辨率"
-                >{{ imageResolutionLabel(c._pixelW, c._pixelH) }}</span>
-                <template v-if="isImportTextCard(c)">
+                   :title="c._resultNotice || (hasCanvasSvgStack(c) ? 'PNG 预览尺寸' : '原始媒体分辨率')"
+                >{{ canvasResultLabel(c) }}{{ imageResolutionLabel(c._pixelW, c._pixelH) }}</span>
+                <DirectorCard v-if="c.kind === 'directorStage'" :card="c" @open="openDirector(c)" />
+                <template v-else-if="isImportTextCard(c)">
                   <div class="canvas-import-text" :style="canvasImportTextStyle(c)">{{ c._importPayload?.text || '' }}</div>
                 </template>
                 <template v-else-if="isImportShapeCard(c)">
@@ -1102,6 +1105,17 @@
                   >{{ isDesktopStudio ? '本机保存失败，点击重试' : '上传失败，点击重试' }}</button>
                 </template>
                 <template v-else>
+                  <button
+                    v-if="hasCanvasSvgStack(c)"
+                    type="button"
+                    class="canvas-svg-stack-back"
+                    aria-label="查看 SVG 原件"
+                    aria-haspopup="dialog"
+                    title="查看 SVG 原件"
+                    @pointerdown.stop
+                    @dblclick.stop
+                    @click.stop="viewCard(c, { showSvg: true, returnFocus: $event.currentTarget })"
+                  ><span aria-hidden="true">SVG</span></button>
                   <img
                     v-if="c.url && !c._imageBroken"
                     class="canvas-card-img"
@@ -1139,10 +1153,10 @@
                     @click.stop="retryCanvasMediaUpload(c)"
                   >{{ isDesktopStudio ? '本机保存失败，点击重试' : '上传失败，点击重试' }}</button>
                 </template>
-                <button type="button" class="canvas-link-handle out" :title="isVideoCard(c) ? '拖出视频链接（松在空白处创建视频提示词）' : (isInfoCard(c) ? '拖到提示词卡，输出完整文本' : (isSeedreamOperationCard(c) ? '拖出 Seedream 结果链接' : '拖出链接（松在空白处可生成提示词卡）'))" @pointerdown.stop="onLinkHandlePointerDown($event, c, 'out')">
+                <button v-if="c.kind !== 'directorStage'" type="button" class="canvas-link-handle out" :title="isVideoCard(c) ? '拖出视频链接（松在空白处创建视频提示词）' : (isInfoCard(c) ? '拖到提示词卡，输出完整文本' : (isSeedreamOperationCard(c) ? '拖出 Seedream 结果链接' : '拖出链接（松在空白处可生成提示词卡）'))" @pointerdown.stop="onLinkHandlePointerDown($event, c, 'out')">
                   <span class="canvas-link-handle-hit-area" aria-hidden="true"></span>
                 </button>
-                <button v-if="!isInfoCard(c)" type="button" class="canvas-link-handle in" title="作为链接目标" @pointerdown.stop="onLinkHandlePointerDown($event, c, 'in')">
+                <button v-if="!isInfoCard(c) && c.kind !== 'directorStage'" type="button" class="canvas-link-handle in" title="作为链接目标" @pointerdown.stop="onLinkHandlePointerDown($event, c, 'in')">
                   <span class="canvas-link-handle-hit-area" aria-hidden="true"></span>
                 </button>
                 <button
@@ -1171,7 +1185,11 @@
                @dblclick.stop
              >
                <CanvasNodeBar :kind="selectedNodeBarKind" :label="selectedNodeBarLabel" class="canvas-primary-bar">
-                 <template v-if="isPromptCard(activeCard)">
+                 <template v-if="activeCard.kind === 'directorStage'">
+                   <CanvasNodeAction icon="director" label="进入导演台" tone="primary" @click.stop="openDirector(activeCard)" />
+                   <CanvasNodeAction icon="trash" label="删除导演台" tone="danger" @click.stop="removeCard(activeCard.id)" />
+                 </template>
+                 <template v-else-if="isPromptCard(activeCard)">
                    <template v-if="!mediaDescriptionTaskRunning(activeCard) && !mediaDescriptionTaskFailed(activeCard)">
                      <CanvasNodeAction icon="image" label="图片模式" :aria-pressed="!isVideoPromptCard(activeCard)" @click.stop="setPromptCardOutputKind(activeCard, 'image')" />
                      <CanvasNodeAction v-if="activeCard.workflowKind !== 'image_prompt'" icon="video-prompt" label="视频模式" :aria-pressed="isVideoPromptCard(activeCard)" @click.stop="setPromptCardOutputKind(activeCard, 'video')" />
@@ -1241,7 +1259,7 @@
                     <CanvasNodeAction icon="eye" label="查看图片" aria-haspopup="dialog" @click.stop="viewCard(activeCard)" />
                    <CanvasNodeAction v-if="cardSegPack(activeCard).psd" icon="layout" label="下载本组 PSD" tone="primary" @click.stop="downloadSegPack(activeCard, 'psd')" />
                    <CanvasNodeAction v-if="cardSegPack(activeCard).zip" icon="file" label="下载本组 ZIP" @click.stop="downloadSegPack(activeCard, 'zip')" />
-                   <CanvasNodeAction icon="upscale" label="4K超分" :disabled="activeCard.loading" @click.stop="upscaleCard(activeCard)" />
+                    <CanvasNodeAction v-if="isPlatformSignedIn" icon="upscale" label="4K超分" :disabled="activeCard.loading" @click.stop="upscaleCard(activeCard)" />
                    <CanvasNodeAction icon="trash" label="删除" aria-label="删除图片卡" tone="danger" @click.stop="removeCard(activeCard.id)" />
                  </template>
                  <CanvasNodeAction v-else icon="trash" label="删除节点" tone="danger" @click.stop="removeCard(activeCard.id)" />
@@ -2674,7 +2692,7 @@
         <span>{{ viewerLibraryOrigin ? '返回资产库' : '关闭' }}</span>
       </button>
       <div ref="viewerStageRef" class="viewer-stage" :style="viewerStyle">
-        <img class="viewer-img" :src="viewerImg" @click.stop @dragstart.prevent>
+         <img class="viewer-img" :src="viewerLayerUrl || viewerImg" @click.stop @dragstart.prevent>
         <div v-if="viewerSelBoxStyle" class="viewer-bbox" :style="viewerSelBoxStyle" aria-hidden="true"><span></span></div>
         <!-- 框选工具：仅从浪浪窗口打开图片时提供 -->
         <div
@@ -2701,6 +2719,9 @@
         :local-folder="isDesktopStudio && !isPlatformSignedIn"
         :folder-opening="viewerFolder.opening"
         :folder-error="viewerFolder.error"
+         :svg-layers="viewerSvg"
+         @toggle-layers="toggleViewerLayers"
+         @set-layer="setViewerLayer"
         @update:prompt="viewerSelPrompt = $event"
         @clear="clearViewerSelection"
         @fill="fillComposerFromViewerSelection"
@@ -2831,11 +2852,16 @@
     <div class="modal-b" style="font-size:14px;line-height:1.8" :style="{textAlign: announcement?.align || 'center'}" v-html="announcement?.text || '暂无公告'"></div>
   </div>
 </div>
+<DirectorWorkspace v-if="directorBridge" :bridge="directorBridge" :theme="theme" @close="closeDirector" />
 <VideoTrimDialog ref="videoTrimDialog" :theme="theme" />
 </template>
 
 <script setup>
-import { ref, shallowRef, reactive, computed, onMounted, onUnmounted, nextTick, watch, defineComponent, h, useId } from 'vue'
+import { ref, shallowRef, reactive, computed, onMounted, onUnmounted, nextTick, watch, defineComponent, defineAsyncComponent, h, useId } from 'vue'
+import DirectorCard from '../director/DirectorCard.vue'
+import { createDirectorDocument } from '../director/document.js'
+import { createDirectorBridge } from '../director/bridge.js'
+const DirectorWorkspace = defineAsyncComponent(() => import('../director/DirectorWorkspace.vue'))
 import { useRouter } from 'vue-router'
 import DotMatrixLoader from './DotMatrixLoader.vue'
 import CustomSelect from './CustomSelect.vue'
@@ -2850,6 +2876,7 @@ import { desktopAudioFeature } from '../../shared/desktop-model-config.js'
 import DesktopMediaImportDialog from './DesktopMediaImportDialog.vue'
 import CanvasImageInfoDialog from './CanvasImageInfoDialog.vue'
 import { isDesktopStudio, studioRequest } from '../utils/desktopStudio.js'
+import { resultFormat } from '../../shared/canvas-result-preferences.js'
 import { exportConversations, importConversations } from '../../shared/project-conversations.js'
 import { aiEditFunctionKey as editFunctionKey, availableAiEditModels, selectAiEditModelId } from '../utils/ai-edit-model-catalog.js'
 import UserCustomApiTaskCard from './lalang-cards/UserCustomApiTaskCard.vue'
@@ -3313,6 +3340,14 @@ const showViewer = ref(false), viewerImg = ref(''), viewerZoom = ref(100), viewe
 const viewerOverlayRef = ref(null)
 const viewerLibraryOrigin = ref('')
 const viewerFolder = ref({ assetId: '', opening: false, error: '' })
+const viewerOriginal = ref('')
+const canvasPreviewMimes = reactive(new Map())
+const pendingCanvasPreviewMimes = new Set()
+const viewerSvg = ref(null)
+const viewerLayerUrl = computed(() => {
+  const svg = viewerSvg.value
+  return svg?.open && svg.index >= 0 ? `${svg.path}/${svg.index}` : ''
+})
 let viewerLibraryReturnFocus = null
 function onViewerKeydown(event) {
   if (!showViewer.value || event.key !== 'Escape') return
@@ -4244,7 +4279,7 @@ function syncMultiBarPos() {
   for (const id of ids) {
     const card = findCardById(id)
     if (!card) continue
-    const cr = canvasWorldRectToViewportRect(rectOfCard(card), camera, viewportWidth, viewportHeight)
+    const cr = canvasWorldRectToViewportRect(rectOfCardForLink(card), camera, viewportWidth, viewportHeight)
     minL = Math.min(minL, cr.left)
     minT = Math.min(minT, cr.top)
     maxR = Math.max(maxR, cr.right)
@@ -4743,7 +4778,7 @@ function isVideoCard(c) {
   return mediaCardType(c) === 'video' || isVideoMediaItem(c)
 }
 function isImageNode(c) {
-  if (!c || isPromptCard(c) || isSeedreamOperationCard(c) || isInfoCard(c) || isVideoReportCard(c) || isVideoCard(c) || isImportTextCard(c) || isImportShapeCard(c) || isCanvasImportToolCard(c)) return false
+  if (!c || c.kind === 'directorStage' || isPromptCard(c) || isSeedreamOperationCard(c) || isInfoCard(c) || isVideoReportCard(c) || isVideoCard(c) || isImportTextCard(c) || isImportShapeCard(c) || isCanvasImportToolCard(c)) return false
   if (isMediaCard(c)) return mediaCardType(c) === 'image'
   return true
 }
@@ -4903,6 +4938,7 @@ function cardPixelSize(ratio = '1:1', card = null) {
   return imageNodeSize(ratio)
 }
 function canvasCardKind(card) {
+  if (card?.kind === 'directorStage') return 'directorStage'
   if (isSeedreamOperationCard(card)) return 'seedream-operation'
   if (isCanvasImportToolCard(card)) return 'canvas-import-tool'
   if (isPromptCard(card)) return 'prompt'
@@ -4912,6 +4948,7 @@ function canvasCardKind(card) {
   return 'image'
 }
 function canvasCardDefaultSize(card) {
+  if (card?.kind === 'directorStage') return directorCardSize
   if (isSeedreamOperationCard(card)) return { w: 560, h: 620 }
   if (isPromptCard(card)) return promptCardSize(card.ratio || card.r || 'auto')
   if (isInfoCard(card)) {
@@ -5377,6 +5414,7 @@ function resetCanvasTransientDom() {
 }
 function cancelCanvasSinglePointerGesture() {
   clearCanvasMarqueeHold(canvasPointer)
+  if (canvasPointer?.mode === 'group') applyTransientGroupOutline(canvasPointer.groupId, 0, 0)
   canvasMarquee.value = null
   canvasPanning.value = false
   resetCanvasTransientDom()
@@ -5560,9 +5598,12 @@ function onCardPointerDown(e, card) {
     return
   }
   const groupedIds = e.altKey ? [card.id] : groupIdsForNode(cards.value, card.id)
-  if (groupedIds.length > 1) {
-    setCanvasPick(groupedIds)
-    activeCardId.value = null
+  // Marquee and Shift selections take priority when dragging a picked card.
+  const dragSelection = !e.altKey && canvasPickIds.value.length > 1 && isCanvasPicked(card.id)
+  const dragIds = dragSelection ? canvasPickIds.value.slice() : groupedIds
+  if (dragIds.length > 1) {
+    const groupId = dragSelection ? selectedCanvasGroup.value?.id : card.groupId
+    if (!dragSelection) setCanvasPick(dragIds)
     hideCardToolbar()
     canvasDragCardId.value = card.id
     canvasPointer = {
@@ -5570,9 +5611,11 @@ function onCardPointerDown(e, card) {
       id: e.pointerId,
       x: e.clientX,
       y: e.clientY,
-      groupId: card.groupId,
-      cardIds: groupedIds,
-      origins: groupedIds.map((id) => {
+      groupId,
+      cardIds: dragIds,
+      clickIds: groupedIds,
+      anchor: { x: Number(card.cx) || 0, y: Number(card.cy) || 0 },
+      origins: dragIds.map((id) => {
         const item = findCardById(id)
         return { id, x: Number(item?.cx) || 0, y: Number(item?.cy) || 0 }
       }),
@@ -5735,8 +5778,9 @@ function commitTransientCanvasDom() {
 }
 
 function applyTransientGroupOutline(groupId, dx, dy) {
+  if (!groupId) return
   const element = canvasWorld.value?.querySelector?.(canvasDomSelector('data-group-id', groupId))
-  if (element) element.style.transform = `translate3d(${dx}px, ${dy}px, 0)`
+  if (element) element.style.transform = dx || dy ? `translate3d(${dx}px, ${dy}px, 0)` : ''
 }
 
 function updateIncidentLinkDom(nodeIds) {
@@ -5826,11 +5870,9 @@ function onCanvasPointerMove(e) {
   if (canvasPointer.mode === 'group') {
     canvasPointer.moved = Math.max(canvasPointer.moved || 0, Math.hypot(dx, dy))
     if ((canvasPointer.moved || 0) < 6) return
-    const anchor = canvasPointer.origins?.[0]
-    if (!anchor) return
     cancelCanvasTouchContextMenu()
     ensureCanvasPointerHistory(canvasPointer)
-    const sharedDelta = sharedSnappedDelta(anchor, dx / scale, dy / scale, (value) => (
+    const sharedDelta = sharedSnappedDelta(canvasPointer.anchor, dx / scale, dy / scale, (value) => (
       snapCanvasCoordinate(value, gridSnapEnabled.value)
     ))
     for (const origin of canvasPointer.origins || []) {
@@ -5934,8 +5976,10 @@ function onCanvasPointerUp(e) {
     }
   }
   if (ptr.mode === 'group') {
-    if ((ptr.moved || 0) < 6) setCanvasPick(ptr.cardIds || [])
-    else {
+    if ((ptr.moved || 0) < 6) {
+      setCanvasPick(ptr.clickIds)
+      if (ptr.clickIds.length === 1) showCardToolbar(ptr.clickIds[0])
+    } else {
       const delta = ptr.sharedDelta || { dx: 0, dy: 0 }
       for (const origin of ptr.origins || []) {
         const moved = findCardById(origin.id)
@@ -5944,8 +5988,10 @@ function onCanvasPointerUp(e) {
         moved.cy = origin.y + delta.dy
       }
       cards.value = cards.value.slice()
-      updateFrameMembershipForIds(ptr.cardIds || [], { together: true })
-       recordCanvasHistory('移动节点组', ptr.historyBefore, captureCanvasHistoryState(), { kind: 'group-move', cardIds: ptr.cardIds || [] })
+      updateFrameMembershipForIds(ptr.cardIds, { together: Boolean(ptr.groupId) })
+      recordCanvasHistory(ptr.groupId ? '移动节点组' : '移动选中节点', ptr.historyBefore, captureCanvasHistoryState(), {
+        kind: ptr.groupId ? 'group-move' : 'selection-move', cardIds: ptr.cardIds,
+      })
       for (const id of ptr.cardIds || []) {
         const moved = findCardById(id)
         if (moved) scheduleSaveCardLayout(moved)
@@ -6886,8 +6932,29 @@ function handlePromptCardEditDoubleClick(card, event) {
   })
 }
 
+const directorBridge = shallowRef(null)
+const directorCardSize = { w: 352, h: 252 }
+function openDirector(card) {
+  if (directorBridge.value || !card || !activeProjectId.value) return
+  hideCardToolbar()
+  canvasSpaceDown.value = false
+  directorBridge.value = createDirectorBridge(card, {
+    activeProjectId, cards, canvasLinks, api, createCanvasImagePreview, uploadCanvasFileToSignedUrl,
+    trackCanvasAssetUploads, findCardById, canvasStoredAssetFields, findOpenCanvasNodeCenter,
+    images: () => listCanvasImageCards().map(c => ({ id: extractStoredImageId(c), title: c._filename || '画布图片', url: c.url })),
+    canAdd: video => video ? countVideoCards() < CANVAS_MAX_VIDEOS : countImageCards() < CANVAS_MAX_IMAGES,
+    sequence: () => seq++, captureCanvasHistoryState, recordCanvasHistory, scheduleCanvasProjectSave,
+    flushCanvasProjectSave, projectError, bumpLinkGeom,
+  })
+}
+function closeDirector() {
+  const id = directorBridge.value?.id
+  directorBridge.value = null
+  nextTick(() => document.querySelector(`[data-card-id="${CSS.escape(String(id))}"] .director-open`)?.focus({ preventScroll: true }))
+}
 function handleCanvasCardDoubleClick(card) {
   if (!card) return
+  if (card.kind === 'directorStage') return openDirector(card)
   if (isPromptCard(card)) {
     handlePromptCardEditDoubleClick(card)
     return
@@ -7314,6 +7381,7 @@ function isCanvasKeyboardEditableTarget(target) {
 }
 
 function onCanvasKeydown(e) {
+  if (directorBridge.value) return
   if (isCreationPage.value || (showModal.value && modalMode.value === 'ai-edit')) return
   const editable = isCanvasKeyboardEditableTarget(e.target)
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !editable) {
@@ -8319,6 +8387,11 @@ function canvasStoredAssetFields(item = {}, fallbackUrl = '') {
     : (item?.previewUrl || item?.url || fallbackUrl || originalUrl)
   const storedDuration = normalizeMediaDuration(item?.layout?._duration)
   return {
+    ...(isDesktopStudio && item.source === 'generated' && resultFormat(item.mime) ? {
+      _mime: item.mime, _filename: item.name, _previewMime: item.previewMime || '',
+      _svgLayerCount: item.svgInfo?.layerCount || 0,
+      _resultNotice: item.resultNotice || '',
+    } : {}),
     url: previewUrl,
     previewUrl,
     originalUrl,
@@ -8355,6 +8428,32 @@ function canvasCardPreviewSource(card) {
   if (assetId) return '/api/canvas/images/' + encodeURIComponent(assetId) + '/preview'
   return card.previewUrl || card._previewUrl || card.url || ''
 }
+
+function hasCanvasSvgStack(card) {
+  if (!isDesktopStudio || card._mime !== 'image/svg+xml' || !card.url || card.loading || card._imageBroken) return false
+  const assetId = extractStoredImageId(card)
+  return !!assetId && (card._previewMime ?? canvasPreviewMimes.get(assetId)) === 'image/png'
+}
+
+function detectStoredSvgPreview(assetId) {
+  if (!assetId || canvasPreviewMimes.has(assetId) || pendingCanvasPreviewMimes.has(assetId)) return
+  pendingCanvasPreviewMimes.add(assetId)
+  void fetch(`/api/canvas/images/${encodeURIComponent(assetId)}/preview-format`)
+    .then(response => {
+      if (response.ok) return response.json()
+    })
+    .then(metadata => { if (metadata) canvasPreviewMimes.set(assetId, metadata.mime || '') })
+    .catch(() => {})
+    .finally(() => pendingCanvasPreviewMimes.delete(assetId))
+}
+
+onMounted(() => {
+  if (!isDesktopStudio) return
+  // The same image element can survive project hydration without firing another load event.
+  watch(() => visibleCanvasCards.value
+    .filter(card => card._mime === 'image/svg+xml' && card._previewMime === undefined)
+    .map(extractStoredImageId), ids => ids.forEach(detectStoredSvgPreview), { immediate: true, flush: 'post' })
+})
 
 async function loadCanvasProject(projectId, { allowDraft = true } = {}) {
   const response = await api('GET', `/api/canvas/projects/${encodeURIComponent(projectId)}`)
@@ -9878,6 +9977,13 @@ function promptCardSupportsQuality(c) {
 function promptCardQuality(c) {
   return normalizeAvailableQuality(c?.quality || requestQuality.value, promptImageModel(c) || {})
 }
+function canvasResultLabel(card) {
+  if (hasCanvasSvgStack(card)) return 'PNG · '
+  if (!isDesktopStudio || !(card._req || card.generationParams || card._source === 'generated')) return ''
+  const format = resultFormat(card._mime)
+  if (format && card._resultNotice) return `仅返回 ${format.label} · `
+  return format ? `${format.label} · ` : ''
+}
 function promptImageSettings(c) {
   const model = promptImageModel(c)
   const currentRatio = promptImageRatio(c, model)
@@ -9898,8 +10004,10 @@ function promptImageSettings(c) {
     transparent: c.imageBackground === 'transparent' && promptImageBackgroundOptions(model).includes('transparent'),
     canTransparent: promptImageBackgroundOptions(model).includes('transparent'),
     promptTransparency: model?.backgroundMode === 'prompt',
-    acceptSvg: c.imageAcceptSvg === true,
-    svgLayers: c.imageSvgLayers === true,
+    nativeSvgLayering: model?.nativeSvgLayering === true,
+    svgAllowed: canvasSvgAllowed.value,
+    svgOnly: canvasSvgOnly.value,
+    acceptSvg: canvasSvgAllowed.value && (canvasSvgOnly.value || c.imageAcceptSvg === true),
     count: normalizeImageCount(c.cnt, cnt.value),
     counts: countOptions,
   }
@@ -12529,6 +12637,12 @@ const isPlatformSignedIn = computed(() => isDesktopStudio ? desktopPlatformConne
 const visibleDockPages = computed(() => dockPages.filter(page => !page.accountOnly || isPlatformSignedIn.value))
 const models = ref([])
 const studioCreationSettings = ref(null)
+const canvasResultFormats = computed(() => isDesktopStudio ? studioCreationSettings.value?.canvasResults?.formats : null)
+const canvasSvgAllowed = computed(() => canvasResultFormats.value?.includes('svg') !== false)
+const canvasSvgOnly = computed(() => canvasSvgAllowed.value && canvasResultFormats.value?.length === 1)
+function setCanvasResults(value) {
+  studioCreationSettings.value = { ...studioCreationSettings.value, canvasResults: value }
+}
 const studioCreationModels = computed(() => {
   const { routes = {}, connections = [] } = studioCreationSettings.value || {}
   const available = (model, feature) => {
@@ -17914,7 +18028,7 @@ async function gen(opts = {}) {
     resolution: resolution.value,
     ...(tab.value !== 'edit' && normalizedRequestQuality ? { quality: normalizedRequestQuality } : {}),
     ...(tab.value !== 'edit' && allowedBackgrounds.includes(requestBackground) ? { background: requestBackground } : {}),
-    ...(tab.value !== 'edit' && hasImageSettings && controlCard.imageAcceptSvg === true ? { acceptSvg: true } : {}),
+    ...(tab.value !== 'edit' && hasImageSettings && canvasSvgAllowed.value && (canvasSvgOnly.value || controlCard.imageAcceptSvg === true) ? { acceptSvg: true } : {}),
     ...(tab.value !== 'edit' && currentImageFormatOptions.value.includes(requestFormat) ? { outputFormat: requestFormat } : {}),
     ...(tab.value !== 'edit' && currentImageCompressionEnabled.value ? { outputCompression: Number(imageOutputCompression.value) } : {}),
     lang: lang.value,
@@ -18190,7 +18304,7 @@ function compactCanvasCards(list = cards.value, { persist = true } = {}) {
   const out = []
   for (const c of list || []) {
     if (!c) continue
-    if (isImportTextCard(c) || isImportShapeCard(c)) {
+    if (c.kind === 'directorStage' || isImportTextCard(c) || isImportShapeCard(c)) {
       out.push(c)
       continue
     }
@@ -19131,12 +19245,39 @@ const viewerStyle = computed(() => ({
   transform: 'translate(calc(-50% + ' + viewerX.value + 'px), calc(-50% + ' + viewerY.value + 'px)) scale(' + (viewerZoom.value / 100) + ')',
   maxWidth: 'none', maxHeight: 'none'
 }))
-function viewCard(c) {
+function viewCard(c, { showSvg = false, returnFocus = null } = {}) {
   if (!c.url) return
   resetViewerState()
+  viewerLibraryReturnFocus = returnFocus
   const original = canvasOriginalSource(c)
   viewerFolder.value.assetId = String(c.assetId || extractStoredImageId(original) || extractStoredImageId(c) || '')
-  viewerImg.value = original; viewerZoom.value = 100; viewerX.value = 0; viewerY.value = 0; showViewer.value = true
+  viewerOriginal.value = original
+  const localSvg = isDesktopStudio && c._mime === 'image/svg+xml' && viewerFolder.value.assetId
+  viewerImg.value = localSvg && !showSvg ? canvasCardPreviewSource(c) : original
+  viewerZoom.value = 100; viewerX.value = 0; viewerY.value = 0; showViewer.value = true
+  if (localSvg && c._svgLayerCount > 1) {
+    viewerSvg.value = { path: `/api/canvas/images/${encodeURIComponent(viewerFolder.value.assetId)}/svg-layers`, open: false, loading: false, labels: [], index: -1, error: '' }
+    if (studioCreationSettings.value?.canvasResults?.autoExpandSvgLayers === true) void toggleViewerLayers()
+  }
+}
+async function toggleViewerLayers() {
+  const svg = viewerSvg.value
+  if (!svg) return
+  svg.open = !svg.open
+  if (!svg.open || svg.loading || svg.labels.length) return
+  svg.loading = true
+  svg.error = ''
+  try {
+    const response = await fetch(svg.path)
+    if (!response.ok) throw new Error('读取图层失败')
+    const { layers } = await response.json()
+    svg.labels = layers
+  } catch { svg.error = '读取图层失败，请重新展开。' }
+  finally { svg.loading = false }
+}
+function setViewerLayer(index) {
+  const svg = viewerSvg.value
+  if (svg && Number.isInteger(index) && index >= -1 && index < svg.labels.length) svg.index = index
 }
 /** 打开聊天生成结果大图（复用 viewer 缩放/拖拽/下载 + 局部编辑框选） */
 function openChatGenResult(result) {
@@ -19165,6 +19306,8 @@ function openChatAttachmentViewer(file) {
   viewerImg.value = url; viewerZoom.value = 100; viewerX.value = 0; viewerY.value = 0; showViewer.value = true
 }
 function resetViewerState() {
+  viewerOriginal.value = ''
+  viewerSvg.value = null
   viewerFolder.value = { assetId: '', opening: false, error: '' }
   viewerLibraryOrigin.value = ''
   viewerLibraryReturnFocus = null
@@ -19449,18 +19592,20 @@ async function openViewerLocalFolder() {
   }
 }
 async function downloadCurView() {
-  const url = viewerImg.value
+  const url = viewerOriginal.value || viewerChatSource.value?.url || viewerImg.value
   if (!url) return
   const resp = await fetch(url)
   const blob = await resp.blob()
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'view-'+Date.now()+'.png'; a.click()
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `view-${Date.now()}.${resultFormat(blob.type)?.id || 'png'}`; a.click()
   URL.revokeObjectURL(a.href)
 }
 async function downloadCard(c) {
   if (!c.url) return
   const resp = await fetch(canvasOriginalSource(c))
   const blob = await resp.blob()
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = c._filename || 'preview-'+c.id+'.png'; a.click()
+  const extension = resultFormat(blob.type)?.id
+  const filename = c._filename || `preview-${c.id}`
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = extension ? `${filename.replace(/\.[^.]+$/, '')}.${extension}` : c._filename || `preview-${c.id}.png`; a.click()
   URL.revokeObjectURL(a.href)
 }
 function toggleSel(id) {
@@ -19559,7 +19704,7 @@ function doDrag(e) {
 }
 function stopDrag() { isDragging.value = false }
 function upscaleCard(c) {
-  if (!user.value) { goHomeForAuth(); return }
+  if (!isPlatformSignedIn.value) return
   if (!c.url) return; _4kTarget.value = c
   if (!selectedUpscaleModelId.value) selectedUpscaleModelId.value = upscaleConfig.value.defaultModelId || upscaleConfig.value.modelIds?.[0] || ''
   scheduleBillingPreviewRefresh()
@@ -21802,6 +21947,7 @@ async function doAiLocalEdit(options = {}) {
   }
 }
 async function do4kUpscale() {
+  if (!isPlatformSignedIn.value) { showModal.value = false; return }
 			  const c = _4kTarget.value; if (!c || !c.url) return
 			  showModal.value = false
 			  const r = c.r || '1:1', sp = spanMap[r] || 7
@@ -22938,8 +23084,7 @@ function openCanvasNodeMenu(e) {
   const rect = viewport.getBoundingClientRect()
   const world = clientToWorld(e.clientX, e.clientY)
   const menuW = 248
-  // 节点菜单包含 9 个入口，按实际内容预留高度并配合 CSS 滚动，避免底部打开时被视口截断。
-  const menuH = Math.min(438, Math.max(180, rect.height - 20))
+  const menuH = Math.min(66 + 48 * canvasNodeMenuEntries.value.length, Math.max(180, rect.height - 20))
   canvasNodeMenu.value = {
     left: Math.max(10, Math.min(rect.width - menuW - 10, e.clientX - rect.left + 8)),
     top: Math.max(10, Math.min(rect.height - menuH - 10, e.clientY - rect.top + 8)),
@@ -22993,6 +23138,7 @@ function resetContextCardSize(cardId) {
 function canvasContextMenuHeight(frameId = canvasContextMenu.value?.frameId, cardId = canvasContextMenu.value?.cardId) {
   return 226 + (isDesktopStudio ? 38 : 0)
     + (contextNodeExpanded.value ? 146 : 0)
+    + (contextToolExpanded.value ? 44 : 0)
     + ((canvasPickIds.value || []).length > 1 ? 114 : 0)
     + (frameId ? 92 : 0)
     + (cardId ? 49 : 0)
@@ -23228,6 +23374,7 @@ async function pasteFromClipboard() {
 }
 
 async function onCanvasPaste(e) {
+  if (directorBridge.value) return
   if (/input|textarea|select/i.test(e.target?.tagName || '') || e.target?.isContentEditable) return
   const origin = clipboardOrigin()
   const files = Array.from(e.clipboardData?.files || []).filter(isCanvasMediaFile)
@@ -23264,6 +23411,29 @@ function chooseCanvasNode(kind) {
     canvasNodeMenu.value = null
     createPromptCardAt(pos.x, pos.y, legacyVideoPrompt ? { outputKind: 'video', ratio: '16:9', resolution: '720p' } : {})
     return
+  }
+  if (kind === 'directorStage') {
+    canvasNodeMenu.value = null
+    if (cards.value.filter(c => c.kind === kind).length >= CANVAS_MAX_TOOLS) {
+      window.$toast?.(`每张画布最多放置 ${CANVAS_MAX_TOOLS} 个导演台`, 'info')
+      return
+    }
+    const before = captureCanvasHistoryState()
+    const { w, h } = directorCardSize
+    const pos = findOpenCanvasNodeCenter(menu.worldX, menu.worldY, w, h)
+    const card = { id: `director_${crypto.randomUUID()}`, kind, title: '导演台', o: seq++,
+      cx: pos.x - w/2, cy: pos.y - h/2, cw: w, ch: h, z: 6, director: createDirectorDocument() }
+    cards.value.unshift(card)
+    const visible = clampNewNodeCenter(pos.x, pos.y, w, h)
+    const cam = currentCanvasCamera()
+    if (visible.x !== pos.x || visible.y !== pos.y) {
+      setCanvasRuntimeCamera({ ...cam, x: cam.x + (visible.x - pos.x) * cam.scale, y: cam.y + (visible.y - pos.y) * cam.scale }, { commit: true })
+    }
+    setCanvasPick([card.id])
+    showCardToolbar(card.id)
+    recordCanvasHistory('创建导演台', before, captureCanvasHistoryState(), { kind: 'director-create', cardId: card.id })
+    scheduleCanvasProjectSave()
+    return card
   }
   if (kind === 'canvas-import-tool') {
     const size = canvasImportToolNodeSize()
@@ -24007,7 +24177,8 @@ window.addEventListener('click', closeWallpaperPop)
 .workspace-canvas-backdrop > .canvas-hint-dots.is-light {
   --canvas-dot-default: rgb(15 23 42 / .15);
 }
-.app-shell:has(> .main-area > .page.active[data-page="workspace"]) > .topbar {
+.app-shell:has(> .main-area > .page.active[data-page="workspace"]) > .topbar,
+.app-shell:has(> .main-area > .page.active[data-page="creation"]) > .topbar {
   background: transparent !important;
   border-bottom-color: transparent !important;
   box-shadow: none;
@@ -24442,6 +24613,31 @@ window.addEventListener('click', closeWallpaperPop)
 .canvas-world{position:absolute;left:0;top:0;z-index:2;width:1px;height:1px;transform-origin:0 0;contain:layout style}
 .canvas-card-img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border-radius:inherit;display:block;pointer-events:none;user-select:none;-webkit-user-drag:none;image-rendering:auto}
 .canvas-card-img.contain{object-fit:contain;background:repeating-conic-gradient(#2a2a2e 0% 25%,#1c1c20 0% 50%) 50%/16px 16px}
+.canvas-svg-stack-back {
+  --stack-peek: clamp(16px, calc(22px * var(--node-ui-scale, 1)), 30px);
+  position: absolute;
+  inset: -1px;
+  transform: translate(var(--stack-peek), calc(-1 * var(--stack-peek)));
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 0 var(--stack-peek);
+  border: 1px solid var(--canvas-ui-border-strong);
+  border-radius: inherit;
+  background: var(--canvas-ui-surface-raised);
+  color: var(--canvas-ui-text);
+  font: inherit;
+  font-size: clamp(11px, var(--node-ui-label-font, 11px), 15px);
+  font-weight: 650;
+  line-height: calc(var(--stack-peek) - 2px);
+  cursor: pointer;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, calc(100% - var(--stack-peek)) 100%, calc(100% - var(--stack-peek)) var(--stack-peek), 0 var(--stack-peek));
+}
+.canvas-svg-stack-back:hover,
+.canvas-svg-stack-back:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--canvas-ui-accent);
+}
+.canvas-svg-stack-back:focus-visible { box-shadow: inset 0 0 0 2px var(--canvas-ui-accent); }
 .canvas-card.is-video{border-radius:10px;background:#111318;border-color:rgba(255,255,255,.12)}
 .canvas-video-head{position:absolute;left:0;right:0;bottom:calc(100% + 5px);height:32px;padding:0 4px;display:flex;align-items:center;gap:7px;border-bottom:0;background:transparent;color:rgba(255,255,255,.9);z-index:4;cursor:grab}
 .canvas-video-drag{color:rgba(255,255,255,.38);font-size:14px;line-height:1}

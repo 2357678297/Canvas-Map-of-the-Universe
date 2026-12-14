@@ -33,6 +33,7 @@
     </button>
     <div v-if="toolExpanded" class="canvas-context-sub">
       <button type="button" @click.stop="emit('choose-node', 'canvas-import-tool')">图片拆解</button>
+      <button type="button" @click.stop="emit('choose-node', 'directorStage')">导演台</button>
     </div>
     <div class="canvas-context-sep"></div>
     <button type="button" class="canvas-context-item" @click.stop="emit('paste')">

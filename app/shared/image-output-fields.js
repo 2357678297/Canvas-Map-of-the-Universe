@@ -15,6 +15,12 @@ export function isBanana3ImageModel(name) {
   return /^(?:google\/)?(?:gemini[-_. ]?)?(?:nano[-_. ]?)?banana[-_. ]?3(?=$|[-_:@/#\s]|\.(?!\d))/i.test(String(name || '').trim())
 }
 
+export function geminiSvgLayering(model, acceptSvg) {
+  return acceptSvg === true && isBanana3ImageModel(model)
+}
+
+export const GEMINI_LAYERED_SVG_HINT = '请生成可编辑的分层 SVG，将主要元素分成独立图层。'
+
 export function imageBackgroundMode(adapter, model) {
   const banana = isBanana3ImageModel(model)
   if (!banana && !gptImageProfileForName(model)) return ''

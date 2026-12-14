@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 发布守卫：版本号进了一位，就必须有一个对应的 GitHub Release。
+ * 本机用离线守卫核对版本；对外发布后核对同名 GitHub Release。
  *
  * 独立于发布器运行：发布器在推送后调用它复核，GitHub Actions 每天调用它巡检。
  * 只读本地文件与 GitHub API，不写任何东西。
@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { taggedCommit } from './release-tag.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../../..')
@@ -39,7 +40,8 @@ function report() {
   }
   for (const row of results) console.log(`${row.ok ? 'PASS' : 'FAIL'}  ${row.id.padEnd(26)} ${row.detail}`)
   const failed = results.filter(row => !row.ok).length
-  console.log(failed ? `\n守卫未通过：${failed} 项。版本已进位但没有可用的发布，请先完成发布。` : `\n守卫通过：${state.tag} 与 GitHub Release 一致。`)
+  if (failed) console.log(`\n守卫未通过：${failed} 项，请核对上述检查结果。`)
+  else console.log(offline ? `\n守卫通过：${state.tag} 本机版本一致，未检查 GitHub Release。` : `\n守卫通过：${state.tag} 与 GitHub Release 一致。`)
 }
 
 const state = { version: '', tag: '' }
@@ -69,7 +71,7 @@ try {
     process.exit(results.every(row => row.ok) ? 0 : 1)
   }
 
-  const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'walangx-studio-release-guard' }
+  const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'walangx-studio-release-guard', ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}) }
   if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`
   // 网络抖动重试一次，避免把偶发超时当成「版本违规」。
   const request = async (url, asText = false) => {
@@ -131,16 +133,10 @@ try {
   const sha = process.env.GITHUB_SHA
   if (sha) {
     try {
-      const tags = await fetch(`https://api.github.com/repos/${repo}/git/ref/tags/${state.tag}`, {
-        headers, signal: AbortSignal.timeout(20_000),
-      })
-      if (tags.ok) {
-        const ref = await tags.json()
-        record(ref.object?.sha === sha, 'release.tag-matches-commit', `${String(ref.object?.sha || '').slice(0, 8)} vs HEAD ${sha.slice(0, 8)}`)
-      }
+      const tagged = await taggedCommit(repo, state.tag)
+      record(tagged === sha, 'release.tag-matches-commit', `${tagged.slice(0, 8)} vs HEAD ${sha.slice(0, 8)}`)
     } catch (error) {
-      // 标签比对要额外一次请求；失败只提示，不把整个守卫判成违规。
-      record(true, 'release.tag-matches-commit', `跳过（${error?.name === 'TimeoutError' ? '超时' : '请求失败'}）`)
+      record(false, 'release.tag-matches-commit', `无法确认标签提交：${error?.message || '请求失败'}`)
     }
   }
 } catch (error) {

@@ -50,6 +50,7 @@ export function formatFromBytes(bytes) {
     if (header.includes('matroska')) return 'video/x-matroska';
   }
   if (prefix.startsWith('000001ba') || prefix.startsWith('000001b3')) return 'video/mpeg';
+  if (/^\s*(?:<\?xml\s[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|>)/.test(bytes.toString('utf8', 0, 4096))) return 'image/svg+xml';
   return '';
 }
 
@@ -67,13 +68,13 @@ function audioFormatFromBytes(bytes) {
   return '';
 }
 
-export async function readRemoteMediaResponse(response, { kind, maxBytes, allowedMimes } = {}) {
+export async function readRemoteMediaResponse(response, { kind, maxBytes, allowedMimes, imageResult = false } = {}) {
   try {
     if (response.status !== 200 || !response.body) throw unavailable();
     const declared = String(response.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
     function checkMime(value) {
       let mime;
-      try { mime = kind === 'audio' ? audioTypes.get(value) : assetMime(value); } catch { throw unsupported(kind); }
+      try { mime = kind === 'audio' ? audioTypes.get(value) : assetMime(value, imageResult); } catch { throw unsupported(kind); }
       if (!mime || (kind && !mime.startsWith(`${kind}/`))) throw unsupported(kind);
       if (allowedMimes && !allowedMimes.has(mime)) throw unsupported(kind);
       return mime;
@@ -110,6 +111,7 @@ export async function readRemoteMediaResponse(response, { kind, maxBytes, allowe
 
 /** Download bytes for a service-owned action. The renderer receives only a local asset URL. */
 export async function downloadRemoteMedia(value, {
+  imageResult = false,
   baseUrl, headers, allowedHosts, signal, timeout = 90_000, kind, maxBytes, allowedMimes,
   request = customApiRequest, requestLocal = fetch,
 } = {}) {
@@ -136,7 +138,7 @@ export async function downloadRemoteMedia(value, {
     let response;
     try { response = await (loopback ? requestLocal(url, options) : request(url, options)); }
     catch (error) { throw error?.status ? error : unavailable(); }
-    if (!redirects.has(response.status)) return readRemoteMediaResponse(response, { kind, maxBytes, allowedMimes });
+    if (!redirects.has(response.status)) return readRemoteMediaResponse(response, { kind, maxBytes, allowedMimes, imageResult });
     const target = response.headers.get('location');
     await response.body?.cancel().catch(() => {});
     if (!target || hop === 3) throw unavailable();

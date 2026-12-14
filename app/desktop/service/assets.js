@@ -7,13 +7,15 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import sharp from 'sharp';
 import { assetMime, desktopError, MAX_ASSET_BYTES, MAX_IMAGE_BYTES } from './store.js';
+import { validateSvg } from './svg-result.js';
+import { createThumbnailQueue } from './local-gallery.js';
 
-export function dataMedia(value, fallbackMime) {
+export function dataMedia(value, fallbackMime, imageResult = false) {
   const text = String(value || '');
   const match = /^data:([^;]+);base64,([a-zA-Z0-9+/=\s]+)$/s.exec(text);
   const encoded = match?.[2] || (fallbackMime && /^[a-zA-Z0-9+/=\s]+$/.test(text) ? text : '');
   if (!encoded) throw desktopError('媒体数据格式无效');
-  const mime = assetMime(match?.[1] || fallbackMime);
+  const mime = assetMime(match?.[1] || fallbackMime, imageResult);
   const bytes = Buffer.from(encoded, 'base64');
   if (!bytes.length || bytes.length > (mime.startsWith('video/') ? MAX_ASSET_BYTES : MAX_IMAGE_BYTES)) {
     throw desktopError('媒体文件为空或超过大小限制', 'DESKTOP_ASSET_SIZE', 413);
@@ -138,6 +140,20 @@ export async function createAssetsRouter({ assets, dataDir, readRemote }) {
     res.json({ ok: true });
   });
 
+  const thumbnail = createThumbnailQueue();
+  router.get('/gallery', (req,res) => {
+    res.set('Cache-Control','no-store').json({ok:true,...assets.gallery.page(req.query)});
+  });
+  router.get('/:id/thumbnail', (req,res) => {
+    const record=get(req.params.id);
+    if (record.kind !== 'image') throw missing();
+    thumbnail(res,()=>{
+      if (record.previewSha256) {
+        try { return assets.locate(record,true).path; } catch { /* Try the original below. */ }
+      }
+      return assets.locate(record).path;
+    });
+  });
   router.get('/mine', (req, res) => {
     const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 50));
     const items = assets.list();
@@ -201,9 +217,30 @@ export async function createAssetsRouter({ assets, dataDir, readRemote }) {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, image: { width, height, mime: format, sizeBytes: item.size, source } });
   });
+  router.use('/:id', (req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox");
+    next();
+  });
   router.get('/:id/preview', (req, res) => {
     const { path, root, mime } = assets.locate(get(req.params.id), true);
     res.sendFile(basename(path), { root, headers: { 'Content-Type': mime } });
+  });
+  router.get('/:id/preview-format', (req, res) => {
+    const { mime } = assets.locate(get(req.params.id), true);
+    res.json({ ok: true, mime });
+  });
+  router.get('/:id/svg-layers', async (req, res) => {
+    const item = get(req.params.id);
+    if (item.mime !== 'image/svg+xml' || !item.svgInfo?.layerCount) throw missing();
+    const { layers } = validateSvg(await readFile(assets.locate(item).path), { layered: item.svgInfo.layered });
+    res.json({ ok: true, layers });
+  });
+  router.get('/:id/svg-layers/:index', async (req, res) => {
+    const item = get(req.params.id);
+    if (item.mime !== 'image/svg+xml' || !item.svgInfo?.layerCount || !/^\d{1,2}$/.test(req.params.index)) throw missing();
+    const { bytes } = validateSvg(await readFile(assets.locate(item).path), { layered: item.svgInfo.layered, layerIndex: Number(req.params.index) });
+    res.type('image/svg+xml').send(bytes);
   });
   router.get('/:id/crop', async (req, res) => {
     const item = get(req.params.id);
@@ -219,6 +256,7 @@ export async function createAssetsRouter({ assets, dataDir, readRemote }) {
   });
   router.get('/:id', (req, res) => {
     const { path, root, mime } = assets.locate(get(req.params.id));
+    if (mime === 'image/svg+xml') res.setHeader('Content-Disposition', 'attachment; filename="image.svg"');
     res.sendFile(basename(path), { root, headers: { 'Content-Type': mime } });
   });
   router.post('/:id/ensure-preview', (req, res) => {

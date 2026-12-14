@@ -6,6 +6,7 @@ const NODE_RESIZE_LIMITS = Object.freeze({
   prompt: Object.freeze({ minW: 280, minH: 260, maxW: 1800, maxH: 1800 }),
   info: Object.freeze({ minW: 280, minH: 240, maxW: 1800, maxH: 1800 }),
   'seedream-operation': Object.freeze({ minW: 480, minH: 520, maxW: 1800, maxH: 1800 }),
+  directorstage: Object.freeze({ minW: 280, minH: 190, maxW: 1440, maxH: 1080 }),
   'canvas-import-tool': Object.freeze({ minW: 280, minH: 200, maxW: 900, maxH: 960 }),
 })
 
@@ -143,7 +144,7 @@ export function compactPromptNode(card) {
 export function upgradeImageNodeSize(card) {
   if (!card) return false
   const kind = String(card.kind || card.type || '').toLowerCase()
-  if (kind === 'prompt' || kind === 'info' || kind === 'video' || kind === 'canvas-import-tool' || (kind === 'media' && card.mediaType === 'video')) return false
+  if (kind === 'directorstage' || kind === 'prompt' || kind === 'info' || kind === 'video' || kind === 'canvas-import-tool' || (kind === 'media' && card.mediaType === 'video')) return false
   if (card._manualSize === true) return false
 
   const target = imageNodeSize(card.r || card.ratio || '1:1')

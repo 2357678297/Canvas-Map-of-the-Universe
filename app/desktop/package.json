@@ -2,7 +2,7 @@
   "name": "walangx-studio",
   "productName": "Walangx Studio",
   "author": "Walangx Studio",
-  "version": "2.1.31",
+  "version": "2.1.42",
   "private": true,
   "type": "module",
   "main": "main.mjs",
@@ -25,6 +25,7 @@
   "dependencies": {
     "express": "5.2.1",
     "quickjs-emscripten": "0.32.0",
+    "sax": "1.6.1",
     "sharp": "0.35.3"
   },
   "devDependencies": {
@@ -46,6 +47,7 @@
       "host.mjs",
       "usage.mjs",
       "live-release.mjs",
+      "program-space.mjs",
       "installer-update.mjs",
       "installer-handoff.mjs",
       "licenses/**/*",

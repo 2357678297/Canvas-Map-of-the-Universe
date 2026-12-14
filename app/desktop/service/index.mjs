@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { createCanvasProjectRoutes } from '../../server/routes/canvas-projects.js';
 import { createCanvasProjectService } from '../../server/services/canvas-project-service.js';
 import { desktopAudioFeature } from '../../shared/desktop-model-config.js';
+import { defaultResultPreferences, resultPreferenceError, RESULT_FORMATS } from '../../shared/canvas-result-preferences.js';
 import { createDesktopPlatform } from '../platform/platform.mjs';
 import { createSyncRouter } from '../platform/sync.mjs';
 import { createAssetsRouter, dataMedia } from './assets.js';
@@ -41,7 +42,13 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
   const prompts = createPromptLibrary({ file: promptLibraryFile });
   const covers = createPromptCovers({ dir: join(dataDir, 'prompt-covers'), allowedHosts: prompts.coverHosts });
   const storage = {
-    async summary() { return { ...assets.folders.summary(assets.list()), coverCache: await covers.usage() }; },
+    async summary() { return { ...assets.folders.summary(store.gallery.totals()), coverCache: await covers.usage() }; },
+    locateOriginal(id) {
+      if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw error('素材标识无效。', 'DESKTOP_ASSET_INVALID', 400);
+      const record=assets.get(id);
+      if(!record) throw error('本机缺少该素材。','DESKTOP_ASSET_MISSING',404);
+      return assets.locate(record).path;
+    },
     choose: assets.folders.choose,
     reveal: assets.folders.reveal,
     async prepareImageFile(assetId, picturesDir) {
@@ -114,7 +121,11 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
   }
   const models = createModelService({ store, credentials, getPlatformCatalog: loadPlatformCatalog });
   const upstream = createUpstream({ assets, credentials, store });
-  const tasks = createTaskService({ store, assets, models, upstream, platform, recordUsage: recordCreativeTask });
+  const resultPreferences = () => {
+    const saved = store.read('preferences', 'canvasResults');
+    return resultPreferenceError(saved) ? defaultResultPreferences() : { transport: 'auto', autoExpandSvgLayers: false, ...saved };
+  };
+  const tasks = createTaskService({ store, assets, models, upstream, platform, recordUsage: recordCreativeTask, resultPreferences });
   const media = await createAssetsRouter({
     assets, dataDir, readRemote: (url, { signal }) => downloadRemoteMedia(url, { signal, timeout: 30_000 }),
   });
@@ -159,7 +170,17 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
   });
   app.post('/api/desktop/platform/open', async (_req, res) => res.json(await platform.openApproval() || { ok: true }));
   app.post('/api/desktop/platform/logout', async (_req, res) => { cachedCatalog = undefined; res.json(await platform.disconnect()); });
-  app.get('/api/desktop/settings', (_req, res) => res.json({ ok: true, ...models.settings() }));
+  app.get('/api/desktop/settings', (_req, res) => res.json({ ok: true, ...models.settings(), canvasResults: resultPreferences() }));
+  app.put('/api/desktop/settings/canvas-results', (req, res) => {
+    const issue = resultPreferenceError(req.body);
+    if (issue) throw error(issue, 'DESKTOP_RESULT_PREFERENCES', 400);
+    const formats = RESULT_FORMATS.map(item => item.id).filter(id => req.body.formats.includes(id));
+    const saved = store.write('preferences', 'canvasResults', {
+      formats, transport: req.body.transport ?? 'auto', timeoutSeconds: req.body.timeoutSeconds,
+      autoExpandSvgLayers: req.body.autoExpandSvgLayers ?? resultPreferences().autoExpandSvgLayers,
+    });
+    res.json({ ok: true, canvasResults: saved });
+  });
   app.get('/api/desktop/call-scripts', (_req, res) => res.json({ ok: true, ...models.callScripts.list() }));
   app.get('/api/desktop/call-scripts/export', (req, res) => res.json(models.callScripts.export(typeof req.query.id === 'string' ? req.query.id : '')));
   app.put('/api/desktop/call-scripts/:id', async (req, res) => res.json({ ok: true, script: await models.callScripts.save(req.params.id, req.body) }));
@@ -245,14 +266,14 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
   app.post(taskBases.map(path => `${path}/:id/confirm`), async (req, res) => res.json({ ok: true, task: tasks.view(await tasks.confirm(req.params.id)) }));
   app.post(taskBases.map(path => `${path}/:id/cancel`), (req, res) => res.json({ ok: true, task: tasks.view(tasks.cancel(req.params.id)) }));
   app.post('/api/generate/image2', async (req, res) => {
-    const task = await tasks.create('image', req.body);
+    const task = await tasks.create('image', req.body, { canvas: true });
     const running = await tasks.confirm(task.id, false, { waitForImageSlot: true });
     if (running.status === 'completed') return res.json({ ok: true, data: running.outputs });
     if (running.status === 'failed') throw error(running.error?.message, running.error?.code, 502);
     return res.json({ ok: true, status: 'pending', taskId: running.id });
   });
   app.post('/api/ai-edit', async (req, res) => {
-    const task = await tasks.create('edit', req.body);
+    const task = await tasks.create('edit', req.body, { canvas: true });
     const asynchronous = Boolean(req.body?._taskId);
     const result = await tasks.confirm(task.id, !asynchronous);
     if (result.status === 'completed') return res.json({ ok: true, data: result.outputs });

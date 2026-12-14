@@ -12,6 +12,8 @@ import { downloadRemoteMedia, readRemoteMediaResponse } from './media-proxy.js';
 import { createCanvasProjectService } from '../../server/services/canvas-project-service.js';
 import { promptToReadableText } from '../../server/utils/prompt-text.js';
 import { openStore } from './store.js';
+import { createThumbnailQueue } from './local-gallery.js';
+import { EventEmitter } from 'node:events';
 
 const token = 'desktop-integration-token-is-private';
 const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'red' } }).png().toBuffer();
@@ -415,6 +417,52 @@ test('an explicit batch of six canvas images waits for native capacity without r
     provider.close();
     await rm(dataDir, { recursive: true, force: true });
   }
+});
+
+test('gallery caps thumbnail work and drops obsolete jobs before decoding',async()=>{
+  const releases=[];const rendered=[];let busy=0,peak=0;
+  const queue=createThumbnailQueue(path=>new Promise(resolve=>{
+    peak=Math.max(peak,++busy);rendered.push(path);
+    releases.push(()=>{busy--;resolve(Buffer.alloc(1));});
+  }));
+  const responses=Array.from({length:15},(_,index)=>{
+    const res=Object.assign(new EventEmitter(),{set(){return this;},type(){return this;},status(n){this.code=n;return this;},json(){},send(){this.sent=true;}});
+    queue(res,()=>index);return res;
+  });
+  responses[2].destroyed=true;responses[2].emit('close');
+  await new Promise(resolve=>setImmediate(resolve));
+  while(releases.length) {releases.shift()();await new Promise(resolve=>setImmediate(resolve));}
+  assert.equal(peak,2);assert.equal(responses[14].code,503);assert.equal(rendered.length,13);
+  assert.equal(rendered.includes(2),false);assert.ok(responses[13].sent);
+});
+
+test('gallery pages the full local index, filters before pagination and serves bounded thumbnails', async () => {
+  const dir=await mkdtemp(join(tmpdir(),'studio-gallery-'));
+  const service=await openService(dir,new Set(),offline);
+  try {
+    const req=service.request;
+    const path='/api/canvas/images';
+    const image=await sharp(png).resize(800,1000).png().toBuffer();
+    const saved=(await req(path,{images:[{name:'花园_%_ORIGINAL.png',mime:'image/png',base64:image.toString('base64'),layout:{text:'private'}}]})).items[0];
+    for(let i=0;i<11;i++) await req(path,{images:Array.from({length:10},(_,j)=>({name:`照片-${i*10+j}.png`,base64:png.toString('base64'),mime:'image/png'}))});
+    const video=(await req(path,{images:[{name:'镜头.mp4',mime:'video/mp4',base64:mp4.toString('base64')}]})).items[0];
+    const first=await req(`${path}/gallery?limit=500`);
+    assert.equal(first.total,112);assert.equal(first.items.length,96);
+    const last=await req(`${path}/gallery?offset=96`);
+    assert.equal(new Set([...first.items,...last.items].map(v=>v.id)).size,112);
+    const match=await req(`${path}/gallery?q=${encodeURIComponent('花园_%_original')}&kind=image`);
+    assert.equal(match.total,1);assert.equal(match.items[0].id,saved.id);
+    assert.equal('layout' in match.items[0],false);assert.equal('sha256' in match.items[0],false);
+    assert.equal((await req(`${path}/gallery?kind=video`)).items[0].id,video.id);
+    assert.equal((await req(`${path}/gallery?order=size&limit=1`)).items[0].id,saved.id);
+    assert.deepEqual(await readFile(service.storage.locateOriginal(saved.id)),image);
+    assert.deepEqual(await readFile(service.storage.locateOriginal(video.id)),mp4);
+    assert.throws(()=>service.storage.locateOriginal('../assets'),{code:'DESKTOP_ASSET_INVALID'});
+    const response=await fetch(service.origin+saved.url+'/thumbnail',{headers:{'x-walangx-desktop-session':token}});
+    assert.equal(response.status,200);
+    const meta=await sharp(Buffer.from(await response.arrayBuffer())).metadata();
+    assert.equal(meta.format,'webp');assert.equal(meta.height,320);assert.equal(meta.width,256);
+  } finally {await service.close();await rm(dir,{recursive:true,force:true});}
 });
 
 test('guest media storage stays local, can separate new images and videos, and clears only disposable cache', async () => {

@@ -6,6 +6,7 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createStudioHandler, isStudioUrl, ONBOARDING_URL, STUDIO_SCHEME, WORKBENCH_URL } from './host.mjs'
 import { createDesktopUsage } from './usage.mjs'
+import { createProgramSpaceReader } from './program-space.mjs'
 import { LIVE_EDITOR_REASONS, LIVE_UPDATE_DELAY, liveReleaseFor } from './live-release.mjs'
 import { createInstallerUpdate, latestEndpoint, releaseInfo, repository as UPDATE_REPOSITORY } from './installer-update.mjs'
 import { installedApp, prepareHandoff } from './installer-handoff.mjs'
@@ -503,6 +504,15 @@ function registerIpc() {
     if (!usage.hasAccepted()) return { ok: false, error: '请先启用工作台。' }
     return openExternal(rawUrl)
   })
+  register('open-velapi', async () => {
+    if (!usage.hasAccepted()) return { ok: false, error: '请先启用工作台。' }
+    try {
+      await shell.openExternal('http://api.velapi.cc/')
+      return { ok: true }
+    } catch {
+      return { ok: false, error: '浏览器打开失败，请手动访问 api.velapi.cc。' }
+    }
+  }, WORKBENCH_URL)
   register('open-project-repository', async () => {
     await shell.openExternal('https://github.com/2357678297/Canvas-Map-of-the-Universe')
   }, WORKBENCH_URL)
@@ -586,6 +596,8 @@ function registerIpc() {
   register('export-channel-settings', storageCommand(exportChannelSettings), WORKBENCH_URL)
   register('import-call-scripts', storageCommand(importCallScripts), WORKBENCH_URL)
   register('export-call-scripts', storageCommand(exportCallScripts), WORKBENCH_URL)
+  const readProgramSpace = createProgramSpaceReader(process.execPath)
+  register('get-program-space', () => readProgramSpace(), WORKBENCH_URL)
   register('get-storage', storageCommand(storageSnapshot), WORKBENCH_URL)
   register('choose-storage-folder', storageCommand(async (storage, studioSession, kind) => {
     if (kind !== 'image' && kind !== 'video') return { ok: false, error: '未知的媒体储存类别。' }
@@ -605,6 +617,10 @@ function registerIpc() {
   }), WORKBENCH_URL)
   register('open-storage-folder', storageCommand(async (storage, _studioSession, kind, assetId) => {
     if (assetId !== undefined) {
+      if (kind === 'asset') {
+        shell.showItemInFolder(storage.locateOriginal(assetId))
+        return {}
+      }
       if (kind !== 'image') return { ok: false, error: '请选择图片。' }
       const original = await storage.prepareImageFile(assetId, app.getPath('pictures'))
       shell.showItemInFolder(original)

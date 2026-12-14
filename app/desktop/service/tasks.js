@@ -1,8 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { dataMedia, mediaId } from './assets.js';
-import { readRemoteMediaResponse } from './media-proxy.js';
+import { formatFromBytes, readRemoteMediaResponse } from './media-proxy.js';
+import { validateSvg } from './svg-result.js';
+import { imageReturnSource } from '../../server/services/custom-api-media.js';
 import { desktopError } from './store.js';
 import { desktopVideoProfile } from './video-profiles.js';
+import { defaultResultPreferences, resultFormat } from '../../shared/canvas-result-preferences.js';
+import { geminiSvgLayering } from '../../shared/image-output-fields.js';
 import { desktopGptImageProfile, STANDARD_IMAGE_QUALITIES } from '../../shared/image-size-presets.js';
 
 const active = new Set(['submitting', 'processing']);
@@ -60,7 +64,7 @@ function parametersFor(task, values = {}) {
   const qualities = profile?.qualities ?? STANDARD_IMAGE_QUALITIES;
   if (profile && quality && !qualities.includes(quality)) throw desktopError('所选图片模型未开放该质量档位');
   const background = !video ? (values.background ?? task.parameters?.background) : undefined;
-  const acceptSvg = !video && (values.acceptSvg === true || task.parameters?.acceptSvg === true);
+  const acceptSvg = !video && (values.acceptSvg ?? task.parameters?.acceptSvg) === true;
   const resolutionPattern = video ? /^(?:2K|4K|360p|480p|512p|540p|720p|768p|1080p)$/ : /^(?:1K|2K|4K|480p|720p|1080p)$/;
   if (!/^(?:\d{1,2}:\d{1,2}|auto|adaptive)$/.test(ratio) || !resolutionPattern.test(resolution)) throw desktopError('比例或分辨率无效');
   if (!Number.isInteger(count) || count < 1 || count > 4 || (video && count !== 1)) throw desktopError('生成数量无效');
@@ -75,7 +79,7 @@ async function cloudJson(response) {
   return data;
 }
 
-export function createTaskService({ store, assets, models, upstream, platform, recordUsage = () => {} }) {
+export function createTaskService({ store, assets, models, upstream, platform, recordUsage = () => {}, resultPreferences = defaultResultPreferences }) {
   const submissions = new Map();
   const imageAdmission = new Map();
   const polls = new Map();
@@ -108,7 +112,7 @@ export function createTaskService({ store, assets, models, upstream, platform, r
     if (!prompt || prompt.length > 32000) throw desktopError('提示词需为 1 到 32000 字符');
     return prompt;
   }
-  async function create(kind, body = {}) {
+  async function create(kind, body = {}, { canvas = false } = {}) {
     if (!['image', 'edit', 'video'].includes(kind)) throw desktopError('未知任务类型');
     const keyed = String(body._taskId || body.idempotencyKey || '');
     if (keyed && !keyPattern.test(keyed)) throw desktopError('请求标识无效');
@@ -119,6 +123,7 @@ export function createTaskService({ store, assets, models, upstream, platform, r
     if (route.source === 'platform' && !platformAccount) throw desktopError('请先连接平台账号', 'PLATFORM_LOGIN_REQUIRED', 401);
     const id = keyed || randomUUID();
     const task = { ...operation, id, kind: kind === 'edit' ? 'image' : kind, entry: kind, prompt: promptText(body.prompt), selection: route, platformAccount, status: 'confirmation_required', createdAt: Date.now(), parameters: parametersFor({ kind, selection: route }, body), original: route.source === 'platform' ? body : undefined };
+    if (canvas && task.kind === 'image') task.canvasResult = true;
     return store.once('task', keyed, id, () => store.write('task', id, task)).value || requireTask(id);
   }
   function edit(id, body) {
@@ -145,6 +150,7 @@ export function createTaskService({ store, assets, models, upstream, platform, r
   }
   async function platformGenerate(task, signal) {
     const body = { ...task.original, ...task.parameters, n: task.parameters.count, aspectRatio: task.parameters.ratio, prompt: task.prompt, modelId: task.selection.modelId, idempotencyKey: task.id };
+    if (!task.parameters.acceptSvg) delete body.acceptSvg;
     delete body.referenceImages;
     delete body.imageIds;
     delete body.images;
@@ -185,8 +191,8 @@ export function createTaskService({ store, assets, models, upstream, platform, r
     return { status: 'processing', progress: Number(result.progress) || 0 };
   }
   async function persistPlatformOutput(task, value, signal) {
-    const url = typeof value === 'string' ? value : value?.originalUrl || value?.url || value?.publicUrl;
-    if (typeof url === 'string' && url.startsWith('data:')) return dataMedia(url);
+    const url = imageReturnSource(value, task.imagePreferences?.transport);
+    if (typeof url === 'string' && url.startsWith('data:')) return dataMedia(url, undefined, task.kind === 'image');
     const assetId = mediaId(url) || mediaId(value?.assetId) || (!/^https?:/i.test(url || '') && mediaId(value?.id));
     if (assetId) {
       if (task.platformAccount !== await account()) throw desktopError('请连接提交此任务的平台账号', 'PLATFORM_ACCOUNT_CHANGED', 401);
@@ -198,7 +204,7 @@ export function createTaskService({ store, assets, models, upstream, platform, r
         // Download the public/signed CDN target without the platform bearer token.
         return upstream.download(new URL(location, response.url || undefined).href, undefined, signal, false, task.kind);
       }
-      return readRemoteMediaResponse(response, { kind: task.kind });
+      return readRemoteMediaResponse(response, { kind: task.kind, imageResult: task.kind === 'image' });
     }
     return upstream.download(url, undefined, signal, false, task.kind);
   }
@@ -209,18 +215,69 @@ export function createTaskService({ store, assets, models, upstream, platform, r
     if (result.status !== 'completed') return update(current, fields);
     const inputs = result.outputs || result.urls || [];
     if (!inputs.length) throw desktopError('上游未返回可保存的文件', 'DESKTOP_OUTPUT_EMPTY', 502);
+    const layered = task.kind === 'image' && task.selection.source === 'custom' && task.selection.model?.adapter === 'gemini-image' &&
+      geminiSvgLayering(task.selection.model.model, task.parameters.acceptSvg);
+    const decoded = [];
     const outputs = [];
+    const skipped = new Set();
+    let svgError;
+    const formats = task.imagePreferences?.formats;
     for (const [index, value] of inputs.entries()) {
       if (signal.aborted) throw signal.reason;
       const data = task.selection.source === 'platform'
         ? await persistPlatformOutput(task, value, signal)
         : /^data:/i.test(value)
-          ? dataMedia(value)
+          ? dataMedia(value, undefined, task.kind === 'image')
           : await upstream.download(value, task.selection, signal, result.authorize, task.kind);
       if (!data.mime.startsWith(`${task.kind}/`)) throw desktopError('上游结果类型与任务不匹配');
-      outputs.push(await assets.save({ ...data, id: `${task.id.slice(0, 100)}-output-${index + 1}`, source: 'generated' }));
+      if (task.kind === 'image') {
+        // b64_json may label every file as PNG regardless of its actual encoding.
+        const format = resultFormat(formatFromBytes(data.bytes));
+        if (!format) throw desktopError('渠道未返回可识别的图片格式。', 'DESKTOP_IMAGE_FORMAT', 415);
+        if (format.id === 'svg') {
+          let info;
+          try { info = validateSvg(data.bytes, { layered }); }
+          catch (error) {
+            if (!layered) throw error;
+            svgError = error;
+            continue;
+          }
+          data.svgInfo = { layered, layerCount: info.layers.length, embeddedImages: info.embeddedImages };
+        }
+        data.mime = format.mime;
+        data.name = `image.${format.id}`;
+      }
+      if (layered) decoded.push({ data, index });
+      else await saveResult(data, index);
+    }
+    if (layered) {
+      const svgs = decoded.filter(({ data }) => data.mime === 'image/svg+xml');
+      const preview = decoded.find(({ data }) => data.mime === 'image/png');
+      // This endpoint generates one native result. Its PNG is a companion of the SVG, not a second canvas node.
+      if (svgs.length === 1 && preview) {
+        await saveResult({ ...svgs[0].data, previewBytes: preview.data.bytes, previewMime: 'image/png' }, svgs[0].index);
+        for (const { data, index } of decoded) if (index !== svgs[0].index && index !== preview.index) await saveResult(data, index);
+      } else {
+        for (const { data, index } of decoded) await saveResult(data, index);
+      }
+      if (svgs.length === 0) {
+        for (const asset of outputs) asset.resultNotice = svgError ? '渠道返回的 SVG 未通过文件校验，已保留位图预览。' : '渠道仅返回位图，未返回分层 SVG。';
+      }
+    }
+    async function saveResult(data, index) {
+      signal.throwIfAborted();
+      const asset = await assets.save({ ...data, id: `${task.id.slice(0, 100)}-output-${index + 1}`, source: 'generated' });
+      const format = resultFormat(asset.mime);
+      if (formats && !formats.includes(format.id)) skipped.add(format.label);
+      else outputs.push(asset);
     }
     if (stopping || !active.has(requireTask(task.id).status)) return requireTask(task.id);
+    if (!outputs.length && skipped.size) {
+      const reason = svgError ? 'SVG 未通过文件校验，' : '渠道返回 ';
+      throw desktopError(`${reason}${[...skipped].join('、')} 未被设为接收格式，已保存至资产库。`, 'DESKTOP_RESULT_EXCLUDED', 422);
+    }
+    if (!outputs.length && svgError) throw svgError;
+    if (task.parameters.acceptSvg) outputs.sort((a, b) => Number(b.mime === 'image/svg+xml') - Number(a.mime === 'image/svg+xml'));
     return update(current, { ...fields, status: 'completed', progress: 100, outputs });
   }
   const errorFields = error => ({ code: error?.code || 'DESKTOP_GENERATION_FAILED', message: error?.status || error?.httpStatus ? error.message : '处理生成任务失败，请检查模型和参数' });
@@ -262,7 +319,17 @@ export function createTaskService({ store, assets, models, upstream, platform, r
       imageAdmission.set(id, admission);
       return admission;
     }
-    const row = update(task, { status: 'submitting', counted: true });
+    const submitted = { status: 'submitting', counted: true };
+    if (task.kind === 'image') {
+      const { formats, timeoutSeconds, transport } = resultPreferences();
+      submitted.imagePreferences = { timeoutSeconds, ...(task.canvasResult ? { formats, transport } : {}) };
+      const svg = task.parameters.acceptSvg || (task.canvasResult && formats.length === 1 && formats[0] === 'svg');
+      const parameters = { ...task.parameters };
+      if (svg && (!task.canvasResult || formats.includes('svg'))) parameters.acceptSvg = true;
+      else delete parameters.acceptSvg;
+      submitted.parameters = parameters;
+    }
+    const row = update(task, submitted);
     queueUsage(row.id);
     const promise = launch(row);
     return wait ? promise : row;

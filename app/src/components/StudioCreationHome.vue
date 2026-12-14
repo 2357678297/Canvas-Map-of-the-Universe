@@ -1088,7 +1088,8 @@ defineExpose({ hasDraft, busy, focusPrompt: () => promptEl.value?.focus({ preven
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background-color: var(--ch-bg);
+  /* 创作台不遮住应用背景壁纸，只保留点阵作为承载网格。 */
+  background-color: transparent;
   background-image: radial-gradient(var(--ch-dot) 1px, transparent 1px);
   background-size: 22px 22px;
   background-position: -1px -1px;
@@ -1622,50 +1623,36 @@ defineExpose({ hasDraft, busy, focusPrompt: () => promptEl.value?.focus({ preven
 }
 </style>
 <style>
-/* 液态玻璃主题：输入框的磨砂底与边缘光（非 scoped，需压过组件默认底）。 */
-html.theme-glass .ch-composer {
-  background: color-mix(in srgb, var(--ui-surface-raised, #242d3b) calc(var(--studio-glass-alpha, .42) * 100%), transparent) !important;
-  border-color: color-mix(in srgb, #fff calc(var(--studio-glass-border, .14) * 100%), transparent) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, .26),
-    inset 0 -1px 0 rgba(0, 0, 0, .26),
-    0 24px 60px rgba(0, 0, 0, .4) !important;
-  backdrop-filter: blur(var(--studio-glass-blur, 22px)) saturate(1.5) brightness(1.06) !important;
-  -webkit-backdrop-filter: blur(var(--studio-glass-blur, 22px)) saturate(1.5) brightness(1.06) !important;
+/* 首页单独采样壁纸。高光绘制在背景层，文字和工具保持清晰。 */
+html.theme-glass .ch-home:not(.is-conversation) .ch-composer {
+  --ch-glass-tint: var(--ui-surface-raised, #242d3b);
+  --ch-glass-shine: rgb(255 255 255 / .09);
+  --ch-glass-rim: rgb(255 255 255 / .19);
+  background: var(--ch-card);
+  backdrop-filter: none;
 }
-html.theme-glass .ch-composer::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: linear-gradient(180deg, rgba(255, 255, 255, .1), rgba(255, 255, 255, 0) 42%);
+html.theme-glass .ch-home.is-light:not(.is-conversation) .ch-composer {
+  --ch-glass-tint: #fff;
+  --ch-glass-shine: rgb(255 255 255 / .36);
+  --ch-glass-rim: rgb(255 255 255 / .76);
 }
-html.theme-glass[data-theme="light"] .ch-composer {
-  background: color-mix(in srgb, #ffffff calc(var(--studio-glass-alpha, .42) * 100%), transparent) !important;
-  border-color: rgba(15, 23, 42, .1) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, .92),
-    inset 0 -1px 0 rgba(15, 23, 42, .08),
-    0 22px 54px rgba(15, 23, 42, .16) !important;
-}
-html.theme-glass .ch-composer::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background:
-    linear-gradient(115deg, rgba(255, 255, 255, .07) 0%, rgba(255, 255, 255, 0) 34%),
-    radial-gradient(120% 62% at 14% 0%, rgba(255, 255, 255, .09), transparent 62%);
-}
-html.theme-glass[data-theme="light"] .ch-composer::after {
-  background:
-    linear-gradient(115deg, rgba(255, 255, 255, .9) 0%, rgba(255, 255, 255, 0) 42%),
-    radial-gradient(120% 62% at 14% 0%, rgba(255, 255, 255, .7), transparent 64%);
-}
-html.theme-glass[data-theme="light"] .ch-composer::before {
-  background: linear-gradient(180deg, rgba(255, 255, 255, .86), rgba(255, 255, 255, 0) 46%);
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    html.theme-glass:not([data-studio-glass-level="实色"]) .ch-home:not(.is-conversation) .ch-composer {
+      --ch-glass-mask: 50%;
+      --ch-glass-radius: 24px;
+      --ch-muted: color-mix(in srgb, var(--ch-text) 82%, var(--ch-card));
+      background-color: color-mix(in srgb, var(--ch-glass-tint) var(--ch-glass-mask), transparent);
+      background-image: radial-gradient(100% 95% at 12% 0%, var(--ch-glass-shine), transparent 70%);
+      box-shadow: inset 0 1px 0 var(--ch-glass-rim), var(--ch-shadow);
+      /* 桌面 Chromium 使用标准属性，避免构建时仅保留 WebKit 前缀。 */
+      backdrop-filter: blur(var(--ch-glass-radius)) saturate(1.3);
+    }
+    html.theme-glass[data-studio-glass-level="通透"] .ch-home:not(.is-conversation) .ch-composer {
+      --ch-glass-mask: 42%;
+      --ch-glass-radius: 18px;
+    }
+  }
 }
 
 /* The chat composer uses one material layer, with a solid fallback. */
