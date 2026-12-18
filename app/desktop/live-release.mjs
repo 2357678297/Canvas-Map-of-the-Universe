@@ -11,7 +11,7 @@ const { closeSync, lstatSync, openSync, readFileSync, readSync, realpathSync, re
 const BUILD_ID = /^[a-f0-9]{64}$/
 export const LIVE_UPDATE_DELAY = 2_000
 export const LIVE_EDITOR_REASONS = new Set(['editing', 'draft', 'canvas-save', 'chat-save', 'unsaved-media', 'apply-error', 'busy'])
-const WAIT_REASONS = new Set([...LIVE_EDITOR_REASONS, 'restarting', 'generation', 'not-ready', 'invalid'])
+const WAIT_REASONS = new Set([...LIVE_EDITOR_REASONS, 'confirmation', 'restarting', 'generation', 'not-ready', 'invalid'])
 
 function realEntry(path, directory = false) {
   try {

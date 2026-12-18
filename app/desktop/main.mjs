@@ -332,7 +332,16 @@ function checkLiveRelease() {
       window.webContents.mainFrame?.url.split(/[?#]/, 1)[0] === WORKBENCH_URL) {
     // The mounted workbench answers only after it has checked and saved its data.
     // A subframe or delayed page navigation must never suppress this pulse.
-    window.webContents.send('studio:live-update', target)
+    if (!livePending.version) {
+      try {
+        if (!liveRelease.verifyBuild(target)) throw Error('invalid')
+        const meta = JSON.parse(readFileSync(join(liveRelease.root,'versions',target,'resources','app.asar','package.json'),'utf8'))
+        if (!/^\d+\.\d+\.\d+$/.test(meta.version)) throw Error('invalid')
+        livePending.version = meta.version
+        livePending.reason = 'confirmation'
+      } catch { livePending.reason = 'invalid'; return }
+    }
+    window.webContents.send('studio:live-update', target, livePending.version)
   }
 }
 

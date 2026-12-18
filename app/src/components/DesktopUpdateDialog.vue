@@ -25,7 +25,7 @@ onBeforeUnmount(() => modal.value?.close())
     aria-labelledby="update-notice-title" aria-describedby="update-notice-desc" @cancel.prevent @keydown.stop>
     <section class="update-notice-panel">
       <header>
-        <h2 id="update-notice-title">{{ phase === 'idle' ? '发现新版本' : '工作台更新' }}</h2>
+        <h2 id="update-notice-title">{{ phase === 'ready' ? '新版已就绪，立即更新吗？' : phase === 'idle' ? '发现新版本' : '工作台更新' }}</h2>
         <p id="update-notice-desc">v{{ version }} → v{{ notice.latest }}<template v-if="total"> · Windows x64<template v-if="!showProgress"> · {{ updateBytes(total) }}</template></template></p>
       </header>
       <ul v-if="notes.length" class="update-notice-notes" tabindex="0" aria-label="更新内容">
@@ -33,7 +33,7 @@ onBeforeUnmount(() => modal.value?.close())
       </ul>
       <div v-if="phase !== 'idle' || state.error || !notice.size" class="status-block">
         <div class="status-line">
-          <strong role="status">{{ phase === 'idle' && !notice.size ? (notice.installed ? '暂未取得可校验的安装包' : '此入口未使用 Windows 安装版') : label }}</strong>
+          <strong role="status">{{ phase === 'idle' && !notice.size && !notice.liveId ? (notice.installed ? '暂未取得可校验的安装包' : '此入口未使用 Windows 安装版') : label }}</strong>
           <span v-if="showProgress">{{ percent }}%</span>
         </div>
         <progress v-if="showProgress" aria-label="安装包下载进度" :max="total" :value="state.received || 0" />
@@ -44,20 +44,20 @@ onBeforeUnmount(() => modal.value?.close())
         </div>
         <p v-if="state.error" class="problem" role="alert">{{ state.error }}</p>
         <p v-else-if="state.waitReason">{{ state.waitReason }}</p>
-        <p v-else-if="phase === 'ready'">重启前将保存画布和对话，等待生成任务完成。</p>
+        <p v-else-if="phase === 'ready'">立即更新会先保存画布和对话，退出旧版后自动启动新版。稍后更新可继续使用当前版本。</p>
       </div>
       <div class="update-notice-actions">
         <button v-if="busy" type="button" class="primary" @click="$emit('later')" data-update-action="background">后台下载</button>
         <button v-if="busy" type="button" class="icon-only" aria-label="暂停下载" title="暂停下载" data-update-action="pause" :disabled="pending" @click="$emit('pause')"><DesktopSettingsIcon name="pause" /></button>
         <button v-else-if="phase === 'waiting'" type="button" data-update-action="cancel-wait" @click="$emit('cancel-wait')">取消重启</button>
         <button v-else-if="phase === 'ready'" type="button" class="primary" :disabled="pending" data-update-action="install" @click="$emit('install')">
-          <DesktopSettingsIcon name="refresh" />重启更新
+          <DesktopSettingsIcon name="refresh" />立即更新
         </button>
         <button v-else-if="notice.size && ['idle', 'paused', 'failed'].includes(phase)" type="button" class="primary" data-update-action="download" :disabled="pending" @click="$emit('download')">
-          <DesktopSettingsIcon name="download" />{{ phase === 'paused' ? '继续下载' : phase === 'failed' ? '重试下载' : '立即更新' }}
+          <DesktopSettingsIcon name="download" />{{ phase === 'paused' ? '继续下载' : phase === 'failed' ? '重试下载' : '下载新版' }}
         </button>
-        <button v-if="!notice.size || (state.error && !state.waitReason && phase !== 'installing')" type="button" :class="{primary: !notice.size}" data-update-action="manual" :disabled="pending" @click="$emit('manual')">手动下载</button>
-        <button v-if="!busy && phase !== 'installing'" type="button" data-update-action="later" @click="$emit('later')">{{ phase === 'waiting' ? '收起' : '稍后处理' }}</button>
+        <button v-if="!notice.liveId && (!notice.size || (state.error && !state.waitReason && phase !== 'installing'))" type="button" :class="{primary: !notice.size}" data-update-action="manual" :disabled="pending" @click="$emit('manual')">手动下载</button>
+        <button v-if="!busy && phase !== 'installing'" type="button" data-update-action="later" @click="$emit('later')">{{ phase === 'waiting' ? '收起' : phase === 'ready' ? '稍后更新' : '稍后处理' }}</button>
       </div>
     </section>
   </dialog>

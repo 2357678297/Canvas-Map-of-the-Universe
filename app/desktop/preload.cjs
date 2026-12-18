@@ -32,7 +32,7 @@ contextBridge.exposeInMainWorld('walangxDesktop', Object.freeze({
   applyLiveUpdate: buildId => invoke('apply-live-update', buildId),
   onLiveUpdate: callback => {
     if (typeof callback !== 'function') return () => {}
-    const listener = (_event, buildId) => callback(buildId)
+    const listener = (_event, buildId, version) => callback(buildId, version)
     ipcRenderer.on('studio:live-update', listener)
     return () => ipcRenderer.removeListener('studio:live-update', listener)
   },

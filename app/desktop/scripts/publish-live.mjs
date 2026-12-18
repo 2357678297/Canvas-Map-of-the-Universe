@@ -231,7 +231,7 @@ if (process.argv[1] && samePath(resolve(process.argv[1]), script)) {
     if (result.active) console.log(`已生效：新版窗口就绪（PID ${result.status.pid}）`)
     else if (!result.status) console.log('仅已发布：尚未收到工作台回执；下次用固定入口打开此版。')
     else {
-      const reasons = { editing: '正在编辑', draft: '有未发送的对话草稿', 'canvas-save': '等待画布保存', 'chat-save': '等待对话保存', 'unsaved-media': '等待未保存素材', 'apply-error': '等待重试切换', restarting: '正在重开新版', busy: '正在操作项目', generation: '生成进行中', 'not-ready': '等待工作台就绪', invalid: '新构建校验失败' }
+      const reasons = { confirmation: '等待用户确认立即更新', editing: '正在编辑', draft: '有未发送的对话草稿', 'canvas-save': '等待画布保存', 'chat-save': '等待对话保存', 'unsaved-media': '等待未保存素材', 'apply-error': '等待重试切换', restarting: '正在重开新版', busy: '正在操作项目', generation: '生成进行中', 'not-ready': '等待工作台就绪', invalid: '新构建校验失败' }
       console.log(`已发布，待生效：${reasons[result.status.reason] || '尚未确认新版窗口和进程'}。`)
     }
   } catch (error) { console.error(error.message); process.exitCode = 1 }

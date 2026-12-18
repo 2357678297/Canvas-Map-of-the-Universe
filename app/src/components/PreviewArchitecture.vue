@@ -8651,25 +8651,10 @@ function startDesktopLiveUpdates() {
         performance.now() - lastInput < 2_500) return 'editing'
     return ''
   }
-  async function defer(id, reason) {
-    const waitMessages = {
-      draft: '更新已就绪，将在发送或清空当前对话草稿后应用。',
-      'canvas-save': '更新将等到画布保存成功后再应用。',
-      'chat-save': '更新将等到对话保存成功后再应用。',
-      'unsaved-media': '更新将等到未保存的素材处理完毕后再应用。',
-    }
-    if (notifiedBuild !== id && waitMessages[reason]) {
-      notifiedBuild = id
-      window.$toast?.(waitMessages[reason], 'info', 4500)
-    }
-    await bridge.deferLiveUpdate(id, reason)
-  }
   async function applyWhenSaved(id, ticket) {
-    const installing = ticket !== undefined
-    const stale = () => disposed || (installing && ticket !== installTicket)
+    const stale = () => disposed || ticket !== installTicket
     function wait(reason) {
       if (stale()) return
-      if (!installing) return defer(id, reason)
       const message = {
         draft: '有未发送的草稿，请先发送或清空后再重启。',
         'canvas-save': '画布保存未完成，请检查项目后重试。',
@@ -8708,13 +8693,11 @@ function startDesktopLiveUpdates() {
       document.body.inert = true
       locked = true
       desktopRestarting.value = true
-      if (installing) {
-        installWait.value = ''
-        updateCommandPending.value = true
-      }
-      const update = installing ? await bridge.installUpdate(id) : await bridge.applyLiveUpdate(id)
+      installWait.value = ''
+      updateCommandPending.value = true
+      const update = updateNotice.value?.liveId === id ? await bridge.applyLiveUpdate(id) : await bridge.installUpdate(id)
       accepted = update?.ok === true
-      if (installing && !accepted) {
+      if (!accepted) {
         if (update?.waiting) await wait('busy')
         else {
           installError.value = update?.repairing ? '' : update?.error || '安装失败，请重试。'
@@ -8732,18 +8715,28 @@ function startDesktopLiveUpdates() {
           desktopRestarting.value = false
         }
         updating = false
-        if (installing) updateCommandPending.value = false
+        updateCommandPending.value = false
       }
     }
   }
-  const unsubscribe = bridge.onLiveUpdate(id => applyWhenSaved(id))
+  const unsubscribe = bridge.onLiveUpdate((id, version) => {
+    if (disposed || !version || notifiedBuild === id || desktopRestarting.value) return
+    cancelInstallWait()
+    notifiedBuild = id
+    installError.value = ''
+    updateNotice.value = {ok:true, newer:true, latest:version, liveId:id, notes:'本机新版已准备好并通过校验。', size:0, installed:false}
+    installerState.value = {version,phase:'ready'}
+    updatePromptOpen.value = readSnooze() !== id
+  })
   scheduleInstallerRestart = ticket => {
     installWait.value = '正在保存画布和对话。'
-    void applyWhenSaved(updateNotice.value.latest, ticket)
+    void applyWhenSaved(updateNotice.value.liveId || updateNotice.value.latest, ticket)
   }
   const updateEvent = state => {
-    if (disposed) return
+    if (disposed || updateNotice.value?.liveId) return
+    const previous = installerState.value
     installerState.value = state
+    if (state.phase === 'ready' && previous.phase !== 'installing' && state.version === updateNotice.value?.latest && readSnooze() !== state.version) updatePromptOpen.value = true
     if (!updatePromptOpen.value && ['failed', 'ready'].includes(state.phase)) {
       window.$toast?.(state.error || '更新已就绪，点击顶栏版本号重启更新。', state.error ? 'error' : 'info', 5000)
     }
@@ -8785,7 +8778,7 @@ onUnmounted(() => {
  * 关闭只对本次窗口有效，重开或抓到更新的版本会再次强制提醒。
  */
 function applyUpdateResult(result) {
-  if (!result?.ok) return false
+  if (!result?.ok || updateNotice.value?.liveId) return false
   if (!result.newer) {
     updateNotice.value = null
     updatePromptOpen.value = false
@@ -8794,7 +8787,9 @@ function applyUpdateResult(result) {
   }
   if (updateNotice.value?.latest !== result.latest) installError.value = ''
   updateNotice.value = result
-  if (readSnooze() !== result.latest) updatePromptOpen.value = true
+  const phase = installerView.value.phase
+  if (result.installed && result.size && phase === 'idle') void runUpdateCommand('download')
+  else if ((phase === 'ready' || !result.size) && readSnooze() !== result.latest) updatePromptOpen.value = true
   return true
 }
 async function loadUpdateNotice({ force = false } = {}) {
@@ -8832,7 +8827,7 @@ async function manualCheckUpdate() {
   }
 }
 function snoozeUpdate() {
-  if (updateNotice.value) writeSnooze(updateNotice.value.latest)
+  if (updateNotice.value && !['connecting','downloading','retrying','verifying','waiting'].includes(installerView.value.phase)) writeSnooze(updateNotice.value.liveId || updateNotice.value.latest)
   updatePromptOpen.value = false
 }
 function postponeUpdate() {
