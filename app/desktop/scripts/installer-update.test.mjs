@@ -5,7 +5,7 @@ import { mkdtemp, rm, readFile, writeFile, mkdir, stat, readdir, realpath } from
 import { tmpdir } from 'node:os'
 import { join, dirname, basename } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { createInstallerUpdate, releaseInfo, repository, newer } from '../installer-update.mjs'
+import { createInstallerUpdate, releaseInfo, repository, newer, checkRelease, latestEndpoint, manualDownload, githubEndpoint, websiteReleaseInfo } from '../installer-update.mjs'
 import { installedApp, prepareHandoff } from '../installer-handoff.mjs'
 
 const data = Buffer.from('first-second')
@@ -41,6 +41,60 @@ test('只接受同仓库、更新的正式 x64 Setup，排除歧义、降级、�
     { name: name.replace('x64', 'arm64') }, { size: 0 }, { browser_download_url: 'https://example.test/setup.exe' }].map(p => [{...asset,...p}])]) {
     assert.equal(releaseInfo({ ...release, assets }, '2.1.30', true).installer, null)
   }
+})
+
+const manifest = { schema: 1, platform: 'win32', arch: 'x64', repositoryId: 1482268028,
+  version: '2.1.31', fileName: name, sha256: hash, assetId: 17, size: data.length, draft: false, prerelease: false,
+  downloadUrl: `https://walangx.cn/downloads/studio/${name}`, publishedAt: '2026-12-09T00:00:00Z', notes: '更新内容' }
+
+test('官网只接受确定版本、平台、路径、长度和摘要的完整正式包', () => {
+  assert.equal(latestEndpoint, 'https://walangx.cn/api/desktop-studio/update/latest')
+  assert.equal(manualDownload, 'https://walangx.cn/downloads/studio/windows-x64')
+  const value = websiteReleaseInfo(manifest, '2.1.30', true)
+  assert.equal(value.installer.url, manifest.downloadUrl)
+  assert.equal(value.notice.url, manualDownload)
+  assert.equal(value.installer.hash, hash)
+  for (const patch of [{schema:2}, {repositoryId:1}, {draft:true}, {prerelease:true}, {version:'2.1.31-beta'}, {arch:'arm64'},
+    {platform:'darwin'}, {size: -1}, {size: 2**31}, {assetId:0}, {sha256:'123'}, {fileName:'other.exe'},
+    {downloadUrl:manifest.downloadUrl+'?x=1'}, {downloadUrl:'https://example.org/other.exe'}, {publishedAt:''}]) {
+    assert.throws(()=>websiteReleaseInfo({...manifest,...patch}, '2.1.30', true))
+  }
+  assert.equal(websiteReleaseInfo(manifest,'2.1.31',true).installer,null)
+  assert.equal(websiteReleaseInfo(manifest,'2.1.32',true).installer,null)
+  assert.equal(websiteReleaseInfo(manifest,'2.1.30',false).installer,null)
+})
+
+test('官网正常时不请求 GitHub，超时、错误或损坏时改查固定仓库编号', async () => {
+  for (const mode of ['ok','timeout','bad','offline','too-large']) {
+    const calls=[]
+    const result=await checkRelease('2.1.30',true,{fetchImpl:async (target,options)=>{
+      calls.push(target);assert.equal(options.redirect,'error');assert.ok(options.signal)
+      if(target===githubEndpoint) return Response.json(release)
+      if(mode==='timeout') throw new DOMException('time','TimeoutError')
+      if(mode==='bad') return Response.json({...manifest,sha256:null})
+      if(mode==='offline') return new Response(null,{status:503})
+      if(mode==='too-large') return new Response('a'.repeat(524289))
+      return Response.json(manifest)
+    }})
+    assert.deepEqual(calls,mode==='ok'?[latestEndpoint]:[latestEndpoint,githubEndpoint])
+    assert.equal(result.installer.hash,hash)
+  }
+  const dev=await checkRelease('2.1.30',true,{endpoint:'http://localhost:2345',fetchImpl:async()=>Response.json(release)})
+  assert.equal(dev.installer,null)
+  await assert.rejects(checkRelease('2.1.30',true,{fetchImpl:async()=>new Response(null,{status:404})}),/官网和备用更新源/)
+})
+
+test('官网安装包中断时从 GitHub 官方资产继续下载并校验', async t => {
+  const directory=await temp(t)
+  const source=websiteReleaseInfo(manifest,'2.1.30',true).installer
+  const requests=[]
+  const update=client(directory,async (address, {headers})=>{
+    requests.push([address,headers.Range]);return requests.length===1?new Response(data.subarray(0,6)):tail()
+  })
+  update.start(source)
+  assert.equal((await update.settled()).phase,'ready')
+  assert.deepEqual(requests,[[manifest.downloadUrl,undefined],['https://api.github.com/repositories/1482268028/releases/assets/17','bytes=6-']])
+  assert.deepEqual(await readFile(join(directory,name)),data)
 })
 
 test('断线后从已落盘的字节续传，重复点击只产生一项任务', async t => {

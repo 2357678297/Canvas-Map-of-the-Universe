@@ -8,7 +8,7 @@ import { createStudioHandler, isStudioUrl, ONBOARDING_URL, STUDIO_SCHEME, WORKBE
 import { createDesktopUsage } from './usage.mjs'
 import { createProgramSpaceReader } from './program-space.mjs'
 import { LIVE_EDITOR_REASONS, LIVE_UPDATE_DELAY, liveReleaseFor } from './live-release.mjs'
-import { createInstallerUpdate, latestEndpoint, releaseInfo, repository as UPDATE_REPOSITORY } from './installer-update.mjs'
+import { createInstallerUpdate, latestEndpoint, manualDownload, checkRelease, repository as UPDATE_REPOSITORY } from './installer-update.mjs'
 import { installedApp, prepareHandoff } from './installer-handoff.mjs'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
@@ -211,14 +211,7 @@ async function readLatestRelease(force) {
   const now = Date.now()
   if (!force && updateCache.value && now - updateCache.at < UPDATE_CACHE_MS) return updateCache.value
   try {
-    const response = await fetch(updateEndpoint, {
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'walangx-studio-update-check' },
-      redirect: 'error',
-      signal: AbortSignal.timeout(8000),
-    })
-    if (!response.ok) return { ok: false, error: `HTTP ${response.status}` }
-    const release = await response.json()
-    const { notice: value, installer } = releaseInfo(release, app.getVersion(), !!installation && updateEndpoint === latestEndpoint)
+    const { notice: value, installer } = await checkRelease(app.getVersion(), !!installation, { endpoint: updateEndpoint })
     updateCache.installer = installer
     updateCache.at = now
     updateCache.value = value
@@ -537,9 +530,10 @@ function registerIpc() {
   register('open-update-page', async rawUrl => {
     let url
     try { url = new URL(rawUrl) } catch { return { ok: false, error: '更新地址无效。' } }
-    // 只允许打开本仓库的 release 页面，其余链接一律拒绝。
-    if (url.protocol !== 'https:' || url.hostname !== 'github.com' || url.port || url.username || url.password
-      || !url.pathname.startsWith(`/${UPDATE_REPOSITORY}/releases/`)) {
+    // Only the exact first-party download endpoint or an official release page.
+    const githubPage = url.protocol === 'https:' && url.hostname === 'github.com' && !url.port && !url.username && !url.password
+      && url.pathname.startsWith(`/${UPDATE_REPOSITORY}/releases/`)
+    if (url.href !== manualDownload && !githubPage) {
       return { ok: false, error: '该链接无法由工作台打开。' }
     }
     await shell.openExternal(url.href)

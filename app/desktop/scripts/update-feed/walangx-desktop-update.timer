@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Walangx Studio stable updates every 15 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=15min
+AccuracySec=30s
+Unit=walangx-desktop-update.service
+
+[Install]
+WantedBy=timers.target

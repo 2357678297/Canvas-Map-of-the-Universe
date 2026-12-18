@@ -5,8 +5,12 @@ import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 export const repository = 'Ruoaowin/Canvas-Map-of-the-Universe'
-const api = `https://api.github.com/repos/${repository}/releases`
-export const latestEndpoint = `${api}/latest`
+const repositoryId = 1482268028
+const api = `https://api.github.com/repositories/${repositoryId}/releases`
+const site = 'https://walangx.cn'
+export const latestEndpoint = `${site}/api/desktop-studio/update/latest`
+export const manualDownload = `${site}/downloads/studio/windows-x64`
+export const githubEndpoint = `${api}/latest`
 const versionPattern = /^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}$/
 const allowedCdn = new Set(['release-assets.githubusercontent.com', 'objects.githubusercontent.com'])
 const headers = { 'User-Agent': 'walangx-studio-updater', Accept: 'application/octet-stream', 'Accept-Encoding': 'identity' }
@@ -39,6 +43,59 @@ export function releaseInfo(release, current, installed) {
     publishedAt: String(release.published_at || ''), notes: String(release.body || '').slice(0, 4000),
     installed: !!installed, size: installer?.size || 0,
   } }
+}
+
+// The web manifest describes a single stable Win64 release. Rebuild both
+// destinations locally instead of following download URLs from arbitrary metadata.
+export function websiteReleaseInfo(manifest, current, installed) {
+  const { version, size, sha256, assetId, publishedAt } = manifest || {}
+  const name = `WalangxStudio-Setup-${version}-x64.exe`
+  const url = `${site}/downloads/studio/${name}`
+  if (manifest?.schema !== 1 || manifest.repositoryId !== repositoryId || manifest.platform !== 'win32' || manifest.arch !== 'x64' ||
+      manifest.draft !== false || manifest.prerelease !== false || typeof version !== 'string' || !versionPattern.test(version) ||
+      manifest.fileName !== name || manifest.downloadUrl !== url || !Number.isSafeInteger(assetId) || assetId <= 0 ||
+      !Number.isSafeInteger(size) || size < 1 || size > maximumSize || typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256) ||
+      typeof publishedAt !== 'string' || !Number.isFinite(Date.parse(publishedAt))) throw new Error('官网更新信息校验失败')
+  const installer = installed && newer(version, current)
+    ? { version, name, size, hash: sha256, url, browserUrl: `${api}/assets/${assetId}` } : null
+  return { installer, notice: {
+    ok: true, version, url: manualDownload, title: String(manifest.title || `浪浪创意工作台 ${version}`).slice(0, 200),
+    notes: String(manifest.notes || '').slice(0, 4000), publishedAt, installed: !!installed, size: installer?.size || 0,
+  } }
+}
+
+async function readMetadata(endpoint, fetchImpl, timeout) {
+  const reply = await fetchImpl(endpoint, { headers: { Accept: 'application/json', 'User-Agent': 'walangx-studio-update-check' },
+    redirect: 'error', signal: AbortSignal.timeout(timeout) })
+  if (!reply.ok) {
+    await reply.body?.cancel()
+    throw new Error(`HTTP ${reply.status}`)
+  }
+  const chunks = []
+  let size = 0
+  for await (const chunk of reply.body) {
+    size += chunk.length
+    if (size > 512 * 1024) throw new Error('更新信息过大')
+    chunks.push(chunk)
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+
+export async function checkRelease(current, installed, { endpoint = latestEndpoint, fetchImpl = fetch } = {}) {
+  // Developer fixtures can display notices, never offer an executable or contact production.
+  if (endpoint !== latestEndpoint) return releaseInfo(await readMetadata(endpoint, fetchImpl, 8000), current, false)
+  try {
+    return websiteReleaseInfo(await readMetadata(latestEndpoint, fetchImpl, 4500), current, installed)
+  } catch {
+    try {
+      const release = await readMetadata(githubEndpoint, fetchImpl, 6000)
+      const result = releaseInfo(release, current, installed)
+      if (installed && newer(result.notice.version, current) && !result.installer) throw new Error('安装包信息无效')
+      return result
+    } catch {
+      throw new Error('官网和备用更新源暂时不可用，请稍后重试或访问 walangx.cn/downloads/studio/windows-x64')
+    }
+  }
 }
 
 class UpdateError extends Error {}
