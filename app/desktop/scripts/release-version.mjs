@@ -21,7 +21,7 @@ import { parseArgs } from 'node:util'
 const here = dirname(fileURLToPath(import.meta.url))
 const desktop = resolve(here, '..')
 const workspace = resolve(desktop, '../..')
-const repoSlug = process.env.GITHUB_REPOSITORY || '2357678297/Canvas-Map-of-the-Universe'
+const repoSlug = process.env.GITHUB_REPOSITORY || 'Ruoaowin/Canvas-Map-of-the-Universe'
 const repoUrl = `https://github.com/${repoSlug}.git`
 
 const { values: options } = parseArgs({
@@ -87,6 +87,8 @@ const run = (file, args, cwd, { quiet = false } = {}) => {
 }
 const git = (args, cwd, opts) => run('git', args, cwd, opts)
 const gh = (args, opts) => run(process.env.GH_BIN || 'gh', args, workspace, opts)
+// Keep credentials out of process arguments, remote URLs and push diagnostics.
+const push = ref => git(['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential', 'push', '--quiet', repoUrl, ref], mirror)
 
 // ── 1. 预检 ──────────────────────────────────────────────────
 step(1, total, '预检')
@@ -189,7 +191,7 @@ if (!options['dry-run']) {
 step(4, total, options['skip-tests'] ? '回归测试（已跳过）' : '回归测试')
 if (!options['skip-tests'] && !options['dry-run']) {
   run(process.execPath, ['--test', 'scripts/shell.test.mjs', 'scripts/live-release.test.mjs', 'scripts/installer-update.test.mjs', 'scripts/release-guard.test.mjs', 'scripts/context-budget.test.mjs', 'service/service.test.mjs',
-    'service/call-scripts.test.mjs', 'service/compat-video-adapters.test.mjs', 'service/vendor-video-adapters.test.mjs'], desktop)
+    'service/reference-images.test.mjs', 'service/call-scripts.test.mjs', 'service/compat-video-adapters.test.mjs', 'service/vendor-video-adapters.test.mjs'], desktop)
   note('桌面回归全部通过')
 }
 
@@ -202,9 +204,7 @@ if (options['dry-run']) {
   git(['-c', 'core.safecrlf=false', 'commit', '--quiet', '-m', commitMessage], mirror)
   const head = git(['rev-parse', 'HEAD'], mirror, { quiet: true }).trim()
   note(`提交 ${head.slice(0, 8)}`)
-  const token = process.env.GH_TOKEN || gh(['auth', 'token'], { quiet: true }).trim()
-  const url = token ? `https://x-access-token:${token}@github.com/${repoSlug}.git` : repoUrl
-  git(['-c', 'credential.helper=', 'push', '--quiet', url, `HEAD:${branch}`], mirror)
+  push(`HEAD:${branch}`)
   note(`已推送 ${branch}`)
 } else {
   note('--no-push：只提交到本地镜像')
@@ -215,7 +215,7 @@ step(6, total, options['skip-build'] ? '构建（已跳过）' : '构建安装�
 const artifacts = []
 if (!options['skip-build'] && !options['dry-run']) {
   rmSync(out, { recursive: true, force: true })
-  mkdirSync(out, { recursive: true })
+  mkdirSync(join(out, 'temp'), { recursive: true })
   const env = { ...process.env, TEMP: join(out, 'temp'), TMP: join(out, 'temp'), WALANGX_DESKTOP_RELEASE: '1',
     WALANGX_DESKTOP_TERMS_VERSION: process.env.WALANGX_DESKTOP_TERMS_VERSION || '1.0',
     WALANGX_DESKTOP_TERMS_EFFECTIVE_DATE: process.env.WALANGX_DESKTOP_TERMS_EFFECTIVE_DATE || '2026-12-04' }
@@ -251,9 +251,7 @@ if (!options['skip-build'] && !options['dry-run']) {
       ? ['--notes-file', notesFile]
       : ['--notes', `浪浪创意工作台 ${nextVersion}。变更见 https://github.com/${repoSlug}/compare/v${previousVersion}...${tag}`]
     git(['tag', '-a', tag, '-m', `Walangx Studio ${nextVersion}`], mirror)
-    const token = process.env.GH_TOKEN || gh(['auth', 'token'], { quiet: true }).trim()
-    const url = token ? `https://x-access-token:${token}@github.com/${repoSlug}.git` : repoUrl
-    git(['-c', 'credential.helper=', 'push', '--quiet', url, `refs/tags/${tag}`], mirror)
+    push(`refs/tags/${tag}`)
     const existing = spawnSync(process.env.GH_BIN || 'gh', ['release', 'view', tag, '--repo', repoSlug], { stdio: 'ignore', windowsHide: true })
     if (existing.status === 0) fail(`${tag} 的 Release 已存在，先删除或改用新版本号`)
     gh(['release', 'create', tag, ...artifacts.map(name => join(out, name)), '--repo', repoSlug,

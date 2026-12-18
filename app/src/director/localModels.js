@@ -2,6 +2,7 @@ import * as T from 'three'
 import { clone as cloneRig } from 'three/addons/utils/SkeletonUtils.js'
 import { disposeTree } from './models.js'
 import { clamp, xyz } from './document.js'
+import { inspectRig, rigPlayer, packAnimation, validateMotion, compileMotion } from './rig.js'
 
 const supported = new Set(['glb','gltf','fbx'])
 const maxSize=100*1024*1024
@@ -124,9 +125,10 @@ function releaseTemplate(root) {
 }
 
 // Each instance has its own materials. Geometry and texture data belong to the template.
-export function instantiateModel(asset,obj) {
+export function instantiateModel(asset,obj,resolveMotion=()=>null) {
   const instance=cloneRig(asset.root),root=new T.Group(), fit=new T.Group(), offset=new T.Group()
   root.userData.id=obj.id; root.userData.imported=true
+  if(obj.type==='actor') root.userData.pose=rigPlayer(instance,resolveMotion)
   const originals=new Map()
   const duplicate=source=>{
     const mat=source.clone()
@@ -156,8 +158,9 @@ export function instantiateModel(asset,obj) {
 export function createModelLibrary() {
   const assets=new Map(),loading=new Map()
   let closed=false
-  async function load(file,expectedId) {
+  async function load(file,expectedId,asCharacter=false) {
     const format=modelFormat(file), bytes=await file.arrayBuffer()
+    if(asCharacter && format!=='fbx') throw Error('角色需要带蒙皮的二进制 FBX。')
     const hash=await crypto.subtle.digest('SHA-256',bytes)
     const id=Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')
     if(expectedId && expectedId!==id) throw Error('原始模型不匹配，请选择原文件。')
@@ -165,24 +168,60 @@ export function createModelLibrary() {
       const parsed=await parseModel(bytes,format)
       try {
         if(closed) throw Error('工作区已关闭。')
-        if(!expectedId) await storeModel(id,{format,bytes})
+        if(asCharacter) inspectRig(parsed.root)
+        await storeModel(id,{format,bytes})
         if(closed) throw Error('工作区已关闭。')
         assets.set(id,parsed)
       } catch(err) { releaseTemplate(parsed.root); throw err }
     }
     const entry=assets.get(id)
-    return {label:file.name.replace(/\.[^.]+$/,'').slice(0,60)||'导入模型',type:'local-model',modelId:id,format,dimensions:entry.dimensions,vertices:entry.vertices}
+    const asset={label:file.name.replace(/\.[^.]+$/,'').slice(0,60)||'导入模型',type:'local-model',modelId:id,format,dimensions:entry.dimensions,vertices:entry.vertices}
+    if(asCharacter) Object.assign(asset,{type:'actor',rig:inspectRig(entry.root),height:entry.dimensions.y})
+    return asset
+  }
+  async function saveMotion(data,expectedId) {
+    const raw=validateMotion(data)
+    const bytes=new TextEncoder().encode(JSON.stringify(raw))
+    if(bytes.length>maxSize) throw Error('动作备份超过 100 MB，请缩短片段。')
+    const digest=await crypto.subtle.digest('SHA-256',bytes)
+    const id=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')
+    if(expectedId && expectedId!==id) throw Error('请重新选择原来的动作或对应备份。')
+    await storeModel(id,{format:'motion',raw})
+    if(closed) throw Error('工作区已关闭。')
+    assets.set(id,{raw,compiled:compileMotion(raw)})
+    return {id,duration:raw.duration,name:raw.name,bones:raw.tracks.length,hasRoot:raw.tracks.some(t=>t.field==='position')}
+  }
+  async function readMotions(file) {
+    if(!file?.size || file.size>maxSize) throw Error('请选择小于等于 100 MB 的动作文件。')
+    if(/\.json$/i.test(file.name)) return [validateMotion(JSON.parse(await file.text()))]
+    const bytes=await file.arrayBuffer()
+    if(!/\.fbx$/i.test(file.name) || !new TextDecoder().decode(bytes.slice(0,20)).startsWith('Kaydara FBX Binary')) throw Error('请选择二进制 FBX 动作或动作备份。')
+    const {FBXLoader}=await import('three/addons/loaders/FBXLoader.js')
+    const manager=new T.LoadingManager()
+    manager.setURLModifier(()=>{throw Error('请使用不带外部贴图的 FBX 动作。')})
+    const loader=new FBXLoader(manager)
+    const root=loader.parse(bytes,'')
+    try {
+      if(!root.animations.length) throw Error('没有动画轨道，请检查 FBX 文件。')
+      return root.animations.map(packAnimation)
+    } finally {releaseTemplate(root)}
   }
   async function restore(id) {
     if(assets.has(id) || closed) return
     if(!loading.has(id)) loading.set(id,(async()=>{
       const data=await storeModel(id)
-      if(!data) throw Error('本机缺少模型文件。')
+      if(!data) throw Error('本机缺少素材文件。')
+      if(data.format==='motion') {
+        const raw=validateMotion(data.raw)
+        if(!closed) assets.set(id,{raw,compiled:compileMotion(raw)})
+        return
+      }
       const parsed=await parseModel(data.bytes,data.format)
       if(closed) releaseTemplate(parsed.root)
       else assets.set(id,parsed)
     })().finally(()=>loading.delete(id)))
     return loading.get(id)
   }
-  return {load,restore,has:id=>assets.has(id),get:id=>assets.get(id),dispose(){closed=true;for(const {root} of assets.values())releaseTemplate(root);assets.clear()}}
+  return {load,restore,saveMotion,readMotions,has:id=>assets.has(id),get:id=>assets.get(id),
+    dispose(){closed=true;for(const {root} of assets.values()) if(root) releaseTemplate(root);assets.clear()}}
 }

@@ -22,7 +22,7 @@ export function startPath(scene, subject, mode, start, source) {
     path:true, mode, label, start, end:scene.timeline.durationFrames-1, field, index:0,
     position:[copy(from.position)], target:moving ? [] : [copy(from.target)],
     camera:moving ? null : {...from, id:uid(), name:`${label} ${scene.cameras.length+1}`, locked:false},
-    subjectId:original.id, subjectName:original.name, facing:moving && from.type==='actor',
+    subjectId:original.id, subjectName:original.name, facing:moving && (original.pathFacingEnabled ?? (from.type==='actor')),
     action:moving && from.type==='actor' ? '行走' : '', actor:moving && from.type==='actor',
   }
 }
@@ -95,10 +95,10 @@ export function planPath(scene,draft) {
   }
   if(moving && obj.type==='actor' && action) {
     const duration=(end-start+1)/timeline.fps
-    const stride=action==='跑步'?3.6:1.35
-    const speed=Math.min(2,Math.max(.45,pathLength(draft.position)/duration/stride))
+    const stride=action==='跑步'?1.9:1.23
     if(timeline.clips.some(c=>c.objectId===obj.id && c.startFrame<=end && c.endFrame>start)) throw Error('此区间已有动作。选「保留原动作」可只添加走位。')
-    addClip(timeline,obj,action,start,duration,speed)
+    const created=addClip(timeline,obj,action,start,duration,1)
+    Object.assign(created,{motionUsage:'path-traversal',metersPerCycle:stride,locomotionMode:'in-place'})
   }
   if (!moving) {
     for(let f=start;f<=end;f++) {
@@ -106,5 +106,5 @@ export function planPath(scene,draft) {
       if(distance(pose.position,pose.target)<.02) throw Error(`第 ${f} 帧机位与注视点过近，请调整路径。`)
     }
   }
-  return {timeline, replaced, camera:moving?null:obj}
+  return {timeline, replaced, camera:moving?null:obj, facing:moving?{id:subjectId,enabled:!!facing}:null}
 }

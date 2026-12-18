@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { desktopFeatureLabels } from '../../shared/desktop-model-config.js'
 import { defaultResultPreferences, resultPreferenceError, IMAGE_TIMEOUT_DEFAULT, IMAGE_TIMEOUT_MAX, RESULT_FORMATS, RESULT_TRANSPORTS } from '../../shared/canvas-result-preferences.js'
 import { studioRequest } from '../utils/desktopStudio.js'
+import { defaultReferencePreferences, referencePreferenceError, REFERENCE_LINK_MINUTES, REFERENCE_TARGETS } from '../../shared/reference-preferences.js'
 import {
   APPEARANCE_THEMES,
   GLASS_LEVELS,
@@ -26,8 +27,8 @@ import {
   creationParamPrefs,
   hideOption,
   isGroupHidden,
-  removeOption,
   resetMode,
+  restoreOption,
   setGroupHidden,
 } from '../utils/creationParamPrefs.js'
 
@@ -59,6 +60,11 @@ const paramCustomGroups = [
   { mode: 'video', modeLabel: '视频创作', key: 'duration', label: '时长（滑杆）' },
   { mode: 'agent', modeLabel: 'Agent', key: 'contextWindow', label: '上下文', options: ['200k', '500k', '1M'] },
 ]
+const paramModes = [
+  { id: 'image', label: '图片创作', icon: 'image', desc: '选择首页图片创作中显示的参数，点击选项即可切换显示或隐藏。' },
+  { id: 'video', label: '视频创作', icon: 'play', desc: '选择首页视频创作中显示的参数，点击选项即可切换显示或隐藏。' },
+  { id: 'agent', label: 'Agent', icon: 'code', desc: '选择首页 Agent 输入区显示的上下文长度，点击选项即可切换显示或隐藏。' },
+]
 const appearanceThemes = APPEARANCE_THEMES
 const currentThemeParams = computed(() => themeParams())
 const themeDetails = ref({})
@@ -80,8 +86,10 @@ function paramOptions(group) {
 function paramIsHidden(group) { return isGroupHidden(group.mode, group.key) }
 function toggleParamGroup(group) { setGroupHidden(group.mode, group.key, !paramIsHidden(group)); paramNotice.value = '' }
 function toggleParamOption(group, option) {
-  if (option.hidden) removeOption(group.mode, group.key, option.value)
-  else hideOption(group.mode, group.key, option.value)
+  if (option.hidden) {
+    const custom = !(group.options || []).some(value => String(value) === String(option.value))
+    restoreOption(group.mode, group.key, option.value, { custom })
+  } else hideOption(group.mode, group.key, option.value)
   paramNotice.value = ''
 }
 function addParamOption(group) {
@@ -112,6 +120,41 @@ const pending = ref(null)
 const cloudProjects = ref([])
 const syncState = ref(null)
 const closeBehavior = ref('ask')
+const savedReferences = ref(null)
+const referenceDraft = ref(defaultReferencePreferences())
+const hostState = ref({})
+const referenceNotice = ref('')
+const referenceFailure = ref('')
+const referenceIssue = computed(() => referencePreferenceError(referenceDraft.value))
+const referenceDirty = computed(() => savedReferences.value && Object.keys(referenceDraft.value).some(k => referenceDraft.value[k] !== savedReferences.value[k]))
+function loadReferenceValues(data) {
+  savedReferences.value = { ...defaultReferencePreferences(), ...data.referenceImages }
+  referenceDraft.value = { ...savedReferences.value }
+  hostState.value = data.referenceHost || {}
+}
+function referenceEdited() { referenceNotice.value = ''; referenceFailure.value = '' }
+function hostToggled() {
+  // A hidden invalid field must never prevent switching off the listener.
+  if (!referenceDraft.value.hostEnabled && referenceIssue.value) {
+    referenceDraft.value.port = savedReferences.value.port
+    referenceDraft.value.publicBase = savedReferences.value.publicBase
+  }
+}
+async function saveReferences(checkOnly = false) {
+  if (busy.value || !savedReferences.value || referenceIssue.value || (checkOnly && referenceDirty.value)) return
+  busy.value = true
+  referenceEdited()
+  try {
+    if (checkOnly) {
+      await studioRequest('reference-host/check', 'POST')
+      referenceNotice.value = referenceDraft.value.publicBase ? '公网映射已连通本地图床。' : '本机取图正常。'
+    } else {
+      loadReferenceValues(await studioRequest('settings/reference-images', 'PUT', referenceDraft.value))
+      referenceNotice.value = '已保存，下次提交生效。'
+    }
+  } catch (err) { referenceFailure.value = err.message || '操作失败，请重试。' }
+  finally { busy.value = false }
+}
 const savedResults = ref(null)
 const resultDraft = ref(defaultResultPreferences())
 const resultNotice = ref('')
@@ -178,6 +221,7 @@ async function guarded(operation) {
 async function reloadSettings() {
   const data = await studioRequest('settings')
   if (!resultDirty.value) loadResultValues(data.canvasResults || defaultResultPreferences())
+  if (!referenceDirty.value) loadReferenceValues(data)
   connectionState.value = { channels: data.channels || [], connections: data.connections || [], routes: data.routes || {}, callScriptNames: data.callScriptNames || {} }
   const response = await fetch('/api/models').catch(() => null)
   platformModels.value = response?.ok ? (await response.json()).models || [] : []
@@ -378,7 +422,7 @@ async function saveCloseBehavior(value) {
 
 async function canClose({ discardResults = true } = {}) {
   if (busy.value || backupBusy.value) return false
-  if (discardResults && resultDirty.value && !window.confirm('画布结果偏好尚未保存，放弃更改并关闭？')) return false
+  if (discardResults && (referenceDirty.value || resultDirty.value) && !window.confirm('偏好设置尚未保存，放弃更改并关闭？')) return false
   return await channelEditor.value?.confirmClose() !== false && !busy.value && !backupBusy.value
 }
 
@@ -448,39 +492,51 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
           <p v-if="error" class="studio-feedback studio-error" role="alert">{{ error }}</p>
           <p v-else-if="notice" class="studio-feedback" role="status">{{ notice }}</p>
           <template v-if="section === 'params'">
-            <form aria-label="创作参数" @submit.prevent>
-              <p v-if="paramNotice" class="studio-feedback" role="status">{{ paramNotice }}</p>
-              <fieldset v-for="mode in ['image', 'video', 'agent']" :key="mode" class="studio-fieldset">
-                <legend>{{ { image: '图片创作', video: '视频创作', agent: 'Agent' }[mode] }}</legend>
-                <div v-for="group in paramCustomGroups.filter(item => item.mode === mode)" :key="group.key" class="studio-param-row" :data-settings-param="group.mode + ':' + group.key">
-                  <div class="studio-param-head">
-                    <strong>{{ group.label }}</strong>
-                    <label class="studio-param-toggle">
-                      <input type="checkbox" :checked="!paramIsHidden(group)" @change="toggleParamGroup(group)" />
-                      显示
-                    </label>
+            <form class="creation-form" aria-label="创作参数" @submit.prevent>
+              <p v-if="paramNotice" class="creation-notice" role="status">{{ paramNotice }}</p>
+              <section v-for="mode in paramModes" :key="mode.id" class="creation-card" :aria-labelledby="'creation-' + mode.id + '-title'">
+                <header class="creation-card-head">
+                  <span class="creation-mode-icon" aria-hidden="true"><DesktopSettingsIcon :name="mode.icon" /></span>
+                  <div class="creation-mode-copy">
+                    <h4 :id="'creation-' + mode.id + '-title'">{{ mode.label }}</h4>
+                    <p>{{ mode.desc }}</p>
                   </div>
-                  <div v-if="group.options" class="studio-param-chips">
-                    <button
-                      v-for="option in paramOptions(group)"
-                      :key="String(option.value)"
-                      type="button"
-                      class="studio-param-chip"
-                      :class="{ off: option.hidden }"
-                      :title="option.hidden ? '点击恢复' : '点击隐藏'"
-                      :data-param-option="group.key + ':' + option.value"
-                      @click="toggleParamOption(group, option)"
-                    >{{ option.label }}<span aria-hidden="true">{{ option.hidden ? '＋' : '×' }}</span></button>
-                  </div>
-                  <p v-else class="studio-param-hint">用滑杆选择 4–45 秒，上限由模型声明的时长决定。</p>
-                  <p class="studio-param-hint">这里勾选的选项就是首页控件里显示的项；取消勾选即在首页隐藏。</p>
-                  <div v-if="group.options" class="studio-param-add">
-                    <input v-model="paramDraft[paramKey(group)]" :aria-label="'添加' + group.label" :placeholder="'添加自定义' + group.label" maxlength="32" @keydown.enter.prevent="addParamOption(group)" />
-                    <button type="button" @click="addParamOption(group)">添加</button>
+                  <button class="creation-reset" type="button" :aria-label="'恢复' + mode.label + '的默认参数'" @click="resetParamMode(mode.id)"><DesktopSettingsIcon name="refresh" />恢复默认</button>
+                </header>
+                <div class="creation-list">
+                  <div v-for="group in paramCustomGroups.filter(item => item.mode === mode.id)" :key="group.key" class="creation-row" :class="{ 'is-hidden': paramIsHidden(group) }" :data-settings-param="group.mode + ':' + group.key">
+                    <div class="creation-label">
+                      <strong>{{ group.label }}</strong>
+                      <label class="creation-toggle">
+                        <input type="checkbox" :checked="!paramIsHidden(group)" @change="toggleParamGroup(group)" />
+                        <span>显示</span>
+                      </label>
+                    </div>
+                    <div v-if="group.options" class="creation-options">
+                      <button
+                        v-for="option in paramOptions(group)"
+                        :key="String(option.value)"
+                        type="button"
+                        class="creation-chip"
+                        :class="{ off: option.hidden }"
+                        :aria-pressed="!option.hidden"
+                        :aria-label="`${option.label}，${option.hidden ? '已在首页隐藏，点击恢复' : '已在首页显示，点击隐藏'}`"
+                        :title="option.hidden ? '恢复显示' : '在首页隐藏'"
+                        :data-param-option="group.key + ':' + option.value"
+                        @click="toggleParamOption(group, option)"
+                      ><span class="creation-chip-label">{{ option.label }}</span><span class="creation-symbol" aria-hidden="true">{{ option.hidden ? '＋' : '×' }}</span></button>
+                      <div class="creation-add">
+                        <input v-model="paramDraft[paramKey(group)]" :aria-label="'添加' + group.label" :placeholder="'添加自定义' + group.label" maxlength="32" @keydown.enter.prevent="addParamOption(group)" />
+                        <button type="button" :aria-label="'添加自定义' + group.label" @click="addParamOption(group)"><DesktopSettingsIcon name="plus" /><span>添加</span></button>
+                      </div>
+                    </div>
+                    <div v-else class="creation-slider-note">
+                      <DesktopSettingsIcon name="sliders" />
+                      <p>用滑杆选择 4–45 秒，上限由模型声明的时长决定。</p>
+                    </div>
                   </div>
                 </div>
-                <button class="studio-param-reset" type="button" @click="resetParamMode(mode)">恢复本组默认</button>
-              </fieldset>
+              </section>
             </form>
           </template>
           <DesktopVersionPane v-if="section === 'about'" :version="appVersion" :build="appBuild" :update="updateState" @check="emit('check-update')" />
@@ -623,68 +679,124 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
             <p class="studio-theme-note">只影响本机界面，不改画布和对话。</p>
           </template>
           <template v-else-if="section === 'system'">
-            <section class="studio-card" aria-labelledby="studio-system-title">
-              <header class="studio-section-head">
-                <div>
-                  <h3 id="studio-system-title">关闭窗口时</h3>
-                </div>
+            <section class="prefs-card prefs-close-card" aria-labelledby="studio-system-title">
+              <header class="prefs-card-head">
+                <h4 id="studio-system-title">关闭窗口时</h4>
+                <span class="prefs-head-hint">选择后立即生效</span>
               </header>
-              <div class="studio-option-list" role="group" aria-label="关闭窗口时">
-                <button v-for="option in closeBehaviorOptions" :key="option.value" type="button" :aria-pressed="closeBehavior === option.value" :disabled="busy" @click="saveCloseBehavior(option.value)">
-                  <span class="studio-option-radio" :class="{ on: closeBehavior === option.value }" aria-hidden="true"></span>
-                  <span class="studio-option-copy"><strong>{{ option.label }}</strong><small>{{ option.desc }}</small></span>
+              <div class="prefs-close-options" role="group" aria-label="关闭窗口时">
+                <button v-for="option in closeBehaviorOptions" :key="option.value" type="button" class="prefs-choice" :aria-pressed="closeBehavior === option.value" :disabled="busy" @click="saveCloseBehavior(option.value)">
+                  <span class="prefs-choice-mark" aria-hidden="true"><DesktopSettingsIcon v-if="closeBehavior === option.value" name="check" /></span>
+                  <span class="prefs-choice-copy"><strong>{{ option.label }}</strong><small>{{ option.desc }}</small></span>
                 </button>
               </div>
-              <div class="studio-actions studio-more">
-                <button type="button" class="studio-secondary" @click="selectTab('storage')">储存设置</button>
+              <div class="prefs-close-foot">
+                <button type="button" class="studio-secondary" @click="selectTab('storage')"><DesktopSettingsIcon name="disk" />存储设置</button>
                 <button type="button" class="studio-secondary" @click="guarded(() => window.walangxDesktop.showTerms())">查看使用条款</button>
               </div>
             </section>
-            <form class="studio-card result-preferences" aria-labelledby="studio-results-title" novalidate @submit.prevent="saveResults">
-              <header class="studio-section-head"><h3 id="studio-results-title">画布结果节点</h3></header>
-              <fieldset class="result-formats" :disabled="busy || !savedResults" @change="resultEdited">
+            <form class="prefs-card prefs-reference" aria-labelledby="studio-refs-title" novalidate @submit.prevent="saveReferences()" @input="referenceEdited">
+              <header class="prefs-card-head">
+                <h4 id="studio-refs-title">参考图发送</h4>
+                <span class="prefs-head-hint">只处理发送副本，画布原图和输出分辨率保持不变</span>
+              </header>
+              <div class="prefs-result-settings">
+                <div class="prefs-result-row">
+                  <label class="prefs-result-label" for="studio-reference-compress">自动压缩参考图</label>
+                  <div class="ref-control">
+                    <input id="studio-reference-compress" v-model="referenceDraft.compress" class="prefs-switch" type="checkbox" role="switch" :disabled="busy || !savedReferences" aria-describedby="reference-compress-help" />
+                    <label v-if="referenceDraft.compress" class="ref-target">发送目标<select aria-label="参考图发送目标" v-model.number="referenceDraft.targetMB" :disabled="busy || !savedReferences"><option v-for="mb in REFERENCE_TARGETS" :key="mb" :value="mb">{{mb}} MB</option></select></label>
+                    <small id="reference-compress-help">{{ referenceDraft.compress ? '按单次请求估算体积。超出目标时转为 WebP，保留透明背景，必要时等比缩小。动图和局部编辑保留原图。' : '按原文件发送。大图可能超过渠道的上传限制。' }}</small>
+                  </div>
+                </div>
+                <div class="prefs-result-row">
+                  <label class="prefs-result-label" for="studio-reference-host">本地 URL 图床</label>
+                  <div class="ref-control">
+                    <input id="studio-reference-host" v-model="referenceDraft.hostEnabled" class="prefs-switch" type="checkbox" role="switch" aria-describedby="reference-host-help" :disabled="busy || !savedReferences" @change="hostToggled" />
+                    <small id="reference-host-help">{{referenceDraft.hostEnabled ? '链接有效期 '+REFERENCE_LINK_MINUTES+' 分钟，关闭图床即失效。可在画布「图片信息」中生成链接。' : '开启后，支持链接的自定义渠道可通过临时 URL 取图。'}}</small>
+                  </div>
+                </div>
+                <template v-if="referenceDraft.hostEnabled">
+                  <div class="prefs-result-row">
+                    <label class="prefs-result-label" for="studio-reference-port">本机端口</label>
+                    <div class="ref-control">
+                      <input id="studio-reference-port" type="number" min="1024" max="65535" step="1" v-model.number="referenceDraft.port" :disabled="busy"/>
+                      <small v-if="hostState.running">运行中 · {{hostState.origin}}</small>
+                      <small v-else>只监听本机 127.0.0.1</small>
+                    </div>
+                  </div>
+                  <div class="prefs-result-row">
+                    <label class="prefs-result-label" for="studio-reference-base">公网映射地址（可选）</label>
+                    <div class="ref-control">
+                      <input id="studio-reference-base" v-model.trim="referenceDraft.publicBase" type="url" autocomplete="off" spellcheck="false" placeholder="https://img.example.com" :disabled="busy" aria-describedby="reference-public-help" />
+                      <button type="button" class="studio-secondary" :disabled="busy || !!referenceIssue || referenceDirty || !hostState.running" @click="saveReferences(true)">检测连接</button>
+                      <small id="reference-public-help">将自己的 HTTPS 地址转发到本机端口。留空或检测失败时，远程渠道仍内嵌发送。Gemini 需支持 fileData。公网链接持有者可取图。</small>
+                    </div>
+                  </div>
+                </template>
+              </div>
+              <div class="prefs-result-footer">
+                <span v-if="referenceIssue || referenceFailure || (!referenceDirty && hostState.warning)" role="alert" class="studio-error prefs-result-status">{{ referenceIssue || referenceFailure || hostState.warning }}</span>
+                <span v-else role="status" class="prefs-result-status" :class="{ 'is-dirty': referenceDirty }">{{referenceDirty ? '有未保存的更改' : referenceNotice}}</span>
+                <div class="prefs-result-actions">
+                  <button type="button" aria-label="恢复参考图默认设置" class="studio-secondary" :disabled="busy || !savedReferences" @click="referenceDraft=defaultReferencePreferences();referenceEdited()">恢复默认</button>
+                  <button class="studio-primary" type="submit" :disabled="busy || !savedReferences || (!referenceDirty && !hostState.warning) || !!referenceIssue">保存参考图设置</button>
+                </div>
+              </div>
+            </form>
+            <form class="prefs-card prefs-result-card" aria-labelledby="studio-results-title" novalidate @submit.prevent="saveResults">
+              <header class="prefs-card-head">
+                <h4 id="studio-results-title">画布结果节点</h4>
+                <span class="prefs-head-hint">仅影响本机接收的生成结果</span>
+              </header>
+              <fieldset class="prefs-result-formats" :disabled="busy || !savedResults" @change="resultEdited">
                 <legend>接收格式</legend>
-                <div class="result-format-options">
-                  <label v-for="format in RESULT_FORMATS" :key="format.id">
-                    <input v-model="resultDraft.formats" type="checkbox" :value="format.id" />{{ format.label }}
+                <div class="prefs-format-grid">
+                  <label v-for="format in RESULT_FORMATS" :key="format.id" class="prefs-format">
+                    <input v-model="resultDraft.formats" type="checkbox" :value="format.id" /><span>{{ format.label }}</span>
                   </label>
                 </div>
               </fieldset>
-              <div class="result-control">
-                <span id="studio-transport-label">接收协议</span>
-                <div class="studio-segmented result-transport" role="group" aria-labelledby="studio-transport-label">
-                  <button v-for="option in RESULT_TRANSPORTS" :key="option.id" type="button" :aria-pressed="resultDraft.transport === option.id" :disabled="busy || !savedResults" @click="resultDraft.transport = option.id; resultEdited()">{{ option.label }}</button>
+              <div class="prefs-result-settings">
+                <div class="prefs-result-row">
+                  <span id="studio-transport-label" class="prefs-result-label">接收协议</span>
+                  <div class="studio-segmented prefs-result-control" role="group" aria-labelledby="studio-transport-label">
+                    <button v-for="option in RESULT_TRANSPORTS" :key="option.id" type="button" :aria-pressed="resultDraft.transport === option.id" :disabled="busy || !savedResults" @click="resultDraft.transport = option.id; resultEdited()">{{ option.label }}</button>
+                  </div>
+                </div>
+                <div class="prefs-result-row">
+                  <label for="studio-image-timeout" class="prefs-result-label">自定义渠道生图超时</label>
+                  <div class="prefs-timeout-control">
+                    <span class="prefs-number">
+                      <input id="studio-image-timeout" v-model.number="resultDraft.timeoutSeconds" type="number" min="1" :max="IMAGE_TIMEOUT_MAX" step="1" required :disabled="busy || !savedResults" aria-describedby="result-timeout-hint" :aria-invalid="!!resultIssue" @input="resultEdited" />
+                      <span aria-hidden="true">秒</span>
+                    </span>
+                    <small id="result-timeout-hint">默认 {{ IMAGE_TIMEOUT_DEFAULT }} 秒 · 可用范围 1–{{ IMAGE_TIMEOUT_MAX }} 秒</small>
+                  </div>
+                </div>
+                <div class="prefs-result-row">
+                  <label for="studio-svg-expand-layers" class="prefs-result-label">打开 SVG 时展开图层</label>
+                  <input id="studio-svg-expand-layers" v-model="resultDraft.autoExpandSvgLayers" class="prefs-switch" type="checkbox" role="switch" :disabled="busy || !savedResults" @change="resultEdited" />
                 </div>
               </div>
-              <div class="result-control">
-                <label for="studio-image-timeout">自定义渠道生图超时</label>
-                <div class="result-timeout-value">
-                  <input id="studio-image-timeout" v-model.number="resultDraft.timeoutSeconds" type="number" min="1" :max="IMAGE_TIMEOUT_MAX" step="1" required :disabled="busy || !savedResults" aria-describedby="result-timeout-hint" @input="resultEdited" /> 秒
-                  <span id="result-timeout-hint">默认 {{ IMAGE_TIMEOUT_DEFAULT }} 秒 · 1–{{ IMAGE_TIMEOUT_MAX }} 秒</span>
+              <div class="prefs-result-footer">
+                <span v-if="resultIssue || resultFailure" role="alert" class="studio-error prefs-result-status">{{ resultIssue || resultFailure }}</span>
+                <span v-else role="status" class="prefs-result-status" :class="{ 'is-dirty': resultDirty }">{{ resultDirty ? '有未保存的更改' : resultNotice }}</span>
+                <div class="prefs-result-actions">
+                  <button type="button" class="studio-secondary" :disabled="busy || !savedResults" @click="resultDraft = defaultResultPreferences(); resultEdited()">恢复默认</button>
+                  <button class="studio-primary" type="submit" :disabled="busy || !resultDirty || !!resultIssue">保存设置</button>
                 </div>
-              </div>
-              <div class="result-control result-layer-control">
-                <label for="studio-svg-expand-layers">打开 SVG 时展开图层</label>
-                <input id="studio-svg-expand-layers" v-model="resultDraft.autoExpandSvgLayers" type="checkbox" role="switch" :disabled="busy || !savedResults" @change="resultEdited" />
-              </div>
-              <div class="studio-actions result-footer">
-                <button class="studio-primary" type="submit" :disabled="busy || !resultDirty || !!resultIssue">保存设置</button>
-                <button type="button" class="studio-secondary" :disabled="busy || !savedResults" @click="resultDraft = defaultResultPreferences(); resultEdited()">恢复默认</button>
-                <span v-if="resultIssue || resultFailure" role="alert" class="studio-error">{{ resultIssue || resultFailure }}</span>
-                <span v-else role="status">{{ resultDirty ? '有未保存的更改' : resultNotice }}</span>
               </div>
             </form>
-            <section class="studio-card prompt-preferences" aria-labelledby="studio-prompts-title">
-              <header class="studio-section-head">
-                <div>
-                  <h3 id="studio-prompts-title">提示词来源</h3>
-                  <p id="studio-prompts-hint">打开提示词库时默认显示的内容。选择后自动保存。</p>
-                </div>
+            <section class="prefs-card prefs-prompt" aria-labelledby="studio-prompts-title">
+              <header class="prefs-prompt-copy">
+                <h4 id="studio-prompts-title">提示词来源</h4>
+                <p id="studio-prompts-hint">打开提示词库时默认显示的内容，选择后自动保存。</p>
               </header>
-              <div class="prompt-source-actions">
+              <div class="prefs-prompt-actions">
                 <template v-if="sourceError">
                   <span class="studio-error" role="alert">{{ sourceError }}</span>
-                  <button type="button" @click="loadPromptSources">重试</button>
+                  <button type="button" class="studio-secondary" @click="loadPromptSources">重试</button>
                 </template>
                 <select v-else aria-label="默认提示词来源" aria-describedby="studio-prompts-hint" :value="promptSource" :disabled="!promptSources" @change="emit('prompt-source', $event.target.value)">
                   <option v-if="!promptSources" :value="promptSource">正在读取…</option>
@@ -979,4 +1091,150 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
 .studio-param-inline input[type="range"] { width: clamp(96px, 14vw, 168px); accent-color: var(--accent); }
 .studio-param-inline input[type="color"] { width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: transparent; cursor: pointer; }
 .studio-param-value { min-width: 42px; font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
+
+/* ── 创作参数：每组一张底面，标签、开关、选项各有稳定位置 ───────────── */
+.studio-settings-body .creation-form { gap: 16px; }
+.studio-settings-body .creation-notice { margin: 0; padding: 8px 12px; justify-self: start; border-radius: 9px; background: color-mix(in srgb, var(--accent) 10%, var(--field)); color: var(--ink); font-size: 12.5px; line-height: 1.55; }
+.creation-card { min-width: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--field); overflow: hidden; }
+.creation-card-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 16px 18px 14px; border-bottom: 1px solid var(--line-soft); }
+.creation-mode-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, var(--bg)); }
+.creation-mode-icon svg { width: 19px; height: 19px; }
+.creation-mode-copy { min-width: 0; }
+.creation-mode-copy h4 { margin: 0; color: var(--ink); font-size: 15px; font-weight: 650; line-height: 1.4; }
+.studio-settings-body .creation-mode-copy p { margin: 3px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.studio-settings .creation-reset { display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: none; min-height: 32px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 550; white-space: nowrap; }
+.studio-settings .creation-reset svg { width: 15px; height: 15px; }
+.studio-settings .creation-reset:hover:not(:disabled) { background: var(--field-hover); color: var(--ink); }
+.creation-list { padding: 0 18px 4px; }
+.creation-row { display: grid; grid-template-columns: minmax(104px, 124px) minmax(0, 1fr); align-items: start; gap: 10px 24px; min-width: 0; padding: 14px 0; border-top: 1px solid var(--line-soft); }
+.creation-row:first-child { border-top: 0; }
+.creation-label { min-width: 0; padding-top: 4px; }
+.creation-label strong { display: block; color: var(--ink); font-size: 14px; font-weight: 650; line-height: 1.45; overflow-wrap: anywhere; }
+.creation-row.is-hidden .creation-label strong { color: var(--muted); }
+.creation-toggle { display: inline-flex; align-items: center; gap: 6px; margin-top: 5px; min-height: 24px; color: var(--muted); font-size: 12.5px; line-height: 1.4; cursor: pointer; }
+.creation-toggle:hover { color: var(--ink); }
+.creation-toggle input { margin: 0; cursor: pointer; }
+.creation-options { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 6px; min-width: 0; min-height: 32px; }
+.studio-settings .creation-chip { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 32px; min-height: 32px; padding: 0 9px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--pill); color: var(--ink); font-size: 12.5px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
+.studio-settings .creation-chip[aria-pressed="true"] { border-color: var(--line-soft); background: var(--pill); color: var(--ink); font-weight: 500; }
+.studio-settings .creation-chip:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); background: var(--field-hover); color: var(--ink); }
+.creation-symbol { display: inline-grid; place-items: center; min-width: 12px; color: var(--muted); font-size: 14px; font-weight: 400; line-height: 1; transform: translateY(-.5px); }
+.studio-settings .creation-chip.off, .studio-settings .creation-chip.off[aria-pressed="false"] { border: 1px dashed var(--line); background: transparent; color: var(--muted); }
+.creation-chip.off .creation-chip-label { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 70%, transparent); }
+.creation-chip.off .creation-symbol { color: var(--accent); font-weight: 600; }
+.studio-settings .creation-chip.off:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); background: var(--field-hover); color: var(--ink); }
+.creation-add { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.creation-add input { box-sizing: border-box; width: 146px; height: 32px; min-height: 32px; padding: 0 10px; border: 1px dashed color-mix(in srgb, var(--muted) 40%, var(--line)); border-radius: 8px; background: transparent; color: var(--ink); font: inherit; font-size: 12.5px; }
+.creation-add input::placeholder { color: var(--muted); opacity: 1; }
+.creation-add input:hover { border-color: color-mix(in srgb, var(--accent) 46%, var(--line)); }
+.creation-add input:focus { border-style: solid; border-color: var(--accent); background: var(--pill); }
+.studio-settings .creation-add button { display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 32px; min-height: 32px; padding: 0 10px 0 7px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--accent) 7%, transparent); color: var(--accent); font-size: 12.5px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.studio-settings .creation-add button svg { width: 14px; height: 14px; }
+.studio-settings .creation-add button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: var(--accent); }
+.creation-slider-note { display: flex; align-items: flex-start; gap: 8px; min-height: 32px; padding: 5px 0; color: var(--muted); }
+.creation-slider-note svg { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--accent); }
+.studio-settings-body .creation-slider-note p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.65; }
+
+/* ── 偏好设置：窗口行为、结果接收、提示词来源 ─────────────────────── */
+.prefs-card { display: grid; gap: 14px; min-width: 0; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--field); }
+.prefs-card + .prefs-card { margin-top: 16px; }
+.prefs-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; min-width: 0; }
+.prefs-card-head h4, .prefs-prompt-copy h4 { margin: 0; color: var(--ink); font-size: 15px; font-weight: 650; line-height: 1.4; }
+.prefs-head-hint { color: var(--muted); font-size: 12px; line-height: 1.55; }
+.prefs-close-options { display: flex; flex-wrap: wrap; gap: 10px; }
+.studio-settings button.prefs-choice { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: start; justify-content: start; flex: 1 1 210px; gap: 11px; min-width: 0; min-height: 66px; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--bg); color: var(--ink); text-align: left; white-space: normal; transition: background-color .15s ease, border-color .15s ease; }
+.studio-settings button.prefs-choice:hover:not(:disabled) { border-color: var(--line); background: var(--field-hover); }
+.prefs-choice-mark { display: grid; place-items: center; width: 22px; height: 22px; margin-top: 0; border: 1.5px solid color-mix(in srgb, var(--muted) 55%, var(--bg)); border-radius: 50%; color: transparent; }
+.prefs-choice-mark svg { width: 14px; height: 14px; stroke-width: 2.2; }
+.studio-settings button.prefs-choice[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 52%, var(--line)); background: color-mix(in srgb, var(--accent) 9%, var(--bg)); color: var(--ink); }
+.studio-settings button.prefs-choice[aria-pressed="true"]:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)); background: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
+.prefs-choice[aria-pressed="true"] .prefs-choice-mark { border-color: var(--primary); background: var(--primary); color: var(--on-primary); }
+.prefs-choice-copy { display: grid; gap: 2px; min-width: 0; }
+.prefs-choice-copy strong { color: inherit; font-size: 13.5px; font-weight: 650; line-height: 1.45; }
+.studio-settings-body .prefs-choice-copy small { color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.55; overflow-wrap: anywhere; }
+.prefs-close-foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.studio-settings .prefs-close-foot button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 34px; padding: 0 12px; background: transparent; color: var(--ink); font-size: 12.5px; }
+.studio-settings .prefs-close-foot button svg { width: 15px; height: 15px; color: var(--muted); }
+.studio-settings .prefs-close-foot button:hover:not(:disabled) { background: var(--field-hover); }
+.studio-settings-body .prefs-result-card { gap: 14px; }
+.prefs-result-formats { min-width: 0; margin: 0; padding: 0; border: 0; }
+.prefs-result-formats legend { padding: 0; color: var(--ink); font-size: 13.5px; font-weight: 600; line-height: 1.5; }
+.prefs-format-grid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 8px; margin-top: 9px; }
+.prefs-format { display: flex; align-items: center; justify-content: center; gap: 7px; min-width: 0; height: 36px; padding: 0 6px; border: 1px solid var(--line-soft); border-radius: 9px; background: var(--bg); color: var(--ink); font-size: 13px; font-weight: 550; line-height: 1; white-space: nowrap; cursor: pointer; transition: border-color .15s ease, background-color .15s ease; }
+.prefs-format input { margin: 0; cursor: pointer; }
+.prefs-format:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.prefs-format:has(input:checked) { border-color: color-mix(in srgb, var(--accent) 52%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, var(--bg)); }
+.prefs-format:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.prefs-result-formats:disabled .prefs-format { opacity: .55; cursor: default; }
+.prefs-result-formats:disabled .prefs-format input { cursor: default; }
+.prefs-result-settings { display: grid; margin-top: 1px; padding-top: 1px; border-top: 1px solid var(--line-soft); }
+.prefs-result-row { display: grid; grid-template-columns: minmax(170px, 210px) minmax(0, 1fr); align-items: center; gap: 10px 24px; min-width: 0; padding: 12px 0; border-top: 1px solid var(--line-soft); }
+.prefs-result-row:first-child { border-top: 0; }
+.prefs-result-row:last-child { padding-bottom: 1px; }
+.prefs-result-label { color: var(--ink); font-size: 13.5px; font-weight: 550; line-height: 1.55; overflow-wrap: anywhere; }
+.studio-settings .prefs-result-control { justify-self: start; max-width: 100%; flex-wrap: wrap; background: var(--pill); }
+.studio-settings .prefs-result-control button { min-height: 32px; padding: 0 15px; white-space: nowrap; }
+.studio-settings .prefs-result-control button[aria-pressed="true"] { border-color: transparent; background: var(--primary); color: var(--on-primary); font-weight: 600; }
+.studio-settings .creation-toggle input, .studio-settings .prefs-format input { accent-color: var(--primary); }
+.prefs-timeout-control, .ref-control { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
+.studio-settings .ref-control input.prefs-switch { flex: none; }
+.studio-settings .ref-control .ref-target { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; color: var(--ink); }
+.studio-settings .ref-control :is(input[type=number],input[type=url],select) { margin: 0; padding: 0 10px; height: 34px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: var(--panel); font-size: 13px; font-variant-numeric: tabular-nums; }
+.studio-settings .ref-control select { width: auto; min-width: 90px; cursor: pointer; }
+.studio-settings .ref-control input[type=number] { width: 95px; }
+.studio-settings .ref-control input[type=url] { flex: 1 1 180px; min-width: 0; max-width: 100%; }
+.studio-settings-body .ref-control small { flex: 1 1 260px; font-size: 12px; color: var(--muted); line-height: 1.55; overflow-wrap: anywhere; }
+.studio-settings-body .ref-control :is(#reference-compress-help,#reference-public-help) { flex-basis: 100%; }
+.studio-settings .prefs-reference input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.studio-settings .prefs-reference .prefs-result-status { flex: 1 1 130px; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion:reduce) { .studio-settings input.prefs-switch, .studio-settings input.prefs-switch::after { transition: none; } }
+.prefs-number { display: inline-flex; align-items: center; box-sizing: border-box; height: 36px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--muted); overflow: hidden; }
+.prefs-number input { box-sizing: border-box; width: 64px; height: 34px; min-height: 0; margin: 0; padding: 0 4px 0 11px; border: 0; border-radius: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13.5px; font-variant-numeric: tabular-nums; text-align: right; appearance: textfield; }
+.prefs-number input::-webkit-inner-spin-button, .prefs-number input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.studio-settings .prefs-number input:focus-visible { outline: 0; }
+.prefs-number:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+.prefs-number:has(input[aria-invalid="true"]) { border-color: var(--danger); }
+.prefs-number > span { padding: 0 11px 0 2px; font-size: 12.5px; }
+.studio-settings-body .prefs-timeout-control small { color: var(--muted); font-size: 12px; line-height: 1.55; }
+.studio-settings input.prefs-switch { position: relative; display: inline-block; justify-self: start; box-sizing: border-box; width: 38px; height: 22px; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 999px; background: var(--pill); appearance: none; cursor: pointer; transition: background-color .16s ease, border-color .16s ease; }
+.studio-settings input.prefs-switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform .16s ease, background-color .16s ease; }
+.studio-settings input.prefs-switch:checked { border-color: var(--primary); background: var(--primary); }
+.studio-settings input.prefs-switch:checked::after { transform: translateX(16px); background: var(--on-primary); }
+.studio-settings input.prefs-switch:disabled { opacity: .45; cursor: default; }
+.prefs-result-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.prefs-result-status { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.studio-settings-body .prefs-result-status.studio-error { color: var(--danger); font-size: 12px; }
+.prefs-result-status.is-dirty { color: var(--ink); font-weight: 550; }
+.prefs-result-status.is-dirty::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.prefs-result-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.studio-settings .prefs-result-actions button { min-height: 34px; padding: 0 14px; font-size: 12.5px; font-weight: 550; }
+.prefs-prompt { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; }
+.prefs-prompt-copy { flex: 1 1 250px; min-width: 0; }
+.studio-settings-body .prefs-prompt-copy p { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.prefs-prompt-actions { display: flex; align-items: center; flex: 0 1 392px; gap: 8px; min-width: 0; max-width: 100%; }
+.prefs-prompt-actions select { flex: 1 1 160px; width: 0; min-width: 0; height: 36px; padding: 0 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--ink); font: inherit; font-size: 13px; text-overflow: ellipsis; cursor: pointer; }
+.prefs-prompt-actions select:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 42%, var(--line)); }
+.prefs-prompt-actions select:disabled { opacity: .6; cursor: default; }
+.studio-settings .prefs-prompt-actions .studio-secondary { display: inline-flex; align-items: center; justify-content: center; flex: none; min-height: 36px; padding: 0 13px; white-space: nowrap; }
+.studio-settings-body .prefs-prompt-actions .studio-error { flex: 1 1 180px; min-width: 0; color: var(--danger); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+
+@media(max-width:960px) { .prefs-format-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media(max-width:620px) {
+  .creation-list { padding: 0 14px 4px; }
+  .creation-row { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px 0; }
+  .creation-label { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 0; }
+  .creation-toggle { margin-top: 0; }
+  .prefs-card { padding: 14px; }
+  .prefs-result-row { grid-template-columns: minmax(0, 1fr); gap: 7px; padding: 11px 0; }
+  .prefs-result-settings { border-top-color: var(--line-soft); }
+  .prefs-result-footer { align-items: flex-start; }
+  .prefs-result-actions { width: 100%; justify-content: flex-end; }
+  .studio-settings .prefs-result-actions button { flex: 1 1 120px; }
+  .prefs-format-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .prefs-close-foot { justify-content: flex-start; }
+}
+@media(max-width:480px) {
+  .creation-card-head { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px 12px; padding: 14px 14px 12px; }
+  .creation-reset { grid-column: 2; justify-self: start; margin-left: -10px; }
+}
 </style>

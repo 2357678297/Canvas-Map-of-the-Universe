@@ -41,7 +41,7 @@
           <button title="复制对象" aria-label="复制对象" :disabled="s.locked" @click="s.duplicate"><Icon name="copy"/></button>
           <button title="删除对象" aria-label="删除对象" :disabled="s.locked||s.item.locked||(cam&&s.scene.cameras.length===1)" @click="s.remove"><Icon name="trash"/></button>
         </div>
-        <template v-if="s.item.type==='local-model'">
+        <template v-if="s.item.modelId">
           <p v-if="s.modelState[s.item.modelId]==='missing'" class="ds-model-warning">本机缺少这个模型，重新选择原文件可恢复场景。</p>
           <p v-else>{{s.item.format.toUpperCase()}} · {{s.item.vertices.toLocaleString()}} 个顶点</p>
           <input ref="relink" hidden type="file" accept=".glb,.gltf,.fbx" @change="s.importModel($event,s.item)"/>
@@ -49,37 +49,28 @@
         </template>
         <button v-if="s.dynamic && !cam" class="ds-wide" :disabled="s.locked||s.item.locked||!s.item.visible||!s.ready" @click="s.beginPath('object')"><Icon name="path"/>{{actor?'绘制走位路径':'绘制移动路径'}}</button>
         <fieldset v-if="actor && s.inspect==='姿势'" :disabled="s.locked||s.item.locked">
-          <template v-if="s.dynamic">
-            <h4>在第 {{ s.frame }} 帧添加动作</h4>
-            <label>动作<select v-model="s.clip.name"><option v-for="a in actions" :key="a">{{a}}</option></select></label>
-            <label>片段时长<input type="number" v-model.number="s.clip.seconds" min=".25" max="15" step=".25"/>秒</label>
-            <label>速度<select v-model.number="s.clip.speed"><option v-for="v in [.5,1,1.5,2]" :key="v" :value="v">{{v}}×</option></select></label>
-            <button class="ds-wide" @click="s.addAction"><Icon name="add"/>加入时间轴</button>
-            <div v-for="c in s.tl.clips.filter(c=>c.objectId===s.item.id)" :key="c.id" class="ds-row"><button @click="s.seek(c.startFrame)">{{ c.name }} · {{ c.startFrame }}–{{ c.endFrame-1 }} 帧</button><button :aria-label="'移除动作 '+c.name" @click="s.edit(()=>s.tl.clips.splice(s.tl.clips.indexOf(c),1))"><Icon name="trash"/></button></div>
-          </template>
-          <h4>预设姿势</h4>
-          <div class="ds-choices"><button v-for="(_,name) in poses" :key="name" @click="s.pose(name)">{{name}}</button></div>
-          <h4>关节角度 · °</h4>
-          <label v-for="(label,k) in joints" :key="k">{{label}}<input type="range" :aria-label="label" :min="k.endsWith('Knee')||k.endsWith('Elbow')?0:-90" :max="k.endsWith('Arm')?180:140" :value="s.item.pose[k] || 0" @change="s.change('pose',{...s.item.pose,[k]:Number($event.target.value)})"/><output>{{s.item.pose[k]||0}}</output></label>
+          <ActionPanel :s="s"/>
         </fieldset>
         <fieldset v-else :disabled="s.locked||s.item.locked">
-          <div v-for="field in cam?cameraFields:objectFields" :key="field" class="ds-prop">
+          <label v-if="s.dynamic && !cam">沿路径自动转向<input type="checkbox" :checked="!!s.item.pathFacingEnabled" @change="s.change('pathFacingEnabled',$event.target.checked)"/></label>
+          <fieldset v-for="field in cam?cameraFields:objectFields" :key="field" class="ds-prop" :disabled="field==='rotation' && s.facing">
             <div class="ds-prop-title">{{ names[field] }}
-              <button v-if="s.dynamic" class="ds-key" :aria-label="names[field]+'关键帧'" :title="names[field]+'关键帧'" :aria-pressed="hasKey(s.tl,s.item.id,field,s.frame)" @click="s.key(field)"><Icon name="diamond"/></button>
+              <button v-if="s.dynamic" class="ds-key" :aria-label="names[field]+'关键帧'" :title="names[field]+'关键帧'" :aria-pressed="hasKey(s.preview.timeline,s.item.id,field,s.frame)" @click="s.key(field)"><Icon name="diamond"/></button>
             </div>
             <div v-if="typeof s.evaluated[field]==='object'" class="ds-axis">
               <label v-for="k in axes" :key="k">{{k.toUpperCase()}}<input type="number" :aria-label="names[field]+' '+k.toUpperCase()" :step="field==='rotation'?5:.1" :value="round(s.evaluated[field][k])" @change="s.setAxis(field,k,$event)"/></label>
             </div>
             <label v-else><input type="range" :aria-label="names[field]" :min="field==='fov'?10:-180" :max="field==='fov'?110:180" :value="s.evaluated[field]" @change="s.change(field,Number($event.target.value))"/><output>{{round(s.evaluated[field])}}°</output></label>
-          </div>
+          </fieldset>
           <template v-if="cam">
             <label>等效焦距<output>{{(12/Math.tan(s.evaluated.fov*Math.PI/360)).toFixed(1)}} mm</output></label>
-            <button class="ds-wide" :disabled="s.view!=='free'" @click="s.applyView">应用当前视角</button>
+            <button class="ds-wide" :disabled="s.view==='shot'" @click="s.applyView">应用当前视角</button>
           </template>
           <template v-else>
-            <template v-if="s.item.dimensions"><h4>模型尺寸 · 米</h4>
+            <template v-if="s.item.dimensions && !s.item.rig"><h4>模型尺寸 · 米</h4>
               <div class="ds-axis"><label v-for="(k,i) in axes" :key="k">{{['宽','高','深'][i]}}<input type="number" min=".01" step=".1" :value="s.item.dimensions[k]" @change="s.setAxis('dimensions',k,$event)"/></label></div>
             </template>
+            <p v-if="s.item.rig">{{s.item.rig.bones}} 根骨骼 · {{s.item.height}} 米</p>
             <h4>材质</h4><label>颜色<input type="color" :value="s.item.color" @change="s.change('color',$event.target.value)"/></label>
             <label>不透明度<input type="range" :value="s.item.opacity*100" @change="s.change('opacity',Number($event.target.value)/100)"/><output>{{Math.round(s.item.opacity*100)}}%</output></label>
           </template>
@@ -91,7 +82,8 @@
 <script setup>
 import {computed,ref} from 'vue'
 const relink=ref()
-import {actions,poses,joints,axes,looks,clamp,cameraFields,objectFields,hasKey} from './document.js'
+import ActionPanel from './ActionPanel.vue'
+import {axes,looks,clamp,cameraFields,objectFields,hasKey} from './document.js'
 import Icon from './Icon.vue'
 const {s}=defineProps({s:Object})
 const cam=computed(()=>s.item?.type==='camera'), actor=computed(()=>s.item?.type==='actor'), env=computed(()=>s.scene.environment)

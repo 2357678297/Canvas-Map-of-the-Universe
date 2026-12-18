@@ -28,10 +28,12 @@
 import { computed, useId } from 'vue'
 const props = defineProps({card:{type:Object,required:true}})
 defineEmits(['open'])
-const scene = computed(()=>props.card.director[props.card.director.workspace])
+const scene = computed(()=>{
+  const doc=props.card.director, data=doc?.[doc?.workspace]
+  return {objects:data?.objects||[],cameras:data?.cameras||[]}
+})
 const cover = computed(()=>{
-  const {staging,performance}=props.card.director
-  return [staging.captures.at(-1),performance.captures.at(-1)].filter(Boolean).sort((a,b)=>b.time-a.time)[0]
+  return ['staging','performance'].map(k=>props.card.director?.[k]?.captures?.at?.(-1)).filter(Boolean).sort((a,b)=>b.time-a.time)[0]
 })
 const glow = useId(), light = useId(), ball = useId()
 </script>

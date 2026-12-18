@@ -1,11 +1,13 @@
 import { addCanvasLink, CANVAS_MAX_LINKS } from '../utils/canvasLinks.js'
 import { imageNodeSizeFromPixels } from '../utils/canvasNodeLayout.js'
 import { videoNodeSizeFromPixels } from '../utils/canvasMedia.js'
-import { saveCanvasProjectDraft, loadCanvasProjectDraft, deleteCanvasProjectDraft } from '../utils/canvasProjectPersistence.js'
+import { recoveryFor } from './recovery.js'
 import { copy, createDirectorDocument, uid } from './document.js'
+import { checkDirectorDocument, openDirectorDocument } from './projectSchema.js'
 
 export function createDirectorBridge(card, host) {
-  const id = card.id, project = host.activeProjectId.value, draftId = `${project}:${id}`
+  const id = card.id, project = host.activeProjectId.value
+  const recovery=recoveryFor(project,id)
   let version = card.directorRevision || 0, queue = Promise.resolve()
   const current = () => {
     const live = host.findCardById(id)
@@ -41,6 +43,7 @@ export function createDirectorBridge(card, host) {
   async function save(document, item) {
     const live = current()
     if ((live.directorRevision || 0) !== version) throw Error('导演台已更新，请保留草稿后重新打开。')
+    checkDirectorDocument(document)
     const before=host.captureCanvasHistoryState()
     const changed = JSON.stringify(live.director) !== JSON.stringify(document)
     const previous = { director:live.director, revision:live.directorRevision }
@@ -88,21 +91,34 @@ export function createDirectorBridge(card, host) {
     }
     current()
     if (changed || insert) host.recordCanvasHistory(insert?'添加导演台镜头':'保存导演台',before,host.captureCanvasHistoryState(),{kind:'director',cardId:id})
-    await queue
-    await deleteCanvasProjectDraft('director-stage',draftId)
+    // The canvas is already committed. Cache errors must not roll back a successful save.
+    await queue.catch(()=>{})
+    let warning=''
+    if(changed) {
+      try {
+        if(previous.revision && !(await recovery.list()).length) await recovery.record(previous.director,previous.revision)
+        await recovery.record(document,version)
+      } catch { warning='画布已保存，本机历史写入失败。' }
+    }
+    try { await recovery.clear() } catch { warning='画布已保存，清理旧草稿失败。' }
+    return warning
   }
-  return { id, save, added, images: host.images, initial:copy(card.director || createDirectorDocument()),
+  let draftConflict=false
+  return { id, save, added, images: host.images, initial:openDirectorDocument(card.director || createDirectorDocument()),
+    listHistory:recovery.list, readHistory:recovery.version,
+    get draftConflict(){return draftConflict},
     store: (file,duration)=>host.trackCanvasAssetUploads(store(file,duration)),
     async restore() {
-      const cached = await loadCanvasProjectDraft('director-stage',draftId)
-      return cached?.document?.nodes?.[0]?.director
+      const cached=await recovery.recover()
+      if(!cached) return null
+      draftConflict=cached.revision!==undefined && cached.revision!==version
+      return cached.document
     },
     draft(doc) {
-      const snapshot = copy(doc)
-      queue=queue.catch(()=>{}).then(()=>saveCanvasProjectDraft('director-stage',draftId,{
-        savedAt:Date.now(), revision: version, document:{nodes:[{kind:'directorStage',id,director:snapshot}]} }))
+      const snapshot=copy(doc),revision=version
+      queue=queue.catch(()=>{}).then(()=>recovery.write(snapshot,revision))
       return queue
     },
-    async discard() { await queue; await deleteCanvasProjectDraft('director-stage',draftId) },
+    async discard() {await queue.catch(()=>{});await recovery.clear()},
   }
 }

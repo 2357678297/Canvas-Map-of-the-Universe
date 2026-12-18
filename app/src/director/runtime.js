@@ -5,6 +5,7 @@ import { cameraFor, createObject, evaluateObject, outputSize, xyz, axes, clamp }
 import { model, updateModel, disposeTree } from './models.js'
 import { createPathOverlay } from './pathOverlay.js'
 import { createModelLibrary, instantiateModel } from './localModels.js'
+import { requiredAssets } from './resources.js'
 
 const { degToRad, radToDeg } = T.MathUtils
 const vector = v => xyz(...v.toArray().slice(0,3).map(n => +n.toFixed(4)))
@@ -88,6 +89,7 @@ export function createRuntime(canvas, monitor, callbacks) {
       if (id) new T.TextureLoader().load(`/api/canvas/images/${encodeURIComponent(id)}`, image => {
         if (destroyed || id !== backgroundId) { image.dispose(); return }
         texture = image; texture.colorSpace = T.SRGBColorSpace; loading = false; invalidate()
+        callbacks.backgroundReady?.()
       },undefined,() => {
         if (destroyed || id !== backgroundId) return
         loading = false; loadError = true; callbacks.error('背景素材读取失败，请重新选择背景。'); invalidate()
@@ -113,8 +115,8 @@ export function createRuntime(canvas, monitor, callbacks) {
   }
   function prepare(data, frame, source, simple=false) {
     environment(data.environment)
-    const ids = new Set(data.objects.map(o=>o.id))
-    for (const [id,root] of roots) if (!ids.has(id) || !!root.userData.simple !== (simple && root.userData.actor)) {
+    const ids = new Map(data.objects.map(o=>[o.id,o]))
+    for (const [id,root] of roots) if (!ids.has(id) || ids.get(id).modelId!==root.userData.modelId || !!root.userData.simple !== (simple && root.userData.actor)) {
       if (gizmo.object === root) gizmo.detach()
       disposeTree(root); roots.delete(id)
     }
@@ -123,11 +125,12 @@ export function createRuntime(canvas, monitor, callbacks) {
       let root = roots.get(obj.id)
       if (!root) {
         const simplified = simple && obj.type === 'actor'
-        if(obj.type==='local-model') {
-          if(!library.has(obj.modelId)) continue
-          root=instantiateModel(library.get(obj.modelId),obj)
+        if(obj.modelId && !simplified) {
+          if(!library.get(obj.modelId)?.root) continue
+          root=instantiateModel(library.get(obj.modelId),obj,library.get)
           updateModel(root,obj)
         } else root=model(obj,simplified)
+        root.userData.modelId=obj.modelId
         root.userData.simple=simplified; root.userData.actor = obj.type === 'actor'
         roots.set(obj.id,root); scene.add(root)
       } else if (!gizmo.dragging || gizmo.object!==root) updateModel(root,obj)
@@ -159,13 +162,23 @@ export function createRuntime(canvas, monitor, callbacks) {
       if (gizmo.object !== root) gizmo.attach(root)
       if (gizmo.mode !== tool) gizmo.setMode(tool)
     } else if (gizmo.object) gizmo.detach()
-    const trace = obj && data.timeline?.tracks[id]?.['position.x'] ? obj : current
+    const trace = obj && data.timeline?.tracks[id]?.['position.x'] ? obj : data.cameras.find(c=>c.id===current.id)
     const keys = data.timeline?.tracks[trace.id]?.['position.x'] || []
     const signature = JSON.stringify([trace.id, data.timeline?.tracks[trace.id]])
     if (pathSignature!==signature) {
       pathSignature=signature
       trackLine.geometry.dispose()
-      trackLine.geometry=new T.BufferGeometry().setFromPoints(keys.map(k=>point(evaluateObject(data,trace,k.frame).position)))
+      // Show the same curved path as the renderer, without the actor's pose or gait.
+      const samples=[], base={...trace,type:'path',pathFacingEnabled:false}
+      for(let i=0;i<keys.length;i++) {
+        const a=keys[i], b=keys[i+1]
+        const steps=b?Math.min(16,b.frame-a.frame):1
+        for(let j=0;j<steps;j++) {
+          const f=a.frame+(b?j*(b.frame-a.frame)/steps:0)
+          samples.push(point(evaluateObject(data,base,f).position))
+        }
+      }
+      trackLine.geometry=new T.BufferGeometry().setFromPoints(samples)
     }
     trackLine.visible=!path && keys.length>1
     const ratio = outputSize(data.aspectRatio)
@@ -187,7 +200,7 @@ export function createRuntime(canvas, monitor, callbacks) {
   }
   function renderFrame(data,frame,target,source='cuts',simple=false) {
     if (destroyed || interrupted || renderer.getContext().isContextLost()) throw Error('3D 视口暂不可用，请稍后重试。')
-    if(data.objects.some(o=>o.visible && o.type==='local-model' && !library.has(o.modelId))) throw Error('请等待模型加载完成，或先重新关联缺失的模型。')
+    if(requiredAssets({...data,objects:data.objects.filter(o=>o.visible)}).some(id=>!library.has(id))) throw Error('请等待素材加载完成，或重新关联缺少的模型和动作。')
     prepare(data,frame,source,simple)
     if (loading || loadError) throw Error(loading ? '背景正在加载，请稍后重试。' : '请先替换缺失的背景。')
     helpers.visible=false
@@ -214,6 +227,12 @@ export function createRuntime(canvas, monitor, callbacks) {
   }
   return {
     library, update(next) { state=next; invalidate() }, renderFrame, thumbnail, resetView,
+    cutPreview(data,frame,target) {
+      // Restore the director viewport synchronously; a low-res thumbnail must not flash on screen.
+      if(exportMode || destroyed || gizmo.dragging) return false
+      try {renderFrame(data,frame,target,'cuts');return true}
+      finally {if(state && !interrupted) render()}
+    },
     overhead(target) {
       free.fov=42; orbit.target.set(target.x,0,target.z)
       free.position.copy(orbit.target).add(new T.Vector3(0,15,.01)); orbit.update(); invalidate()

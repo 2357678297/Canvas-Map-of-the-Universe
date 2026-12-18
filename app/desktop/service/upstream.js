@@ -15,6 +15,7 @@ import { invokeModelScript, scriptMediaResult, scriptOptions, scriptPrompt } fro
 import { generateAudioPreview } from './audio-adapters.js';
 import { generateExtraImage, isExtraImageAdapter } from './extra-image-adapters.js';
 import { desktopError } from './store.js';
+import { prepareReferences } from './reference-images.js';
 import { isExtraVideoAdapter, runExtraVideo, videoReferences, videoResultAuthScheme, videoTaskId } from './video-adapters.js';
 
 const remoteError = () => desktopError('上游请求失败，请检查服务地址及网络', 'DESKTOP_UPSTREAM_CONNECTION', 502);
@@ -34,7 +35,11 @@ export async function desktopRequest(urlValue, options = {}, expectedOrigin = ''
   catch { throw remoteError(); }
 }
 
-export function createUpstream({ assets, credentials, store }) {
+const urlAdapters = new Set(['openai-chat', 'openai-responses-image', 'gemini-image', 'grok-image']);
+const dataUri = row => `data:${row.mime};base64,${row.bytes.toString('base64')}`;
+const platformImage = row => ({ base64: row.bytes.toString('base64'), mime: row.mime, name: row.name || 'reference', type: 'reference' });
+
+export function createUpstream({ assets, credentials, store, referenceHost }) {
   async function download(value, selection, signal, authorize = false, kind) {
     const { baseUrl, protocol } = selection?.connection || {};
     const url = resolveRemoteMediaUrl(value, baseUrl);
@@ -62,18 +67,30 @@ export function createUpstream({ assets, credentials, store }) {
     return { ...await download(value, undefined, signal, false, kind), name: row.name };
   }
 
-  async function inputImages(input, signal) {
+  async function readImages(input, signal) {
     const images = [];
     if (input.length > 8) throw desktopError('参考图最多 8 张');
     let bytes = 0;
     for (const item of input) {
+      signal?.throwIfAborted();
       const data = await readMedia(item, signal);
       if (!data.mime.startsWith('image/')) throw desktopError('参考素材必须为图片');
       bytes += data.bytes.length;
       if (bytes > 80 * 1024 * 1024) throw desktopError('参考图合计超过 80 MB', 'DESKTOP_ASSET_SIZE', 413);
-      images.push(`data:${data.mime};base64,${data.bytes.toString('base64')}`);
+      images.push(data);
     }
     return images;
+  }
+
+  async function inputImages(input, signal) {
+    return (await readImages(input, signal)).map(dataUri);
+  }
+
+  async function platformImages(task, signal) {
+    const prefs = task.imagePreferences?.referenceImages;
+    if (!prefs?.compress) return Promise.all(task.references.map(row => platformInput(row, signal)));
+    const rows = await readImages(task.references, signal);
+    return (await prepareReferences(rows, prefs, { signal })).map(platformImage);
   }
 
   async function getKey(selection) {
@@ -206,8 +223,7 @@ export function createUpstream({ assets, credentials, store }) {
   }
 
   async function platformInput(input, signal) {
-    const data = await readMedia(input, signal);
-    return { base64: data.bytes.toString('base64'), mime: data.mime, name: data.name || 'reference', type: 'reference' };
+    return platformImage(await readMedia(input, signal));
   }
 
   async function generateMedia(task, signal, send, timeout) {
@@ -218,8 +234,34 @@ export function createUpstream({ assets, credentials, store }) {
     if (refs && !extraVideo && (refs.lastFrame || refs.videos.length || refs.audios.length)) {
       throw desktopError('当前视频协议仅支持图片参考');
     }
-    const imageUrls = extraVideo ? [] : await inputImages(legacyInputs, signal);
-    if (!selection.callScript) return generateBuiltin(task, signal, imageUrls, send);
+    let imageUrls = [], hosted = null;
+    const prefs = task.imagePreferences?.referenceImages;
+    if (kind === 'image' && prefs && legacyInputs.length && feature !== 'masked-edit') {
+      const adapter = selection.model.adapter;
+      const rows = await prepareReferences(await readImages(legacyInputs, signal), prefs, {
+        signal, multipart: !selection.callScript && adapter === 'openai-images',
+      });
+      // A URL is meaningful only to adapters which understand it. Arbitrary scripts
+      // retain their data URI contract, and multipart edits always get file bytes.
+      if (prefs.hostEnabled && !selection.callScript && urlAdapters.has(adapter) && referenceHost) {
+        const remote = !LOOPBACK.has(new URL(selection.connection.baseUrl).hostname);
+        hosted = await referenceHost.publish(rows, prefs, { remote, signal });
+      }
+      imageUrls = hosted ? hosted.map(link => link.url) : rows.map(dataUri);
+    } else if (!extraVideo) imageUrls = await inputImages(legacyInputs, signal);
+    if (!selection.callScript) {
+      try { return await generateBuiltin(task, signal, imageUrls, send, hosted); }
+      catch (error) {
+        // Provider diagnostics can echo input URLs. Do not store temporary links in task history.
+        if (hosted && typeof error?.message === 'string') {
+          error.message = error.message.replace(/\/r\/[A-Za-z0-9_-]{16,}(?:\.[a-z]+)?/g, '/r/[临时图片]');
+          if (error.code === 'CUSTOM_API_UPSTREAM_400' && /file_?data|file_?uri|image_url/i.test(error.message)) {
+            error.message = '渠道未接受参考图链接（HTTP 400）。请在偏好设置中关闭「本地 URL 图床」后重试。';
+          }
+        }
+        throw error;
+      }
+    }
     let nativeResult;
     const received = new Set();
     const result = await invokeModelScript(selection, { capability: kind, feature, prompt, images: imageUrls, options: parameters, ...(extraVideo ? { references: refs } : {}) }, {
@@ -238,7 +280,7 @@ export function createUpstream({ assets, credentials, store }) {
     return media;
   }
 
-  async function generateBuiltin(task, signal, imageUrls, send) {
+  async function generateBuiltin(task, signal, imageUrls, send, hosted = null) {
     const { selection, parameters, kind, prompt } = task;
     const transport = task.imagePreferences?.transport || 'auto';
     const config = modelConfig(selection);
@@ -321,7 +363,7 @@ export function createUpstream({ assets, credentials, store }) {
     const imagePrompt = kind === 'image' && parameters.acceptSvg && !layered
       ? withPromptHints(prompt, ['优先返回可编辑的静态 SVG 源码，使用独立的 <svg xmlns="http://www.w3.org/2000/svg"> 和分组路径，不嵌入位图。若渠道不支持 SVG，请返回原始图片。'])
       : prompt;
-    const request = buildCustomMediaRequest({ kind, prompt: imagePrompt, parameters: { ...parameters, imageUrls }, snapshot: { config } }, key);
+    const request = buildCustomMediaRequest({ kind, prompt: imagePrompt, parameters: { ...parameters, imageUrls }, snapshot: { config } }, key, hosted);
     if (!key) delete request.headers.Authorization;
     const response = await send(selection, request.url, { method: 'POST', headers: request.headers, body: request.body, signal });
     const result = parseCustomMediaResult(JSON.parse(await limitedResponse(response, 128 * 1024 * 1024)), kind, { svg: kind === 'image', transport });
@@ -398,5 +440,5 @@ export function createUpstream({ assets, credentials, store }) {
   const previewAudio = (selection, input, signal) => generateAudioPreview(selection, input, {
     request: requestFor, getKey, download, signal,
   });
-  return { generate, poll, agent, probe, discover, download, inputImages, platformInput, readMedia, previewAudio };
+  return { generate, poll, agent, probe, discover, download, inputImages, platformInput, platformImages, readMedia, previewAudio };
 }

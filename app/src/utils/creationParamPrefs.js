@@ -55,9 +55,11 @@ export function hideOption(mode, group, value) {
   persist()
 }
 
-export function restoreOption(mode, group, value) {
+export function restoreOption(mode, group, value, { custom = false } = {}) {
   const row = ensureGroup(mode, group)
-  row.hiddenOptions = (row.hiddenOptions || []).filter(item => item !== String(value))
+  const text = String(value)
+  row.hiddenOptions = (row.hiddenOptions || []).filter(item => item !== text)
+  if (custom) row.extraOptions = [...new Set([...(row.extraOptions || []), text])]
   persist()
 }
 
@@ -76,7 +78,9 @@ export function addOption(mode, group, value, { max = 24 } = {}) {
 
 export function removeOption(mode, group, value) {
   const row = ensureGroup(mode, group)
-  row.extraOptions = (row.extraOptions || []).filter(item => item !== String(value))
+  const text = String(value)
+  row.extraOptions = (row.extraOptions || []).filter(item => item !== text)
+  row.hiddenOptions = (row.hiddenOptions || []).filter(item => item !== text)
   persist()
 }
 

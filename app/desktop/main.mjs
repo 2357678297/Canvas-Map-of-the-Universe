@@ -514,7 +514,7 @@ function registerIpc() {
     }
   }, WORKBENCH_URL)
   register('open-project-repository', async () => {
-    await shell.openExternal('https://github.com/2357678297/Canvas-Map-of-the-Universe')
+    await shell.openExternal(`https://github.com/${UPDATE_REPOSITORY}`)
   }, WORKBENCH_URL)
   register('check-update', force => checkUpdate(force === true), WORKBENCH_URL)
   register('update-state', () => updater.state, WORKBENCH_URL)

@@ -6938,14 +6938,16 @@ function openDirector(card) {
   if (directorBridge.value || !card || !activeProjectId.value) return
   hideCardToolbar()
   canvasSpaceDown.value = false
-  directorBridge.value = createDirectorBridge(card, {
-    activeProjectId, cards, canvasLinks, api, createCanvasImagePreview, uploadCanvasFileToSignedUrl,
-    trackCanvasAssetUploads, findCardById, canvasStoredAssetFields, findOpenCanvasNodeCenter,
-    images: () => listCanvasImageCards().map(c => ({ id: extractStoredImageId(c), title: c._filename || '画布图片', url: c.url })),
-    canAdd: video => video ? countVideoCards() < CANVAS_MAX_VIDEOS : countImageCards() < CANVAS_MAX_IMAGES,
-    sequence: () => seq++, captureCanvasHistoryState, recordCanvasHistory, scheduleCanvasProjectSave,
-    flushCanvasProjectSave, projectError, bumpLinkGeom,
-  })
+  try {
+    directorBridge.value = createDirectorBridge(card, {
+      activeProjectId, cards, canvasLinks, api, createCanvasImagePreview, uploadCanvasFileToSignedUrl,
+      trackCanvasAssetUploads, findCardById, canvasStoredAssetFields, findOpenCanvasNodeCenter,
+      images: () => listCanvasImageCards().map(c => ({ id: extractStoredImageId(c), title: c._filename || '画布图片', url: c.url })),
+      canAdd: video => video ? countVideoCards() < CANVAS_MAX_VIDEOS : countImageCards() < CANVAS_MAX_IMAGES,
+      sequence: () => seq++, captureCanvasHistoryState, recordCanvasHistory, scheduleCanvasProjectSave,
+      flushCanvasProjectSave, projectError, bumpLinkGeom,
+    })
+  } catch (error) { projectError.value = error.message || '导演台加载失败，请检查工程版本。' }
 }
 function closeDirector() {
   const id = directorBridge.value?.id

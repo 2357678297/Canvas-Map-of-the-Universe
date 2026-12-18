@@ -36,6 +36,14 @@
             </template>
           </template>
         </div>
+        <section v-if="!loading && assetId && host?.running" class="image-info-json" aria-label="本地 URL 图床">
+          <div class="image-info-json-header">
+            <label for="image-info-share-url">{{ host.public ? '公网临时链接' : '本机临时链接' }}</label>
+            <button type="button" class="image-info-copy" :disabled="linkBusy" @click="shareLink">{{ linkBusy ? '正在生成…' : link ? '复制链接' : '生成临时链接' }}</button>
+          </div>
+          <input v-if="link" id="image-info-share-url" ref="linkField" aria-label="临时图片链接" :value="link" readonly @focus="$event.target.select()"/>
+          <p class="image-info-message" role="status">{{ linkStatus || (host.public ? '持有链接的人可取图。' : '仅本机可取图。') + `链接有效期 ${REFERENCE_LINK_MINUTES} 分钟，关闭图床即失效。` }}</p>
+        </section>
         <section v-if="!loading" class="image-info-json" aria-labelledby="canvas-image-info-json-label">
           <div class="image-info-json-header">
             <label id="canvas-image-info-json-label" for="canvas-image-info-json">脱敏 JSON</label>
@@ -52,6 +60,33 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { canvasImageInfo, imageInfoRows } from '../utils/canvas-image-info.js'
+import { isDesktopStudio, studioRequest } from '../utils/desktopStudio.js'
+import { REFERENCE_LINK_MINUTES } from '../../shared/reference-preferences.js'
+
+const host = shallowRef(null), link = ref(''), linkField = ref(null), linkStatus = ref(''), linkBusy = ref(false)
+let expires
+async function shareLink() {
+  if (linkBusy.value) return
+  if (link.value) {
+    linkField.value?.select()
+    try {
+      if (!document.execCommand('copy')) await navigator.clipboard.writeText(link.value)
+      linkStatus.value = '已复制。' + expiryText.value
+    } catch { linkStatus.value = '链接已选中，请按 Ctrl + C 复制。' }
+    return
+  }
+  linkBusy.value = true
+  try {
+    const data = await studioRequest('reference-host/link', 'POST', { assetId: props.assetId })
+    if (controller.signal.aborted) return
+    link.value = data.url
+    expiryText.value = `有效至 ${new Date(data.expiresAt).toLocaleTimeString('zh-CN',{hour12:false})}，关闭图床即失效。`
+    linkStatus.value = expiryText.value
+    expires = setTimeout(() => { link.value = ''; linkStatus.value = '链接已过期。' }, Math.max(0, data.expiresAt - Date.now()))
+  } catch (e) { linkStatus.value = e.message }
+  finally { linkBusy.value = false }
+}
+const expiryText = ref('')
 
 const props = defineProps({ card: { type: Object, required: true }, assetId: { type: String, default: '' } })
 const emit = defineEmits(['close'])
@@ -68,6 +103,7 @@ const jsonText = computed(() => JSON.stringify(report.value, null, 2))
 onMounted(async () => {
   dialog.value.showModal()
   if (!props.assetId) return
+  if (isDesktopStudio) studioRequest('reference-host').then(state => { host.value = state }).catch(() => {})
   try {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(4000)])
     const response = await fetch(`/api/canvas/images/${encodeURIComponent(props.assetId)}/info`, { signal })
@@ -78,6 +114,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   controller.abort()
+  clearTimeout(expires)
   if (dialog.value?.open) dialog.value.close()
 })
 
@@ -132,6 +169,7 @@ async function copyJson() {
 .image-info-json { display: grid; gap: 8px; }
 .image-info-json-header { align-items: center; }
 .image-info-json-header label { font-size: 13px; font-weight: 600; }
+.image-info-json input[readonly] { width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid var(--ui-border); border-radius: 8px; padding: 8px 10px; background: var(--ui-surface); color: inherit; font-size: 13px; }
 .image-info-json textarea {
   box-sizing: border-box;
   width: 100%;

@@ -161,6 +161,68 @@ test('all new image template capabilities are enabled and the extra adapters use
   assert.deepEqual(calls[5].body.images, [{ type: 'image_url', url: image }, { type: 'image_url', url: image }]);
 });
 
+test('reference settings survive restart, URL-capable models fetch links, multipart keeps file bytes', async t => {
+  const { calls, saveModels, generate, request, service, start, dir, baseUrl } = await setup(t);
+  const settings = '/api/desktop/settings/reference-images';
+  const original = await request('/api/desktop/settings');
+  const config = original.referenceImages;
+  assert.equal(config.compress,true); assert.equal(config.hostEnabled,false);
+  const set = (input,status) => request(settings,input,'PUT',status);
+  await set({...config,compress:1},400);
+  await set({...config,hostEnabled:true,port:Number(new URL(baseUrl).port)},409);
+  assert.deepEqual((await request('/api/desktop/settings')).referenceImages,config);
+  const reservation=createServer();reservation.listen(0,'127.0.0.1');await once(reservation,'listening');
+  const port=reservation.address().port;await new Promise(resolve=>reservation.close(resolve));
+  const prefs = {...config,compress:false,targetMB:4,hostEnabled:true,port};
+  const state = await set(prefs);
+  assert.ok(state.referenceHost.running);assert.deepEqual(state.referenceImages,prefs);
+  const local = `http://127.0.0.1:${port}`;
+  assert.equal((await request('/api/desktop/reference-host/check',{})).base,local);
+  const [item]=(await request('/api/canvas/images',{images:[{base64,mime:'image/png'}]})).items;
+  const temp=await request('/api/desktop/reference-host/link',{assetId:item.id});
+  assert.equal(new URL(temp.url).origin,local);
+  await request('/api/desktop/reference-host/link',{assetId:'unknown-image'},'POST',404);
+  const models=['openai-images','gemini-image','openai-chat','openai-responses-image','grok-image'].map((adapter,i)=>({id:`source-${i}`,model:`source-${i}`,adapter}));
+  await saveModels(models);
+  for (const m of models) await generate(`link-${m.id}`,m.id,{imageIds:[item.id]});
+  assert.deepEqual(Buffer.from(await calls[0].body['image[]'].arrayBuffer()),png);
+  const part=calls[1].body.contents[0].parts[1];
+  assert.equal(part.inlineData,undefined);assert.equal(part.fileData.mimeType,'image/png');
+  for(const url of [temp.url,part.fileData.fileUri,calls[2].body.messages[0].content[1].image_url.url,calls[3].body.input[0].content[1].image_url,calls[4].body.image.url]) {
+    assert.equal(new URL(url).origin,local);assert.deepEqual(Buffer.from(await (await fetch(url)).arrayBuffer()),png);
+  }
+  await service.close();const reopened=await start(dir);
+  const restored=await reopened.request('/api/desktop/settings');assert.deepEqual(restored.referenceImages,prefs);
+  assert.deepEqual(restored.canvasResults,original.canvasResults);
+  assert.equal((await fetch(temp.url)).status,404);
+  await reopened.request(settings,config,'PUT');
+  await generate('after-off','source-1',{imageIds:[item.id]},'completed',reopened.request);
+  assert.equal(calls.at(-1).body.contents[0].parts[1].inlineData.data,base64);
+});
+
+test('large reference compression is opt-out, preserves requested 4K and never retries an upstream 413', async t => {
+  let tooLarge=false;
+  const {calls,saveModels,generate,request}=await setup(t,res=>{
+    if(!tooLarge)return false;
+    res.writeHead(413);res.end('bad_response_status_code');return true;
+  });
+  await saveModels([{id:'large-ref',model:'Nano-Banana-Pro',adapter:'gemini-image'}]);
+  const src=await sharp({create:{width:1100,height:700,channels:4,background:'#56aed780'}}).png({compressionLevel:0}).toBuffer();
+  const [a]=(await request('/api/canvas/images',{images:[{base64:src.toString('base64'),mime:'image/png'}]})).items;
+  const options={resolution:'4K',imageIds:[a.id]};
+  const prefs=(await request('/api/desktop/settings')).referenceImages;
+  const set=compress=>request('/api/desktop/settings/reference-images',{...prefs,compress,targetMB:2},'PUT');
+  await set(true);await generate('compressed','large-ref',options);
+  assert.equal(calls[0].body.generationConfig.imageConfig.imageSize,'4K');
+  assert.equal(calls[0].body.contents[0].parts[1].inlineData.mimeType,'image/webp');
+  assert.ok(Buffer.byteLength(JSON.stringify(calls[0].body))<2_000_000);
+  await set(false);tooLarge=true;
+  const failed=await generate('large-off','large-ref',options,'failed');
+  assert.match(failed.error,/HTTP 413.*自动压缩参考图/);assert.doesNotMatch(failed.error,/模型和接口模板/);
+  assert.equal(calls[1].body.contents[0].parts[1].inlineData.data,src.toString('base64'));
+  assert.equal(calls.length,2);
+});
+
 test('transparent backgrounds follow the image model and adapter, and switch off without leaking to other requests', async t => {
   const { calls, saveModels, generate, request } = await setup(t);
   const definitions = [

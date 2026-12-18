@@ -18,6 +18,9 @@ import { saveVisibleOriginal } from './image-original-file.js';
 import { desktopError, openAssets, openStore } from './store.js';
 import { createTaskService } from './tasks.js';
 import { createUpstream } from './upstream.js';
+import { createReferenceHost } from './reference-host.js';
+import { prepareReferences } from './reference-images.js';
+import { referencePreferences, referencePreferenceError } from '../../shared/reference-preferences.js';
 
 const localUser = Object.freeze({ id: 'desktop', name: '本机用户', username: '本机用户', roles: [], desktop: true });
 const json = response => response.ok ? response.json() : response.body?.cancel().then(() => ({})) || {};
@@ -120,12 +123,14 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
     try { return await requested.promise; } finally { if (inFlightCatalog === requested) inFlightCatalog = undefined; }
   }
   const models = createModelService({ store, credentials, getPlatformCatalog: loadPlatformCatalog });
-  const upstream = createUpstream({ assets, credentials, store });
+  const referenceHost = createReferenceHost();
+  const readReferencePrefs = () => referencePreferences(store.read('preferences', 'referenceImages'));
+  const upstream = createUpstream({ assets, credentials, store, referenceHost });
   const resultPreferences = () => {
     const saved = store.read('preferences', 'canvasResults');
     return resultPreferenceError(saved) ? defaultResultPreferences() : { transport: 'auto', autoExpandSvgLayers: false, ...saved };
   };
-  const tasks = createTaskService({ store, assets, models, upstream, platform, recordUsage: recordCreativeTask, resultPreferences });
+  const tasks = createTaskService({ store, assets, models, upstream, platform, recordUsage: recordCreativeTask, resultPreferences, referencePreferences: readReferencePrefs });
   const media = await createAssetsRouter({
     assets, dataDir, readRemote: (url, { signal }) => downloadRemoteMedia(url, { signal, timeout: 30_000 }),
   });
@@ -170,7 +175,30 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
   });
   app.post('/api/desktop/platform/open', async (_req, res) => res.json(await platform.openApproval() || { ok: true }));
   app.post('/api/desktop/platform/logout', async (_req, res) => { cachedCatalog = undefined; res.json(await platform.disconnect()); });
-  app.get('/api/desktop/settings', (_req, res) => res.json({ ok: true, ...models.settings(), canvasResults: resultPreferences() }));
+  const referenceState = () => ({ referenceImages: readReferencePrefs(), referenceHost: referenceHost.status() });
+  app.get('/api/desktop/settings', (_req, res) => res.json({ ok: true, ...models.settings(), canvasResults: resultPreferences(), ...referenceState() }));
+  app.put('/api/desktop/settings/reference-images', async (req, res) => {
+    const issue = referencePreferenceError(req.body);
+    if (issue) throw error(issue, 'DESKTOP_REFERENCE_SETTINGS', 400);
+    await referenceHost.configure(req.body, next => store.write('preferences', 'referenceImages', next));
+    res.json({ ok: true, ...referenceState() });
+  });
+  app.get('/api/desktop/reference-host', (_req, res) => res.json({ ...referenceHost.status(), public: Boolean(readReferencePrefs().publicBase) }));
+  app.post('/api/desktop/reference-host/check', async (_req, res) => {
+    res.json({ ok: true, base: await referenceHost.check() });
+  });
+  app.post('/api/desktop/reference-host/link', async (req, res) => {
+    const prefs = readReferencePrefs();
+    if (!prefs.hostEnabled || !referenceHost.status().running) throw error('本地 URL 图床未开启。', 'DESKTOP_REFERENCE_HOST', 409);
+    const id = req.body?.assetId;
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id) || assets.get(id)?.kind !== 'image') {
+      throw error('请选用已保存的本机图片。', 'DESKTOP_ASSET_MISSING', 404);
+    }
+    const signal = AbortSignal.timeout(30_000);
+    const rows = await prepareReferences([await upstream.readMedia({ assetId: id }, signal)], prefs, { signal });
+    const [link] = await referenceHost.publish(rows, prefs, { manual: true, remote: Boolean(prefs.publicBase), signal });
+    res.set('Cache-Control', 'no-store').json({ ok: true, ...link });
+  });
   app.put('/api/desktop/settings/canvas-results', (req, res) => {
     const issue = resultPreferenceError(req.body);
     if (issue) throw error(issue, 'DESKTOP_RESULT_PREFERENCES', 400);
@@ -360,6 +388,8 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
   const server = app.listen(0, '127.0.0.1');
   server.requestTimeout = 300_000;
   try { await once(server, 'listening'); } catch (reason) { clearInterval(janitor); await sync.close(); media.close(); store.close(); throw reason; }
+  // A busy optional image-host port must not prevent the desktop from starting.
+  await referenceHost.configure(readReferencePrefs()).catch(() => {});
   void sync.retry();
   const port = server.address().port;
   let closing;
@@ -375,6 +405,7 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
   }, close() {
     closing ||= (async () => {
       clearInterval(janitor);
+      referenceHost.close();
       media.close();
       const closed = new Promise((fulfill, reject) => server.close(reason => reason ? reject(reason) : fulfill()));
       server.closeAllConnections();

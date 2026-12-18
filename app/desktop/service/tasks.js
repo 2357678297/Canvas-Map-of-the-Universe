@@ -4,6 +4,7 @@ import { formatFromBytes, readRemoteMediaResponse } from './media-proxy.js';
 import { validateSvg } from './svg-result.js';
 import { imageReturnSource } from '../../server/services/custom-api-media.js';
 import { desktopError } from './store.js';
+import { referenceSizeMessage } from './reference-images.js';
 import { desktopVideoProfile } from './video-profiles.js';
 import { defaultResultPreferences, resultFormat } from '../../shared/canvas-result-preferences.js';
 import { geminiSvgLayering } from '../../shared/image-output-fields.js';
@@ -75,11 +76,12 @@ function parametersFor(task, values = {}) {
 
 async function cloudJson(response) {
   const data = await response.json().catch(() => ({}));
+  if (response.status === 413) throw desktopError('平台请求体积超限（HTTP 413），请减小上传内容。', 'DESKTOP_PLATFORM_413', 413);
   if (!response.ok) throw desktopError(String(data.error || data.message || '平台请求失败').slice(0, 350), String(data.code || `DESKTOP_PLATFORM_${response.status}`), response.status);
   return data;
 }
 
-export function createTaskService({ store, assets, models, upstream, platform, recordUsage = () => {}, resultPreferences = defaultResultPreferences }) {
+export function createTaskService({ store, assets, models, upstream, platform, recordUsage = () => {}, resultPreferences = defaultResultPreferences, referencePreferences = () => null }) {
   const submissions = new Map();
   const imageAdmission = new Map();
   const polls = new Map();
@@ -167,7 +169,7 @@ export function createTaskService({ store, assets, models, upstream, platform, r
         body.referenceVideoUrls = await uploadPlatformReferences(task, task.videoReferences, signal, true);
       }
     } else {
-      body.referenceImages = await Promise.all(task.references.map(row => upstream.platformInput(row, signal)));
+      body.referenceImages = await upstream.platformImages(task, signal);
       body.referenceMode = body.referenceImages.length > 0;
       if (task.mask) body.mask = task.mask;
       if (task.feature === 'image-compose') body.operation = 'compose';
@@ -290,7 +292,11 @@ export function createTaskService({ store, assets, models, upstream, platform, r
         return await applyResult(task, result, controller.signal);
       } catch (error) {
         const current = requireTask(task.id);
-        return stopping || !active.has(current.status) ? current : update(current, { status: 'failed', error: errorFields(error) });
+        if (stopping || !active.has(current.status)) return current;
+        const fields = errorFields(error);
+        const prefs = task.imagePreferences?.referenceImages;
+        if (prefs && ['CUSTOM_API_UPSTREAM_413', 'DESKTOP_PLATFORM_413'].includes(fields.code)) fields.message = referenceSizeMessage(prefs);
+        return update(current, { status: 'failed', error: fields });
       } finally { submissions.delete(task.id); controllers.delete(task.id); }
     })();
     submissions.set(task.id, running);
@@ -323,6 +329,10 @@ export function createTaskService({ store, assets, models, upstream, platform, r
     if (task.kind === 'image') {
       const { formats, timeoutSeconds, transport } = resultPreferences();
       submitted.imagePreferences = { timeoutSeconds, ...(task.canvasResult ? { formats, transport } : {}) };
+      // Freeze the preference at confirmation. Mask coordinates require the original source pixels.
+      if (task.references.length && task.feature !== 'masked-edit' && !task.mask && !task.selectionInput) {
+        submitted.imagePreferences.referenceImages = referencePreferences();
+      }
       const svg = task.parameters.acceptSvg || (task.canvasResult && formats.length === 1 && formats[0] === 'svg');
       const parameters = { ...task.parameters };
       if (svg && (!task.canvasResult || formats.includes('svg'))) parameters.acceptSvg = true;

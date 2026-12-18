@@ -4,7 +4,7 @@ import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-export const repository = '2357678297/Canvas-Map-of-the-Universe'
+export const repository = 'Ruoaowin/Canvas-Map-of-the-Universe'
 const api = `https://api.github.com/repos/${repository}/releases`
 export const latestEndpoint = `${api}/latest`
 const versionPattern = /^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}$/

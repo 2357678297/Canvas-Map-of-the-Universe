@@ -13,7 +13,7 @@ function imageBlob(url) {
   if (!match) throw customApiError('参考图必须先上传');
   return new Blob([Buffer.from(match[2],'base64')],{type:match[1]});
 }
-export function buildCustomMediaRequest(task, key) {
+export function buildCustomMediaRequest(task, key, hosted = null) {
   const config=task.snapshot.config, binding=config[task.kind], p=task.parameters, edit=task.kind==='image'&&p.imageUrls.length>0;
   if (p.editSelection) throw customApiError('此模板不支持局部选区，请使用整图编辑或切回官方','CUSTOM_API_SELECTION_UNSUPPORTED');
   const url=joinCustomApiUrl(config.baseUrl,customApiEndpointPath(config,task.kind,edit?'edit':''),{model:binding.model});
@@ -34,7 +34,9 @@ export function buildCustomMediaRequest(task, key) {
         ...(layered ? { task: 'SVG_LAYERING' } : geminiImageBackground(binding.model, p.background)),
       };
       const hints = layered ? [GEMINI_LAYERED_SVG_HINT, ...(p.background === 'transparent' ? ['图案外和图层间的镂空保持透明。'] : [])] : [];
-      const parts = [{ text: withPromptHints(task.prompt, hints) }, ...p.imageUrls.map(url => {
+      const parts = [{ text: withPromptHints(task.prompt, hints) }, ...p.imageUrls.map((url, i) => {
+        // Only the desktop image host supplies validated file links. Regular inputs remain inline.
+        if (hosted?.[i]?.url === url) return { fileData: { fileUri: url, mimeType: hosted[i].mime } };
         const m = url.match(/^data:([^;]+);base64,(.+)$/s);
         if (!m) throw customApiError('参考图必须先上传');
         return { inlineData: { mimeType: m[1], data: m[2] } };

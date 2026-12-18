@@ -1,3 +1,9 @@
+import { sample, limitValue } from './curves.js'
+import { applyMotion } from './motion.js'
+import { planClip } from './segments.js'
+import { directorVersion } from './projectSchema.js'
+export { sample }
+
 // Plain project data only. Meshes, editor selection, clocks and encoded bytes live outside this document.
 export const copy = value => JSON.parse(JSON.stringify(value))
 export const uid = () => crypto.randomUUID()
@@ -48,7 +54,7 @@ export function createObject(asset, index = 0) {
   return { ...copy(asset), id: uid(), name: asset.label, visible: true, locked: false,
     position: xyz((index % 3 === 0 ? 0 : index % 3 === 1 ? -1.45 : 1.45), 0, -Math.floor(index / 3) * 1.65),
     rotation: xyz(), scale: xyz(1, 1, 1), pose: {}, opacity: 1,
-    color: asset.type === 'local-model' ? '#ffffff' : asset.type === 'actor' ? '#c4d5d7' : ['#b3c3d3','#d39876','#9aac9d','#c9b6d5'][index % 4] }
+    color: asset.modelId || asset.type === 'local-model' ? '#ffffff' : asset.type === 'actor' ? '#c4d5d7' : ['#b3c3d3','#d39876','#9aac9d','#c9b6d5'][index % 4] }
 }
 export function createCamera(name = '主机位', id = uid()) {
   return { id, type: 'camera', name, position: xyz(.35, 1.25, 4), target: xyz(0, .9, 0), fov: 38, roll: 0, locked: false }
@@ -57,23 +63,12 @@ function blankScene() {
   return { objects: [], cameras: [createCamera('主机位', 'scene-camera')], cameraId: 'scene-camera', aspectRatio: '16:9', environment: copy(looks[0]), captures: [] }
 }
 export function createDirectorDocument() {
-  return { kind: 'director-stage-document', version: 1, workspace: 'staging', staging: blankScene(),
+  return { kind: 'director-stage-document', version: directorVersion, workspace: 'staging', staging: blankScene(),
     performance: { ...blankScene(), timeline: { fps: 24, durationFrames: 120, loop: true, tracks: {}, clips: [], cameraCutTrack: [] } }, exports: [] }
 }
 export function cameraFor(scene, frame, source = 'cuts') {
   const shot = source === 'cuts' && scene.timeline?.cameraCutTrack.find(s => frame >= s.startFrame && frame < s.endFrame)
   return scene.cameras.find(c => c.id === (shot?.cameraId || scene.cameraId)) || scene.cameras[0]
-}
-export function sample(keys, frame, fallback) {
-  if (!keys?.length) return fallback
-  const i = keys.findIndex(k => k.frame > frame)
-  if (i < 0) return keys.at(-1).value
-  if (!i) return keys[0].value
-  const a = keys[i - 1], b = keys[i]
-  if (a.interpolation === 'hold') return a.value
-  let t = (frame - a.frame) / (b.frame - a.frame)
-  if (a.interpolation === 'smooth') t = t * t * (3 - 2 * t)
-  return a.value + (b.value - a.value) * t
 }
 export function channels(field) {
   return ['position','rotation','scale','target'].includes(field) ? axes.map(a => `${field}.${a}`) : [field]
@@ -86,39 +81,46 @@ export function writeKey(timeline, obj, field, frame, interpolation = 'linear', 
   for (const channel of channels(field)) {
     const axis = channel.split('.')[1]
     const keys = (track[channel] || []).filter(key => key.frame !== frame)
-    if (!remove) keys.push({ frame, value: axis ? obj[field][axis] : obj[field], interpolation })
+    const old=track[channel]?.find(k=>k.frame===frame)
+    if (!remove) keys.push({ interpolation, ...old, frame, value: axis ? obj[field][axis] : obj[field] })
     if (keys.length) track[channel] = keys.sort((a,b) => a.frame - b.frame)
     else delete track[channel]
   }
   if (!Object.keys(track).length) delete timeline.tracks[obj.id]
 }
+export function followsPath(scene,obj) {
+  const track=scene.timeline?.tracks[obj?.id]
+  return !!(obj?.pathFacingEnabled && (track?.['position.x']?.length>1 || track?.['position.z']?.length>1))
+}
+function pathYaw(obj,track,frame) {
+  const x=track['position.x'],z=track['position.z']
+  const times=[...new Set([...(x||[]),...(z||[])].map(k=>k.frame))].sort((a,b)=>a-b)
+  const position=t=>[sample(x,t,obj.position.x),sample(z,t,obj.position.z)]
+  const origin=position(frame)
+  const direction=(t,sign)=>{
+    const [a,b]=position(t),dx=(a-origin[0])*sign,dz=(b-origin[1])*sign
+    if(Math.hypot(dx,dz)<1e-7) return null
+    const yaw=Math.atan2(dx,dz)*180/Math.PI
+    return yaw+360*Math.round((obj.rotation.y-yaw)/360)
+  }
+  const ahead=direction(frame+.01,1)
+  if(ahead!==null) return ahead
+  for(let i=times.length-1;i>=0;i--) if(times[i]<frame) {
+    const yaw=direction(times[i],-1)
+    if(yaw!==null) return yaw
+  }
+  for(const t of times) if(t>frame) {
+    const yaw=direction(t,1)
+    if(yaw!==null) return yaw
+  }
+  return obj.rotation.y
+}
 export function changeValue(scene, obj, field, value, frame, interpolation) {
-  if (obj.locked) return
+  if (obj.locked || (field==='rotation' && followsPath(scene,obj))) return
   const timeline = scene.timeline
   const keyed = timeline && channels(field).some(ch => timeline.tracks[obj.id]?.[ch]?.length)
   if (keyed) writeKey(timeline, { ...obj, [field]: value }, field, frame, interpolation)
   else obj[field] = value
-}
-function perform(obj, clip, frame, fps) {
-  const t = (frame - clip.startFrame) / fps * clip.speed
-  const swing = Math.sin(t * Math.PI * 2 * (clip.name === '跑步' ? 1.9 : 1.1))
-  const pose = obj.pose
-  switch (clip.name) {
-    case '行走': case '跑步': {
-      const a = clip.name === '跑步' ? 50 : 28
-      pose.leftLeg = swing*a; pose.rightLeg = -swing*a
-      pose.leftArm = -swing*a; pose.rightArm = swing*a
-      pose.leftKnee = Math.max(0, -swing)*a; pose.rightKnee = Math.max(0, swing)*a
-      pose.leftElbow = pose.rightElbow = a - 10
-      pose.spine = a / 5
-      break
-    }
-    case '挥手': pose.rightArm = 123; pose.rightElbow = 24 + 22*swing; pose.head = swing*7; break
-    case '点头': pose.nod = 12*swing; break
-    case '转身': obj.rotation.y += t*120; break
-    case '跳跃': obj.position.y += Math.abs(swing)*.45; pose.leftArm = pose.rightArm = Math.abs(swing)*94; break
-    default: pose.spine = Math.sin(t*3)*2; pose.head = Math.sin(t)*6
-  }
 }
 export function evaluateObject(scene, original, frame) {
   const obj = copy(original), timeline = scene.timeline
@@ -128,12 +130,13 @@ export function evaluateObject(scene, original, frame) {
       const keys = timeline.tracks[obj.id]?.[channel]
       if (!keys?.length) continue
       const axis = channel.split('.')[1]
-      if (axis) obj[field][axis] = sample(keys, frame, obj[field][axis])
-      else obj[field] = sample(keys, frame, obj[field])
+      const value=sample(keys,frame)
+      if (axis) obj[field][axis] = field==='scale' ? limitValue(channel,value) : value
+      else obj[field] = field==='fov' ? limitValue(channel,value) : value
     }
   }
-  const clip = timeline.clips.find(c => c.objectId === obj.id && c.startFrame <= frame && frame < c.endFrame)
-  if (clip) perform(obj, clip, frame, timeline.fps)
+  if(followsPath(scene,obj)) obj.rotation.y=pathYaw(obj,timeline.tracks[obj.id],frame)
+  if(obj.type==='actor') applyMotion(obj,timeline,frame)
   return obj
 }
 export function bridgeScene(doc, sync, frame = 0, source = 'cuts') {
@@ -227,15 +230,17 @@ export function planMove(scene, camera, label, start, end, strength = 1) {
 }
 export function addClip(tl, object, name, startFrame, seconds, speed) {
   const endFrame = startFrame + Math.round(seconds*tl.fps)
-  if (tl.clips.some(c => c.objectId === object.id && c.startFrame < endFrame && c.endFrame > startFrame)) throw Error('这里已有动作，请移到空白时段再添加。')
-  tl.clips.push({ id: uid(), objectId: object.id, name, startFrame, endFrame, speed })
-  tl.durationFrames = Math.max(tl.durationFrames, endFrame)
+  const clip={id:uid(),objectId:object.id,name,startFrame,endFrame,speed}
+  Object.assign(tl,planClip(tl,clip))
+  return tl.clips.find(c=>c.id===clip.id)
 }
 export function cutAt(tl, cameraId, frame) {
+  if(!Number.isInteger(frame) || frame<0 || frame>=tl.durationFrames) throw Error('分镜起点超出时间轴。')
   const cuts = tl.cameraCutTrack.filter(c => c.startFrame !== frame)
+  const lastEnd=tl.cameraCutTrack.at(-1)?.endFrame
   cuts.push({ startFrame: frame, cameraId })
   cuts.sort((a,b) => a.startFrame - b.startFrame)
-  tl.cameraCutTrack = cuts.map((c,i) => ({ ...c, endFrame: cuts[i+1]?.startFrame ?? tl.durationFrames }))
+  tl.cameraCutTrack = cuts.map((c,i) => ({ ...c, endFrame: cuts[i+1]?.startFrame ?? (lastEnd>frame ? lastEnd : tl.durationFrames) }))
 }
 export function durationLimit(tl) {
   return Math.max(tl.fps, ...tl.clips.map(c => c.endFrame), ...tl.cameraCutTrack.map(c => c.startFrame + 1),

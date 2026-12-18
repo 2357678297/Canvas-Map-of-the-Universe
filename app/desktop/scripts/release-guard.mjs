@@ -19,7 +19,7 @@ import { taggedCommit } from './release-tag.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../../..')
-const repo = process.env.GITHUB_REPOSITORY || '2357678297/Canvas-Map-of-the-Universe'
+const repo = process.env.GITHUB_REPOSITORY || 'Ruoaowin/Canvas-Map-of-the-Universe'
 const args = new Set(process.argv.slice(2))
 const offline = args.has('--offline')
 const json = args.has('--json')

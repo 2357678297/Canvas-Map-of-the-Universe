@@ -8,7 +8,8 @@
         <button aria-label="重做" title="重做 · Ctrl Shift Z" :disabled="s.locked||!s.future.length" @click="s.undo(true)"><Icon name="redo"/></button>
         <div class="ds-modes"><button v-for="(label,mode) in {staging:'静态预演',performance:'动态预演'}" :key="mode" :aria-pressed="s.doc.workspace===mode" :disabled="!!s.move||!!s.busy" @click="s.doc.workspace!==mode && s.show('bridge')">{{label}}</button></div>
         <button title="快捷键" aria-label="快捷键" @click="s.show('help')"><Icon name="help"/></button>
-        <button title="保存 · Ctrl S" :disabled="!!s.busy||!!s.move" @click="s.save()">保存</button>
+        <button :title="s.sequence.audition?'请先确认加入动作，再保存导演台':'保存 · Ctrl S'" :disabled="!!s.busy||!!s.move" @click="s.save()">保存</button>
+        <button :disabled="s.locked" title="场景快照与本机历史" @click="s.show('scenes')">场景快照</button>
         <button @click="s.show('media')">镜头素材{{s.media.length?' '+s.media.length:''}}</button>
         <button v-if="s.dynamic" class="ds-secondary" :disabled="!s.ready||!!s.move||!!s.busy||!!s.pendingMedia" @click="s.show('export')"><Icon name="export"/>导出视频</button>
         <button class="ds-primary" :disabled="!s.ready||!!s.move||!!s.busy||!!s.pendingMedia" @click="s.makeMedia()"><Icon name="capture"/>拍摄</button>
@@ -25,6 +26,11 @@
             <input ref="modelInput" type="file" accept=".glb,.gltf,.fbx" hidden @change="s.importModel($event)"/>
             <button class="ds-wide ds-import" :disabled="s.locked||!s.ready" @click="modelInput.click()"><Icon name="add"/>导入模型</button>
             <p class="ds-model-note">GLB、内嵌 glTF、二进制 FBX · 最大 100 MB。保存在本机，换设备需重新关联。</p>
+          </template>
+          <template v-if="s.tab==='角色'">
+            <input ref="rigFile" type="file" accept=".fbx" hidden @change="s.catalog.loadFile($event,'rig')"/>
+            <button class="ds-wide ds-import" :disabled="s.locked||!s.ready" @click="rigFile.click()"><Icon name="add"/>导入角色</button>
+            <p class="ds-model-note">Mixamo 蒙皮 FBX · 最大 100 MB</p>
           </template>
           <div class="ds-library">
             <template v-if="s.tab==='背景'">
@@ -59,30 +65,36 @@
             <p v-if="s.filter&&!filtered.length&&s.tab!=='机位'" class="ds-hint">没有匹配的资产</p>
           </div>
         </aside>
-        <section class="ds-view">
+        <section class="ds-view" :class="{'ds-split':split}" :style="{'--split':splitWidth+'%'}">
+          <ViewDivider v-if="split" v-model="splitWidth"/>
           <canvas ref="canvas" class="ds-stage" tabindex="0" aria-label="3D 导演视口"/>
           <div v-if="s.path && !s.movePlan" class="ds-float ds-path-tools">
             <button @click="s.overhead"><Icon name="focus"/>俯视</button><button @click="s.resetView">透视</button>
           </div>
-          <div class="ds-float ds-tools" v-if="s.view==='free' && !s.path">
-            <button v-for="(label,k) in tools" :key="k" :aria-label="label" :title="label" :aria-pressed="s.tool===k" @click="s.tool=k"><Icon :name="k"/></button>
+          <div class="ds-float ds-tools" v-if="s.view!=='shot' && !s.path">
+            <button v-for="(label,k) in tools" :key="k" :aria-label="label" :title="k==='rotate' && s.facing?'关闭沿路径自动转向后可手动旋转':label" :disabled="k==='rotate' && s.facing" :aria-pressed="s.tool===k && !(k==='rotate' && s.facing)" @click="s.tool=k"><Icon :name="k"/></button>
             <button aria-label="落到地面" title="落到地面 · G" :disabled="!s.item||s.item.type==='camera'||s.item.locked||s.locked" @click="s.change('position',{...s.evaluated.position,y:0})"><Icon name="ground"/></button>
             <button aria-label="重置视角" title="重置视角" @click="s.resetView"><Icon name="focus"/></button>
           </div>
-          <section v-show="s.view==='free' && (!s.path || s.movePlan)" class="ds-monitor" :class="{collapsed}">
+          <section v-show="s.view!=='shot' && (!s.path || s.movePlan)" class="ds-monitor" :class="{collapsed}">
             <div class="ds-row"><select aria-label="监看机位" :value="s.source==='cuts'?'cuts':s.preview.cameraId" :disabled="s.locked" @change="s.setCamera($event.target.value)"><option v-if="s.tl?.cameraCutTrack.length" value="cuts">分镜编排</option><option v-for="cam in s.preview.cameras" :key="cam.id" :value="cam.id">{{cam.name}}</option></select>
-              <button :aria-label="collapsed?'展开监看':'收起监看'" :title="collapsed?'展开监看':'收起监看'" @click="collapsed=!collapsed">{{collapsed?'+':'−'}}</button>
+              <button v-if="!split" :aria-label="collapsed?'展开监看':'收起监看'" :title="collapsed?'展开监看':'收起监看'" @click="collapsed=!collapsed">{{collapsed?'+':'−'}}</button>
             </div>
-            <button v-show="!collapsed" class="ds-feed" aria-label="放大机位画面" @click="s.view='shot'"><canvas ref="monitor"/></button>
+            <button v-show="!collapsed||split" class="ds-feed" aria-label="放大机位画面" @click="s.view='shot'"><canvas ref="monitor"/></button>
           </section>
           <div v-if="!s.path && !s.scene.objects.length && s.view==='free' && s.ready && !env.backgroundId" class="ds-start"><b>从一个主体开始</b><span>在左侧添加角色或物体，拖动视口调整构图</span></div>
           <div class="ds-foot" v-if="!s.path || s.movePlan">
-            <div class="ds-float"><button :aria-pressed="s.view==='free'" @click="s.view='free'">导演视角</button><button :aria-pressed="s.view==='shot'" @click="s.view='shot'">机位画面</button></div>
+            <div class="ds-float"><button :aria-pressed="s.view==='free'" @click="s.view='free'">导演视角</button><button v-if="!s.path" :aria-pressed="split" @click="s.view='split'">分屏</button><button :aria-pressed="s.view==='shot'" @click="s.view='shot'">机位画面</button></div>
             <div class="ds-float"><select aria-label="画幅比例" :value="s.scene.aspectRatio" :disabled="s.locked" @change="setRatio"><option v-for="ratio in ratios" :key="ratio">{{ratio}}</option></select>
               <button v-if="!s.path" :aria-label="cinema?'显示面板':'隐藏面板'" :title="cinema?'显示面板':'隐藏面板'" @click="cinema=!cinema"><Icon name="scale"/></button>
             </div>
           </div>
-          <div v-if="s.move && !s.path" class="ds-move ds-float">
+          <div v-if="s.sequence.audition" class="ds-move ds-float ds-action-preview" aria-label="动作预览">
+            <strong :title="s.sequence.audition.name">{{s.sequence.audition.name}}</strong>
+            <output>{{s.sequence.audition.startFrame}}–{{s.sequence.audition.endFrame-1}} 帧</output>
+            <button :disabled="!!s.keyDrag" @click="s.play">{{s.playing?'暂停预览':'播放预览'}}</button><button :disabled="!!s.keyDrag" @click="s.finishMove(false)">取消预览</button><button class="ds-primary" :disabled="!!s.keyDrag" @click="s.finishMove(true)">确认加入</button>
+          </div>
+          <div v-else-if="s.move && !s.path" class="ds-move ds-float">
             <strong>{{s.move.label}} · {{s.move.start}}–{{s.move.end}} 帧</strong>
             <label>幅度<select v-model.number="s.move.strength" @change="s.previewMove(s.move.label)"><option v-for="n in [.5,1,1.5]" :key="n" :value="n">{{n}}×</option></select></label>
             <label>结束帧<input type="number" :min="s.move.start+1" :max="s.tl.durationFrames-1" :value="s.move.end" @change="setEnd"/></label>
@@ -101,16 +113,31 @@
       <Timeline v-if="s.dynamic" :s="s"/>
       <dialog ref="panel" class="ds-dialog" :class="{'ds-gallery':s.popup==='media'}" :aria-label="title" @cancel.prevent.stop="s.dismiss">
         <header class="ds-row"><h2>{{title}}</h2><button v-if="s.popup!=='restore'" aria-label="关闭弹窗" :disabled="!!s.busy" @click="s.dismiss"><Icon name="close"/></button></header>
+        <template v-if="s.popup==='character' && s.catalog.pendingRig">
+          <label>角色名称<input v-model="s.catalog.pendingRig.label" maxlength="60"/></label>
+          <label>身高（米）<input type="number" v-model.number="s.catalog.pendingRig.targetHeight" min=".1" max="100" step=".01"/></label>
+          <p>{{s.catalog.pendingRig.rig.root}} · {{s.catalog.pendingRig.rig.bones}} 根骨骼 · {{s.catalog.pendingRig.rig.meshes}} 个蒙皮网格 · {{s.catalog.pendingRig.rig.materials}} 个材质</p>
+          <p>按身高等比缩放并贴地。模型保存在本机，换设备需重新关联。</p>
+          <footer><button @click="s.dismiss">取消</button><button class="ds-primary" @click="s.catalog.acceptRig">添加角色</button></footer>
+        </template>
+        <template v-if="s.popup==='animation'">
+          <label>动作片段<select v-model.number="s.catalog.stackIndex"><option v-for="(m,i) in s.catalog.animationFiles" :key="i" :value="i">{{m.name}} · {{m.duration.toFixed(2)}} 秒</option></select></label>
+          <p>动作数据保存在本机。将动作加入时间轴后，可选择是否保留原始走位。</p>
+          <footer><button @click="s.dismiss">取消</button><button class="ds-primary" :disabled="!!s.busy" @click="s.catalog.acceptMotion">加入我的动作</button></footer>
+        </template>
+        <SceneSnapshots v-if="s.popup==='scenes'" :s="s"/>
         <template v-if="s.popup==='bridge'">
           <p>{{s.dynamic?'定格当前帧会替换静态场景、姿势和机位，保留动态时间轴。':'复制场景会替换动态场景、灯光和机位，保留已有时间轴。静态姿势留在本页。'}}</p>
-          <footer><button @click="s.switchMode(false)">不同步，直接切换</button><button class="ds-primary" @click="s.switchMode(true)">{{s.dynamic?'定格当前帧':'复制场景'}}</button></footer>
+          <p v-if="!s.dynamic">新建空白预演会先保存原动态场景快照，已拍摄素材保留。</p>
+          <footer><button v-if="!s.dynamic" @click="s.switchMode('empty')">新建空白预演</button><button @click="s.switchMode(false)">不同步，直接切换</button><button class="ds-primary" @click="s.switchMode(true)">{{s.dynamic?'定格当前帧':'复制场景'}}</button></footer>
         </template>
         <template v-if="s.popup==='exit'">
           <p>{{s.pendingMedia?'还有未入库的镜头。请返回重试，放弃后将丢失本次未保存的内容。':'保存后，下次打开这个节点可继续编辑。'}}</p>
           <footer><button @click="s.discard" :disabled="!!s.busy">放弃更改</button><button @click="s.dismiss" :disabled="!!s.busy">继续编辑</button><button v-if="!s.pendingMedia" class="ds-primary" :disabled="!!s.busy" @click="s.save(true)">保存并返回</button></footer>
         </template>
         <template v-if="s.popup==='restore'">
-          <p>发现此节点上次未保存的编辑。恢复后可继续修改，保存时会更新画布。</p>
+          <p v-if="bridge.draftConflict">此草稿基于较早的画布版本。恢复后可先比较，再决定是否保存。保存会替换当前节点，撤销可回到打开时的内容。</p>
+          <p v-else>发现此节点上次未保存的编辑。恢复后可继续修改，保存时会更新画布。</p>
           <footer><button @click="s.recover(false)">丢弃草稿</button><button class="ds-primary" @click="s.recover(true)">恢复草稿</button></footer>
         </template>
         <template v-if="s.popup==='export'">
@@ -124,17 +151,7 @@
           <progress v-if="s.busy" :value="s.progress" max="100"/>
           <footer><button v-if="s.busy==='正在编码'" @click="s.cancelExport">取消导出</button><button v-if="s.pendingMedia && !s.busy" class="ds-primary" @click="s.makeMedia(true,true)">重试保存</button><button v-else class="ds-primary" :disabled="!!s.busy" @click="s.makeMedia(true)">{{s.busy ? `${s.busy} ${s.progress}%`:'开始导出'}}</button></footer>
         </template>
-        <template v-if="s.popup==='media'">
-          <p v-if="!s.media.length">拍摄图片或导出视频后，可以在这里预览并添加到画布。</p>
-          <div v-else class="ds-shots">
-            <article v-for="m in s.media" :key="m.id">
-              <video v-if="m.duration" :src="assetUrl(m.assetId)" controls preload="metadata"/>
-              <img v-else :src="assetUrl(m.assetId)" :alt="m.name"/>
-              <div class="ds-row"><small>{{m.width}} × {{m.height}} · {{m.duration?m.duration.toFixed(2)+' 秒':'PNG'}}</small><a :href="assetUrl(m.assetId)" :download="m.name">下载</a></div>
-              <div class="ds-row"><button :disabled="!!s.busy" title="从镜头素材移除" aria-label="从镜头素材移除" @click="removeShot(m)"><Icon name="trash"/></button><button class="ds-secondary" :disabled="!!s.busy||!!bridge.added(m)" @click="s.save(false,m)">{{bridge.added(m)?'已添加到画布':'添加到画布'}}</button></div>
-            </article>
-          </div>
-        </template>
+        <ShotGallery v-if="s.popup==='media'" :s="s" :bridge="bridge"/>
         <template v-if="s.popup==='help'">
           <p>拖动旋转视角，右键平移，滚轮缩放。点选对象后，用手柄或右侧数值精调。</p>
           <dl><template v-for="(v,k) in shortcuts" :key="k"><dt>{{k}}</dt><dd>{{v}}</dd></template></dl>
@@ -152,27 +169,28 @@ import Icon from './Icon.vue'
 import Inspector from './Inspector.vue'
 import Timeline from './Timeline.vue'
 import PathEditor from './PathEditor.vue'
+import SceneSnapshots from './SceneSnapshots.vue'
+import ShotGallery from './ShotGallery.vue'
+import ViewDivider from './ViewDivider.vue'
 import { pathModes } from './paths.js'
 import './director.css'
+const rigFile=ref()
 const {bridge,theme}=defineProps({bridge:Object,theme:String})
 const emit=defineEmits(['close'])
 const session=useDirector(bridge,()=>emit('close'))
 const {dialog,panel,canvas,monitor}=session
 const s=reactive(session), cinema=ref(false), collapsed=ref(false), movesTab=ref(false), fileInput=ref(), modelInput=ref()
+const splitWidth=ref(52), split=computed(()=>s.view==='split'&&!s.path)
 const tabs={角色:'actor',物体:'shape',背景:'image',机位:'camera'}
 const tools={select:'选择 · 0',translate:'移动 · 1',rotate:'旋转 · 2',scale:'缩放 · 3'}
-const shortcuts={'选择 / 移动 / 旋转 / 缩放':'0 / 1 / 2 / 3','移动 / 升降':'W A S D / E Q','转动 / 视野':'I J K L / − +','落地 / 复制 / 删除':'G / Ctrl D / Del','播放 / 逐帧':'空格 / ← →','撤销 / 重做':'Ctrl Z / Ctrl Shift Z','保存 / 返回':'Ctrl S / Esc'}
+const shortcuts={'选择 / 移动 / 旋转 / 缩放':'0 / 1 / 2 / 3','移动 / 升降':'W A S D / E Q','转动 / 视野':'I J K L / − +','落地 / 复制 / 删除':'G / Ctrl D / Del','播放 / 逐帧':'空格 / ← →','撤销 / 重做':'Ctrl Z / Ctrl Shift Z','时间轴多选':'Shift + 单击或框选','移动选区':'Alt + ← / →','吸附播放头或切点':'拖动时按 Alt','复制 / 粘贴 / 副本':'Ctrl C / V / D','保存 / 返回':'Ctrl S / Esc'}
 const motions=computed(()=>s.dynamic && movesTab.value)
-const title=computed(()=>({bridge:s.dynamic?'切换到静态预演':'切换到动态预演',media:'镜头素材',exit:'保存导演台更改？',restore:'恢复本地草稿？',help:'视口与快捷键',export:'导出视频'})[s.popup]||'导演台')
+const title=computed(()=>({character:'导入角色',animation:'导入骨骼动作',scenes:'场景快照',bridge:s.dynamic?'切换到静态预演':'切换到动态预演',media:'镜头素材',exit:'保存导演台更改？',restore:'恢复本地草稿？',help:'视口与快捷键',export:'导出视频'})[s.popup]||'导演台')
 const env=computed(()=>s.scene.environment), images=computed(()=>bridge.images())
-const missing=computed(()=>s.scene.objects.find(o=>o.type==='local-model' && o.visible && s.modelState[o.modelId]==='missing'))
+const missing=computed(()=>s.scene.objects.find(o=>o.modelId && o.visible && s.modelState[o.modelId]==='missing'))
 const filtered=computed(()=>(s.tab==='角色'?actors:shapes).filter(asset=>asset.label.includes(s.filter.trim())))
 watch(()=>[s.ready,s.tab],()=>{ if(s.ready && ['角色','物体'].includes(s.tab)) s.drawThumbs(s.tab==='角色'?actors:shapes) },{flush:'post'})
 function setRatio(e) {const value=e.target.value;s.edit(()=>s.scene.aspectRatio=value)}
 function setEnd(e) {s.move.end=Math.round(clamp(e.target.value,s.move.start+1,s.tl.durationFrames-1));s.previewMove(s.move.label)}
 const assetUrl=id=>`/api/canvas/images/${encodeURIComponent(id)}`
-function removeShot(m) {
-  const list=[s.doc.exports,s.doc.staging.captures,s.doc.performance.captures].find(rows=>rows.includes(m))
-  if(list) s.edit(()=>list.splice(list.indexOf(m),1))
-}
 </script>

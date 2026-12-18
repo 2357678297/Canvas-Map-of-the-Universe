@@ -1,8 +1,12 @@
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
-import { copy, uid, clamp, createObject, cameraFor, evaluateObject, bridgeScene, writeKey, hasKey, changeValue, composeCamera, planMove, addClip, cutAt, durationLimit, outputSize, looks, poses, xyz, axes } from './document.js'
+import { copy, uid, clamp, createObject, cameraFor, evaluateObject, bridgeScene, writeKey, hasKey, changeValue, composeCamera, planMove, durationLimit, outputSize, poses, xyz, followsPath, actors, shapes } from './document.js'
 import { createRuntime } from './runtime.js'
 import { photograph, exportMovie } from './encoder.js'
 import { startPath, planPath, maxPoints } from './paths.js'
+import { requiredAssets } from './resources.js'
+import { useSequence } from './useSequence.js'
+import { useLibrary } from './useLibrary.js'
+import { startEmptyPerformance,copySubject,pasteSubject } from './sceneEdits.js'
 
 export function useDirector(bridge, close) {
   const doc = ref(copy(bridge.initial)), original = shallowRef(JSON.stringify(doc.value))
@@ -12,30 +16,35 @@ export function useDirector(bridge, close) {
   const dialog=ref(), canvas=ref(), monitor=ref(), panel=ref(), popup=ref(''), info=ref(''), error=ref(''), busy=ref(''), ready=ref(false)
   const tab=ref('角色'), inspect=ref('对象'), filter=ref(''), thumbs=ref({}), speed=ref(1), interpolation=ref('smooth')
   const past=shallowRef([]), future=shallowRef([]), move=ref(null), movePlan=shallowRef(null), progress=ref(0), restored=shallowRef(null)
+  const keyDrag=shallowRef(null)
   const exportOptions=ref({fps:24,longEdge:1280,source:'camera',simple:false}), pendingMedia=shallowRef(null)
-  const clip=ref({name:'行走',seconds:2,speed:1})
+  const clip=ref({name:'行走',seconds:2,speed:1,loop:true,transitionInFrames:0})
   const changed=computed(()=>JSON.stringify(doc.value)!==original.value)
   const path = computed(()=>move.value?.path ? move.value : null)
   const preview=computed(()=>{
-    const plan=movePlan.value, data=scene.value
-    if(!plan) return data
-    const temp=plan.camera
-    return {...data,timeline:plan.timeline,...(temp?{cameraId:temp.id,cameras:[...data.cameras,temp]}:{})}
+    const plan=movePlan.value, data=scene.value, drag=keyDrag.value
+    const timeline=drag ? drag.timeline : plan?.timeline
+    if(!timeline) return data
+    const temp=plan?.camera
+    const objects=plan?.facing ? data.objects.map(o=>o.id===plan.facing.id ? {...o,pathFacingEnabled:plan.facing.enabled} : o) : data.objects
+    return {...data,objects,timeline,...(temp?{cameraId:temp.id,cameras:[...data.cameras,temp]}:{})}
   })
   const entries=computed(()=>[...scene.value.cameras,...scene.value.objects])
   const item=computed(()=>entries.value.find(o=>o.id===selected.value))
   const evaluated=computed(()=>item.value && evaluateObject(preview.value,item.value,frame.value))
+  const facing=computed(()=>followsPath(preview.value,item.value))
   const camera=computed(()=>cameraFor(preview.value,frame.value,source.value))
   const currentShot=computed(()=>evaluateObject(preview.value,camera.value,frame.value))
   const duration=computed(()=>tl.value ? tl.value.durationFrames/tl.value.fps : 0)
   const media=computed(()=>[...doc.value.staging.captures,...doc.value.performance.captures,...doc.value.exports].sort((a,b)=>b.time-a.time))
-  const locked=computed(()=>!!busy.value || playing.value || !!move.value)
+  const locked=computed(()=>!!busy.value || playing.value || !!move.value || !!keyDrag.value)
   const shotSize=computed(()=>outputSize(scene.value.aspectRatio,exportOptions.value.longEdge))
+  watch(facing,enabled=>{if(enabled && tool.value==='rotate') tool.value='select'})
   let runtime, playRequest, infoTimer, abort, disposed=false, priorFocus, lastDraft=''
   function notify(text) { info.value=text; clearTimeout(infoTimer); infoTimer=setTimeout(()=>{info.value=''},2600) }
   function showError(err) { error.value = err?.message || String(err || '') }
   function update() {
-    runtime?.update({data:preview.value, frame:frame.value,id:selected.value,tool:move.value?'select':tool.value,view:view.value,
+    runtime?.update({data:preview.value, frame:frame.value,id:selected.value,tool:move.value || (tool.value==='rotate' && facing.value)?'select':tool.value,view:view.value,
       playing:playing.value,source:source.value,path:path.value,previewing:!!movePlan.value})
   }
   watch([preview,frame,selected,tool,view,playing,source,path],update,{deep:true,flush:'post'})
@@ -46,7 +55,7 @@ export function useDirector(bridge, close) {
     bridge.draft(doc.value).then(ok=>{if(!ok) showError('本地草稿写入失败，请使用保存。')}).catch(showError)
   }
   function edit(fn, allowBusy=false) {
-    if (!allowBusy && locked.value) return false
+    if (keyDrag.value || (!allowBusy && locked.value)) return false
     error.value=''
     const before=copy(doc.value)
     try { fn() } catch(e) { doc.value=before; showError(e); return false }
@@ -60,16 +69,19 @@ export function useDirector(bridge, close) {
     to.value=[...to.value,copy(doc.value)]
     doc.value=from.value.at(-1); from.value=from.value.slice(0,-1)
     frame.value=Math.min(frame.value,(tl.value?.durationFrames||1)-1)
+    sequence.selection.value=null
     if (!item.value) selected.value=''
     if(!tl.value?.cameraCutTrack.length) source.value='camera'
     storeDraft()
   }
   function stop() { cancelAnimationFrame(playRequest); playing.value=false }
-  function seek(n) { stop(); frame.value=Math.round(clamp(n,0,tl.value.durationFrames-1)) }
+  function seek(n) { if(keyDrag.value) return; stop(); frame.value=Math.round(clamp(n,0,preview.value.timeline.durationFrames-1)) }
   function play() {
-    if (!tl.value || busy.value || (path.value && !movePlan.value)) return
+    if (!tl.value || busy.value || keyDrag.value || (path.value && !movePlan.value)) return
     if (playing.value) return stop()
-    const start=move.value?.start || 0, end=move.value?.end ?? (tl.value.durationFrames-1)
+    const audition=sequence.audition.value
+    const start=audition?.startFrame ?? move.value?.start ?? 0
+    const end=audition ? audition.endFrame-1 : move.value?.end ?? (tl.value.durationFrames-1)
     if (frame.value>=end || frame.value<start) frame.value=start
     const at=performance.now(), base=frame.value
     playing.value=true
@@ -83,7 +95,7 @@ export function useDirector(bridge, close) {
     playRequest=requestAnimationFrame(tick)
   }
   function show(name) {
-    if (busy.value || move.value) return
+    if (busy.value || move.value || keyDrag.value) return
     error.value=''; stop(); priorFocus=document.activeElement
     if(name==='export') exportOptions.value.source=source.value
     popup.value=name
@@ -96,6 +108,7 @@ export function useDirector(bridge, close) {
     if(priorFocus?.isConnected) priorFocus.focus({preventScroll:true})
   }
   function requestClose() {
+    if(keyDrag.value) return sequence.cancel()
     if (busy.value) return
     if (path.value) return finishPath(false)
     if (move.value) return finishMove(false)
@@ -110,27 +123,39 @@ export function useDirector(bridge, close) {
     try { await bridge.discard(); close() } catch(e) { showError(e) } finally {busy.value=''}
   }
   async function save(exit=false,asset=null) {
-    if (busy.value || move.value) return
+    if (busy.value || move.value || keyDrag.value) return
     stop(); busy.value='正在保存'; error.value=''
     try {
-      await bridge.save(doc.value,asset)
+      const warning=await bridge.save(doc.value,asset)
       original.value=JSON.stringify(doc.value); lastDraft=''
       if (exit) close()
+      else if(warning) showError(warning)
       else notify(asset ? '镜头已添加到画布' : '导演台已保存')
     } catch(e) { showError(e) } finally { busy.value='' }
   }
+  function applyHistory(previous) {
+    if(!previous || busy.value || pendingMedia.value) return showError('请先保存未入库的镜头。')
+    if(!edit(()=>{doc.value=copy(previous)})) return
+    selected.value='';frame.value=0;source.value='camera';view.value='free';inspect.value='对象'
+    sequence.selection.value=null
+    dismiss();notify('历史版本已恢复到编辑区，可撤销。')
+  }
   async function recover(accept) {
-    if (accept) edit(()=>{doc.value=copy(restored.value)})
-    else await bridge.discard()
-    restored.value=null; popup.value=''; dismiss()
+    try {
+      if (accept) edit(()=>{doc.value=copy(restored.value)})
+      else await bridge.discard()
+      restored.value=null; popup.value=''; dismiss()
+    } catch(err) {showError(err)}
   }
   function switchMode(sync) {
-    if(!edit(()=>bridgeScene(doc.value,sync,frame.value,source.value))) return
+    if(!edit(()=>sync==='empty' ? startEmptyPerformance(doc.value) : bridgeScene(doc.value,sync,frame.value,source.value))) return
+    sequence.selection.value=null
     frame.value=0; selected.value=''; inspect.value='对象'; view.value='free'; source.value='camera'; tab.value='角色'
     dismiss()
   }
   function pick(id) {
     if (locked.value) return
+    sequence.selection.value=null
     selected.value=id; inspect.value='对象'
     if (item.value?.type==='camera') {
       source.value='camera'
@@ -140,7 +165,7 @@ export function useDirector(bridge, close) {
   function setCamera(id) { if(id==='cuts') source.value='cuts'; else pick(id) }
   function add(asset) {
     const obj=createObject(asset,scene.value.objects.length)
-    if(obj.type==='local-model') {
+    if(obj.modelId) {
       const dir=obj.position.x<0?-1:1
       const occupied=scene.value.objects.filter(o=>o.visible).map(o=>evaluateObject(scene.value,o,frame.value))
       for(let pass=0;pass<occupied.length;pass++) {
@@ -154,7 +179,7 @@ export function useDirector(bridge, close) {
     if(edit(()=>scene.value.objects.push(obj))) { pick(obj.id); tool.value='translate'; view.value='free' }
   }
   const modelState=ref({})
-  const requiredModels=computed(()=>[...new Set(scene.value.objects.filter(o=>o.type==='local-model').map(o=>o.modelId))])
+  const requiredModels=computed(()=>[...new Set([...requiredAssets(scene.value),...(doc.value.motions || []).map(m=>m.id)])])
   async function restoreModels() {
     if(!runtime || disposed) return
     for(const id of requiredModels.value) {
@@ -167,18 +192,19 @@ export function useDirector(bridge, close) {
     }
   }
   watch([ready,requiredModels],restoreModels)
-  async function importModel(e,original=null) {
-    const file=e.target.files[0];e.target.value=''
-    if(!file || !runtime || locked.value) return
-    busy.value='正在导入模型';error.value=''
+  const sequence=useSequence({tl,scene,frame,selected,source,inspect,keyDrag,busy,move,movePlan,popup,stop,edit,notify,showError,dialog})
+  const catalog=useLibrary({doc,item,scene,frame,locked,busy,modelState,library:()=>disposed?null:runtime?.library,refresh:update,show,dismiss,add,edit,notify,showError})
+  const importModel=(event,original)=>catalog.loadFile(event,'model',original)
+  function cutThumb(index) {
+    if(!runtime || locked.value || !tl.value) return ''
+    const cut=tl.value.cameraCutTrack[index]
+    if(!cut) return ''
+    const thumb=document.createElement('canvas')
+    Object.assign(thumb,outputSize(scene.value.aspectRatio,96))
     try {
-      const asset=await runtime.library.load(file,original?.modelId)
-      if(disposed) return
-      modelState.value[asset.modelId]='ready';busy.value=''
-      if(original) { update();notify('已重新关联本机模型') }
-      else { add(asset); notify('模型已添加到场景') }
-    } catch(err) { showError(err) }
-    finally {busy.value=''}
+      if(!runtime.cutPreview(scene.value,cut.startFrame,thumb)) return ''
+      return thumb.toDataURL('image/jpeg',.8)
+    } catch { return '' }
   }
   function addCamera(label) {
     const subject = item.value && item.value.type!=='camera' ? evaluated.value : scene.value.objects.find(o=>o.visible)
@@ -206,15 +232,14 @@ export function useDirector(bridge, close) {
       selected.value=''
     })
   }
+  let copiedSubject=null
+  function pasteSubjectHere(obj=copiedSubject) {
+    if(!obj || locked.value) return
+    let id
+    if(edit(()=>{id=pasteSubject(scene.value,obj)})) pick(id)
+  }
   function duplicate() {
-    if(!evaluated.value) return
-    const obj=copy(evaluated.value); obj.id=uid(); obj.name+=' 副本'; obj.locked=false
-    const cam=obj.type==='camera'
-    if (!cam) obj.position.x+=.8
-    if(edit(()=>{
-      if(cam) {scene.value.cameras.push(obj); scene.value.cameraId=obj.id}
-      else scene.value.objects.push(obj)
-    })) pick(obj.id)
+    if(item.value) pasteSubjectHere(copySubject(scene.value,item.value,frame.value))
   }
   function change(field,value) {
     if (!item.value || item.value.locked) return
@@ -227,7 +252,7 @@ export function useDirector(bridge, close) {
     e.target.value=n; change(field,{...obj[field],[axis]:n})
   }
   function key(field) {
-    if (item.value?.locked) return
+    if (item.value?.locked || (field==='rotation' && facing.value)) return
     edit(()=>writeKey(tl.value,evaluated.value,field,frame.value,interpolation.value,hasKey(tl.value,item.value.id,field,frame.value)))
   }
   function setLook(look) { edit(()=>Object.assign(scene.value.environment,copy(look))) }
@@ -235,33 +260,14 @@ export function useDirector(bridge, close) {
   function pose(name) { change('pose',copy(poses[name])) }
   function setDuration(value) {
     edit(()=>{
-      const t=tl.value
-      t.durationFrames=Math.max(durationLimit(t),Math.round(clamp(value,1,15)*t.fps))
-      if(t.cameraCutTrack.length) t.cameraCutTrack.at(-1).endFrame=t.durationFrames
+      const t=tl.value, tail=t.cameraCutTrack.at(-1), extend=tail?.endFrame===t.durationFrames
+      t.durationFrames=Math.max(durationLimit(t),Math.round(clamp(value,1,20)*t.fps))
+      if(tail) tail.endFrame=extend?t.durationFrames:Math.min(tail.endFrame,t.durationFrames)
       frame.value=Math.min(frame.value,t.durationFrames-1)
       if(t.durationFrames/t.fps>Number(value)) notify('已为现有镜头和关键帧保留时长')
     })
   }
-  function addAction() {
-    if(item.value?.type!=='actor' || item.value.locked) return
-    edit(()=>{
-      const {name,seconds,speed}=clip.value
-      if (frame.value/tl.value.fps+seconds>15) throw Error('请将动作安排在前 15 秒内。')
-      addClip(tl.value,item.value,name,frame.value,clamp(seconds,.25,15),clamp(speed,.25,4))
-      if(tl.value.cameraCutTrack.length) tl.value.cameraCutTrack.at(-1).endFrame=tl.value.durationFrames
-    })
-  }
-  function cut() {
-    if(edit(()=>cutAt(tl.value,scene.value.cameraId,frame.value))) source.value='cuts'
-  }
-  function deleteCut(c) {
-    edit(()=>{
-      const cuts=tl.value.cameraCutTrack, i=cuts.indexOf(c)
-      if(i>0) cuts[i-1].endFrame=c.endFrame
-      cuts.splice(i,1)
-      if(!cuts.length) source.value='camera'
-    })
-  }
+  function cut() { sequence.addCut(scene.value.cameraId) }
   let pendingIndex=-1, previousView
   function beginPath(mode) {
     if(!runtime || locked.value || !tl.value) return
@@ -316,6 +322,7 @@ export function useDirector(bridge, close) {
     if(!apply) return
     edit(()=>{
       scene.value.timeline=plan.timeline
+      if(plan.facing) scene.value.objects.find(o=>o.id===plan.facing.id).pathFacingEnabled=plan.facing.enabled
       if(plan.camera) {
         scene.value.cameras.push(plan.camera); scene.value.cameraId=plan.camera.id
         selected.value=plan.camera.id; inspect.value='对象'
@@ -336,10 +343,27 @@ export function useDirector(bridge, close) {
       error.value=''; play()
     } catch(e) {showError(e)}
   }
+  function previewClip(timeline,c) {
+    if(locked.value || !timeline || !timeline.clips.some(clip=>clip.id===c.id)) return
+    error.value='';info.value='';movePlan.value={timeline}
+    move.value={clipId:c.id,returnFrame:frame.value,returnView:view.value,returnId:selected.value,
+      returnInspect:inspect.value,returnSelection:sequence.selection.value}
+    sequence.selectClip(c)
+    play()
+  }
   function finishMove(apply) {
-    stop(); const t=movePlan.value.timeline
-    frame.value=move.value.start; move.value=null; movePlan.value=null; view.value='free'
-    if (apply) edit(()=>{scene.value.timeline=t})
+    if(!movePlan.value || keyDrag.value || busy.value) return
+    stop()
+    const t=movePlan.value.timeline, plan=move.value, pending=sequence.audition.value
+    if(apply && plan.clipId && !pending) return showError('预览片段已变更，请取消后重新预览。')
+    frame.value=apply ? pending?.startFrame ?? plan.start : plan.returnFrame ?? plan.start
+    move.value=null; movePlan.value=null; view.value=plan.returnView || 'free'
+    if(plan.clipId) {
+      error.value='';info.value=''
+      selected.value=plan.returnId;inspect.value=plan.returnInspect
+      sequence.selection.value=plan.returnSelection
+    }
+    if(apply && edit(()=>{scene.value.timeline=t}) && pending) sequence.selectClip(pending)
   }
   async function uploadBackground(e) {
     const file=e.target.files[0]; e.target.value=''
@@ -352,7 +376,7 @@ export function useDirector(bridge, close) {
     } catch(e) { showError(e) } finally {busy.value=''}
   }
   async function makeMedia(video=false, retry=false) {
-    if (!ready.value || busy.value || move.value) return
+    if (!ready.value || busy.value || move.value || keyDrag.value) return
     stop(); error.value=''; progress.value=0
     busy.value=video?'正在编码':'正在拍摄'
     try {
@@ -380,9 +404,11 @@ export function useDirector(bridge, close) {
     e.stopPropagation()
     if (e.isComposing || busy.value || popup.value) return
     const k=e.key.toLowerCase(), mod=e.ctrlKey||e.metaKey
+    if(keyDrag.value){e.preventDefault();if(k==='escape')sequence.cancel();return}
     if (mod && k==='s') {
       e.preventDefault()
       if (e.target.matches('input,textarea')) e.target.blur()
+      if (move.value?.clipId) return notify('请先确认加入动作，再保存导演台。')
       save(); return
     }
     if (e.target.closest('input,textarea,select,[contenteditable]')) return
@@ -393,6 +419,12 @@ export function useDirector(bridge, close) {
       return
     }
     if (mod && (k==='z'||k==='y')) {e.preventDefault(); undo(e.shiftKey||k==='y'); return}
+    if (e.target.closest('.ds-timeline') && (k==='delete'||k==='backspace'|| (mod&&['c','v','d'].includes(k)))) return
+    if (mod && k==='c' && item.value && !locked.value) {
+      e.preventDefault();copiedSubject=copySubject(scene.value,item.value,frame.value)
+      notify('已复制当前帧的对象，可在另一个预演场景粘贴。');return
+    }
+    if (mod && k==='v' && copiedSubject) {e.preventDefault();pasteSubjectHere();return}
     if (mod && k==='d') {e.preventDefault(); duplicate();return}
     if (mod || k==='escape') return
     if(k===' ' && tl.value && !e.target.closest('button')) {e.preventDefault(); play(); return}
@@ -402,15 +434,16 @@ export function useDirector(bridge, close) {
     }
     if(locked.value) return
     if(['delete','backspace'].includes(k)) {e.preventDefault();remove()}
+    if(k==='2' && facing.value) return notify('先关闭沿路径自动转向，再手动旋转。')
     if(/^[0-3]$/.test(k)) tool.value=['select','translate','rotate','scale'][Number(k)]
     if(k==='g' && item.value && item.value.type!=='camera') change('position',{...evaluated.value.position,y:0})
-    if(/^[wasdqejlik+=-]$/.test(k) && view.value==='free') runtime?.move(k,e.shiftKey)
+    if(/^[wasdqejlik+=-]$/.test(k) && view.value!=='shot') runtime?.move(k,e.shiftKey)
   }
   function focus(id) {view.value='free';runtime?.focus(id)}
   function resetView() {view.value='free';runtime?.resetView()}
   function applyView() {
     if(item.value?.type!=='camera' || item.value.locked) return
-    const pose=runtime.view()
+    const pose = runtime.view()
     edit(()=>{ for(const [k,v] of Object.entries(pose)) changeValue(scene.value,item.value,k,v,frame.value,interpolation.value) })
   }
   async function drawThumbs(assets) {
@@ -425,13 +458,18 @@ export function useDirector(bridge, close) {
       runtime=createRuntime(canvas.value,monitor.value,{pick,error:showError,point:addPoint,transform:(id,field,value)=>{if(id===selected.value)change(field,value)}})
       ready.value=true; update()
     } catch(e) { showError('3D 视口启动失败，请检查 WebGL 2 支持。'+e.message) }
-    const draft=await bridge.restore().catch(()=>null)
-    if(!disposed && draft && JSON.stringify(draft)!==original.value && !changed.value) {restored.value=draft; show('restore')}
+    busy.value='正在检查草稿'
+    const draft=await bridge.restore().catch(err=>{showError(err);return null})
+    busy.value=''
+    if(disposed) return
+    if(ready.value) await drawThumbs(tab.value==='角色'?actors:shapes)
+    if(draft && JSON.stringify(draft)!==original.value && !changed.value) {restored.value=draft; show('restore')}
   })
-  onBeforeUnmount(()=>{disposed=true; abort?.abort();stop();clearTimeout(infoTimer); runtime?.dispose();panel.value?.close();dialog.value?.close()})
-  return {modelState,importModel,path,beginPath,addPoint,previewPath,resumePath,finishPath,overhead,
+  onBeforeUnmount(()=>{disposed=true; abort?.abort();stop();keyDrag.value=null;clearTimeout(infoTimer); runtime?.dispose();panel.value?.close();dialog.value?.close()})
+  return {listHistory:bridge.listHistory,readHistory:bridge.readHistory,applyHistory,
+    modelState,importModel,path,keyDrag,sequence,catalog,cutThumb,showError,notify,beginPath,addPoint,previewPath,resumePath,finishPath,overhead,
     doc,scene,preview,tl,frame,selected,playing,view,tool,source,dialog,canvas,monitor,panel,popup,info,error,busy,ready,tab,inspect,filter,thumbs,speed,interpolation,
-    past,future,move,movePlan,progress,exportOptions,pendingMedia,clip,changed,dynamic,entries,item,evaluated,camera,currentShot,duration,media,locked,shotSize,
+    past,future,move,movePlan,progress,exportOptions,pendingMedia,clip,changed,dynamic,entries,item,evaluated,facing,camera,currentShot,duration,media,locked,shotSize,
     edit,undo,seek,play,show,dismiss,requestClose,discard,save,recover,switchMode,pick,setCamera,add,addCamera,remove,duplicate,change,setAxis,key,setLook,env,pose,
-    setDuration,addAction,cut,deleteCut,previewMove,finishMove,uploadBackground,makeMedia,cancelExport:()=>abort?.abort(),handleKey,focus,resetView,applyView,drawThumbs}
+    setDuration,cut,previewClip,previewMove,finishMove,uploadBackground,makeMedia,cancelExport:()=>abort?.abort(),handleKey,focus,resetView,applyView,drawThumbs}
 }
