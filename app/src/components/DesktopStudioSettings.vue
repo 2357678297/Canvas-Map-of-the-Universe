@@ -195,7 +195,7 @@ watch(() => platform.value?.connected, connected => {
 const routeOptions = computed(() => {
   const names = new Map(connectionState.value.channels.map(row => [row.id, row.name]))
   const local = connectionState.value.connections.flatMap(group => group.models.filter(model => model.capabilities.includes(feature.value)).map(model => ({
-    source: 'custom', modelId: model.id, label: [model.label || model.model, names.get(group.channelId), group.name].filter(Boolean).join(' · '),
+    source: 'custom', modelId: model.id, name:model.label || model.model, channel:[...new Set([names.get(group.channelId),group.name].filter(Boolean))].join(' · '), label: [model.label || model.model, names.get(group.channelId), group.name].filter(Boolean).join(' · '),
   })))
   const cloud = platformModels.value
     .filter(model => model.source === 'platform' && model.desktopFeatures?.includes(feature.value))
@@ -203,10 +203,18 @@ const routeOptions = computed(() => {
   return [...local, ...cloud]
 })
 const rowKey = row => `${row.source}:${row.modelId}`
-const defaultModelOptions = computed(() => [
-  { value: '', label: '使用第一个候选' },
-  ...routeOptions.value.filter(row => selected.value.includes(rowKey(row))).map(row => ({ value: rowKey(row), label: row.label })),
-])
+const fallbackId = ref('')
+const canFallback = computed(()=>['agent','vision'].includes(feature.value))
+const activeRouteRows = computed(()=>routeOptions.value.filter(row=>selected.value.includes(rowKey(row))))
+const primaryKey = computed(()=>activeRouteRows.value.find(row=>rowKey(row)===defaultId.value) ? defaultId.value : (activeRouteRows.value[0] ? rowKey(activeRouteRows.value[0]) : ''))
+function reconcileRoute() {
+  defaultId.value = primaryKey.value
+  if (!canFallback.value || !primaryKey.value.startsWith('custom:') || fallbackId.value===primaryKey.value || !activeRouteRows.value.some(row=>rowKey(row)===fallbackId.value)) fallbackId.value=''
+}
+function toggleCandidate(key) {
+  selected.value=selected.value.includes(key)?selected.value.filter(id=>id!==key):[...selected.value,key]
+  reconcileRoute()
+}
 
 async function guarded(operation) {
   if (busy.value) return
@@ -236,16 +244,21 @@ function refreshModels() {
 }
 
 function restoreRoute() {
+  notice.value = ''
   const data = connectionState.value.routes[feature.value]
   selected.value = (data ? data.candidates : routeOptions.value).map(rowKey)
   defaultId.value = data?.default ? rowKey(data.default) : ''
+  fallbackId.value = data?.fallback ? rowKey(data.fallback) : ''
+  reconcileRoute()
 }
 
 function saveRoute() {
   return guarded(async () => {
     const candidates = routeOptions.value.filter(row => selected.value.includes(rowKey(row)))
     const chosen = candidates.find(row => rowKey(row) === defaultId.value) || candidates[0] || null
+    const backup=candidates.find(row=>rowKey(row)===fallbackId.value)
     await studioRequest('routes/' + feature.value, 'PUT', {
+      fallback: backup ? {source:backup.source, modelId:backup.modelId} : null,
       candidates: candidates.map(({ source, modelId }) => ({ source, modelId })),
       default: chosen && { source: chosen.source, modelId: chosen.modelId },
     })
@@ -551,20 +564,23 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
                   </label>
                 </div>
               </fieldset>
-              <fieldset class="studio-fieldset studio-checklist">
-                <legend>候选模型</legend>
-                <label v-for="row in routeOptions" :key="rowKey(row)"><input v-model="selected" type="checkbox" :value="rowKey(row)" />{{ row.label }}</label>
+              <section class="route-models" aria-label="候选模型">
+                <header class="route-tools"><strong>候选模型 · {{ activeRouteRows.length }} / {{ routeOptions.length }}</strong>
+                  <button v-if="canFallback && fallbackId" type="button" @click="fallbackId=''">取消回退</button>
+                </header>
+                <p v-if="canFallback">默认模型不存在时，用备用模型重试一次。跨渠道回退会发送本次对话和附件。</p>
                 <p v-if="!routeOptions.length">请先在「渠道」中添加支持此功能的模型。</p>
-              </fieldset>
-              <fieldset class="studio-fieldset">
-                <legend>默认模型</legend>
-                <div class="studio-pill-grid">
-                  <label v-for="opt in defaultModelOptions" :key="opt.value || 'auto'" class="studio-pill" :class="{ on: defaultId === opt.value }">
-                    <input v-model="defaultId" type="radio" :value="opt.value" /><span>{{ opt.label }}</span>
+                <div v-for="row in routeOptions" :key="rowKey(row)" class="route-row">
+                  <label><input type="checkbox" :checked="selected.includes(rowKey(row))" @change="toggleCandidate(rowKey(row))" />
+                    <span>{{ row.name || row.label }}<small v-if="row.channel">{{ row.channel }}</small></span>
                   </label>
+                  <label><input type="radio" name="route-default" :aria-label="row.label+' 设为默认'" :checked="primaryKey===rowKey(row)" :disabled="!selected.includes(rowKey(row))" @change="defaultId=rowKey(row); reconcileRoute()" />默认</label>
+                  <label v-if="canFallback"><input type="radio" name="route-backup" :aria-label="row.label+' 设为备用'" :checked="fallbackId===rowKey(row)" :disabled="!selected.includes(rowKey(row)) || primaryKey===rowKey(row) || row.source!=='custom' || !primaryKey.startsWith('custom:')" @change="fallbackId=rowKey(row)" />备用</label>
                 </div>
-              </fieldset>
-              <button class="studio-primary" type="submit" :disabled="busy || !routeOptions.length">保存路由</button>
+              </section>
+              <div class="route-tools"><button type="button" :disabled="busy || !routeOptions.length" @click="defaultId=''; reconcileRoute()">恢复首个候选</button>
+                <button class="studio-primary" type="submit" :disabled="busy || !routeOptions.length">保存路由</button>
+              </div>
             </form>
           </template>
           <template v-else-if="section === 'plugins'">
@@ -898,6 +914,18 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
 .studio-pill.on { border-color:var(--accent); background:var(--active); color:var(--active-ink); }
 .studio-pill input { position:absolute; width:1px; height:1px; opacity:0; }
 .studio-pill:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; }
+.route-models { min-width:0; padding:0 12px; }
+.route-models > p { margin:4px 0 12px; }
+.route-tools { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; min-height:36px; }
+.route-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; border-top:1px solid var(--line-soft); gap:18px; padding:4px 0; }
+.route-row label { display:flex; align-items:center; min-height:44px; gap:9px; min-width:0; cursor:pointer; font-size:13px; }
+.route-row label:has(:disabled) { color:var(--muted); cursor:default; }
+.route-row label:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; }
+.route-row input[type=radio] { width:16px;height:16px;accent-color:var(--accent); margin:0; }
+.route-row span { overflow-wrap:anywhere; font-weight:550; }
+.route-row small { display:block;color:var(--muted);font-weight:400;font-size:12px;margin-top:2px; }
+.studio-settings-body form[aria-label="功能路由"] .studio-pill-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+@media (max-width:760px){.route-row {grid-template-columns:auto 1fr;gap:0 20px}.route-row label:first-child{grid-column:1/-1}.studio-settings-body form[aria-label="功能路由"] .studio-pill-grid {grid-template-columns:repeat(2,minmax(0,1fr))}}
 .studio-checklist { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:10px 18px; }
 .studio-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .studio-checklist label { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start; gap:8px; min-width:0; overflow-wrap:anywhere; line-height:1.45; cursor:pointer; }

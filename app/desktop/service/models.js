@@ -76,7 +76,7 @@ function normalizedConnection(value, previous, id, channel = null, callScriptFor
     const modelId = text(row.id || randomUUID(), 128);
     if (!safeId(modelId) || ids.has(modelId)) throw invalid('模型标识重复或无效');
     ids.add(modelId);
-    return { id: modelId, model, label: text(row.label || model, 120), adapter, capabilities, tools: capabilities.includes('agent') && row.tools === true, ...(callScriptId === undefined ? {} : { callScriptId }) };
+    return { id: modelId, model, label: text(row.label || model, 120), adapter, capabilities, ...(adapter==='gemini-image'?{maskCapabilityVersion:1}:{}), tools: capabilities.includes('agent') && row.tools === true, ...(callScriptId === undefined ? {} : { callScriptId }) };
   });
   return { id, name: text(value.name || previous?.name || new URL(baseUrl).hostname, 100), protocol, baseUrl, ...(channel ? { channelId: channel.id } : {}), models, ...providerMeta(value, previous) };
 }
@@ -146,7 +146,13 @@ function platformSupports(model, feature, routes) {
 
 export function createModelService({ store, credentials, getPlatformCatalog }) {
   const scriptLibrary = createCallScriptLibrary(store);
-  const all = () => store.list('connection');
+  // Only extend the former full native preset. Explicit subsets and later opt-outs stay intact.
+  const withMask = row => row && ({ ...row, models: row.models.map(model => {
+    if (model.adapter !== 'gemini-image' || model.maskCapabilityVersion || model.callScriptId || model.capabilities.length !== 3 ||
+        !['text-to-image','image-to-image','image-compose'].every(feature=>model.capabilities.includes(feature))) return model;
+    return { ...model, maskCapabilityVersion:1, capabilities:[...ADAPTERS['gemini-image'].capabilities] };
+  }) });
+  const all = () => store.list('connection').map(withMask);
   const channelOf = connection => connection.channelId || legacyChannelId(connection.baseUrl);
   function channels() {
     const entries = new Map(store.list('channel').map(row => [row.id, row]));
@@ -172,7 +178,7 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
     changes = result.catch(() => {});
     return result;
   }
-  const get = id => store.read('connection', id);
+  const get = id => withMask(store.read('connection', id));
   const getChannel = id => store.read('channel', id) || channels().find(row => row.id === id);
   const members = id => all().filter(row => channelOf(row) === id);
 
@@ -259,7 +265,9 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
       const candidates = row.candidates.filter(item => item.source !== 'custom' || models.get(item.modelId)?.capabilities.includes(row.feature));
       if (candidates.length === row.candidates.length) continue;
       const selected = candidates.find(item => item.source === row.default?.source && item.modelId === row.default?.modelId) || candidates[0] || null;
-      store.write('route', row.feature, { ...row, candidates, default: selected });
+      const next = { ...row, candidates, default: selected };
+      if (row.fallback && (!candidates.some(c=>c.source==='custom' && c.modelId===row.fallback.modelId) || selected?.modelId!==row.default?.modelId)) delete next.fallback;
+      store.write('route', row.feature, next);
     }
   }
   async function remove(id) {
@@ -289,6 +297,7 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
       return { format: 'walangx-studio-channels', version: 1, channels: snapshot, ...(callScripts.length ? { callScripts } : {}), routes: Object.fromEntries(store.list('route').map(row => [row.feature, {
         candidates: row.candidates.filter(item => item.source === 'custom'),
         default: row.default?.source === 'custom' ? row.default : null,
+        ...(row.fallback?.source === 'custom' ? {fallback: row.fallback} : {}),
       }])) };
     });
   }
@@ -351,8 +360,11 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
           if (!Array.isArray(saved?.candidates) || saved.candidates.length > 32) continue;
           const modelIds = new Set(saved.candidates.filter(item => item?.source === 'custom').map(item => mapping.get(item.modelId)));
           const candidates = [...modelIds].filter(id => imported.get(id)?.capabilities.includes(feature)).map(modelId => ({ source: 'custom', modelId }));
+          const primary = candidates.find(item => item.modelId === mapping.get(saved.default?.modelId));
+          const backup = candidates.find(item => item.modelId === mapping.get(saved.fallback?.modelId));
           if (candidates.length) store.write('route', feature, {
-            feature, candidates, default: candidates.find(item => item.modelId === mapping.get(saved.default?.modelId)) || candidates[0],
+            feature, candidates, default: primary || candidates[0],
+            ...(primary && backup && primary !== backup && ['agent','vision'].includes(feature) ? {fallback:backup} : {}),
           });
         }
       });
@@ -372,7 +384,9 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
     }
     const selected = body.default ? candidates.find(item => item.source === body.default.source && item.modelId === String(body.default.modelId || '').replace(/^desktop:/, '')) : candidates[0];
     if (body.default && !selected) throw invalid('默认模型必须来自候选列表');
-    return store.write('route', feature, { feature, candidates, default: selected || null });
+    const backup = candidates.find(item => item.source === 'custom' && item.modelId === body.fallback?.modelId);
+    if (body.fallback && (!['agent','vision'].includes(feature) || selected?.source !== 'custom' || body.fallback.source !== 'custom' || !backup || backup === selected)) throw invalid('备用模型必须是另一项已启用的自有候选模型');
+    return store.write('route', feature, { feature, candidates, default: selected || null, ...(body.fallback ? {fallback:backup} : {}) });
   }
   async function eligible(feature) {
     const local = modelRows().filter(({ model }) => model.capabilities.includes(feature)).map(({ model }) => ({ source: 'custom', modelId: model.id }));
@@ -416,6 +430,12 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
     if (!match) throw invalid('自有模型已移除');
     return bindCallScript({ ...option, ...match });
   }
+  async function fallbackFor(feature, primary) {
+    const saved = route(feature);
+    if (!['agent','vision'].includes(feature) || primary.source !== 'custom' || saved?.default?.source !== 'custom' || saved.default.modelId !== primary.modelId || saved.fallback?.source !== 'custom' || saved.fallback.modelId === primary.modelId) return null;
+    if (!saved.candidates.some(c=>c.source==='custom' && c.modelId===saved.fallback.modelId)) return null;
+    return select(feature, optionId(saved.fallback));
+  }
   async function catalog() {
     const cloud = await getPlatformCatalog();
     const custom = modelRows().filter(({ model }) => ADAPTERS[model.adapter]?.kind !== 'audio')
@@ -444,5 +464,5 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
     remove: id => change(() => scriptLibrary.remove(id)),
     import: document => change(() => scriptLibrary.importDocument(document)),
   };
-  return { settings, get, save, remove, saveChannel, removeChannel, exportChannels, importChannels, callScripts, saveRoute, select, savedModel, catalog, functionRoutes, normalizedConnection, clearUnusedCredentials: () => change(clearUnusedCredentials) };
+  return { settings, get, save, remove, saveChannel, removeChannel, exportChannels, importChannels, callScripts, saveRoute, select, fallbackFor, savedModel, catalog, functionRoutes, normalizedConnection, clearUnusedCredentials: () => change(clearUnusedCredentials) };
 }

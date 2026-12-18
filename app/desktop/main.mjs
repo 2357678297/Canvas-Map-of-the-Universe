@@ -539,11 +539,12 @@ function registerIpc() {
   }, WORKBENCH_URL)
   register('open-update-page', async rawUrl => {
     let url
+    if (rawUrl === 'release' && updateCache.value?.version) rawUrl = 'https://github.com/' + UPDATE_REPOSITORY + '/releases/tag/v' + updateCache.value.version
     try { url = new URL(rawUrl) } catch { return { ok: false, error: '更新地址无效。' } }
     // Only the exact first-party download endpoint or an official release page.
     const githubPage = url.protocol === 'https:' && url.hostname === 'github.com' && !url.port && !url.username && !url.password
       && url.pathname.startsWith(`/${UPDATE_REPOSITORY}/releases/`)
-    if (url.href !== manualDownload && !githubPage) {
+    if (url.href !== manualDownload && url.href !== 'https://walangx.cn/downloads/studio/SHA256SUMS.txt' && !githubPage) {
       return { ok: false, error: '该链接无法由工作台打开。' }
     }
     await shell.openExternal(url.href)

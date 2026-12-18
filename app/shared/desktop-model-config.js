@@ -24,7 +24,7 @@ export const desktopAdapters = {
   'agnes-chat': { label: 'Agnes 协议文本', kind: 'text', protocol: 'openai', capabilities: ['agent', 'vision'] },
   'openai-images': { label: 'Images 协议生图', kind: 'image', protocol: 'openai', capabilities: ['text-to-image', 'image-to-image', 'masked-edit', 'image-compose'] },
   'openai-chat': { label: 'Chat Completions 生图', kind: 'image', protocol: 'openai', capabilities: ['text-to-image', 'image-to-image', 'image-compose'] },
-  'gemini-image': { label: 'Gemini 协议生图', kind: 'image', protocol: 'gemini', capabilities: ['text-to-image', 'image-to-image', 'image-compose'] },
+  'gemini-image': { label: 'Gemini 协议生图', kind: 'image', protocol: 'gemini', capabilities: ['text-to-image', 'image-to-image', 'masked-edit', 'image-compose'] },
   'openai-responses-image': { label: 'Responses 协议生图', kind: 'image', protocol: 'openai', capabilities: ['text-to-image', 'image-to-image', 'image-compose'] },
   'agnes-image': { label: 'Agnes 协议生图', kind: 'image', protocol: 'openai', capabilities: ['text-to-image', 'image-to-image', 'image-compose'] },
   'grok-image': { label: 'Grok 协议生图', kind: 'image', protocol: 'openai', capabilities: ['text-to-image', 'image-to-image', 'image-compose'] },

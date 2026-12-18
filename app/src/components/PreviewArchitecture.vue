@@ -8837,12 +8837,13 @@ function postponeUpdate() {
   if (!window.confirm(`本次先继续使用 v${desktopVersion.value}？下次打开工作台会再次提醒更新到 v${updateNotice.value.latest}。`)) return
   snoozeUpdate()
 }
-async function goToUpdate() {
-  const url = updateNotice.value?.url
+async function goToUpdate(action) {
+  const url = ({ mirror: 'https://walangx.cn/downloads/studio/windows-x64', checksum: 'https://walangx.cn/downloads/studio/SHA256SUMS.txt', release: 'release' })[action] || updateNotice.value?.url
   if (!url) return
   try {
     const result = await window.walangxDesktop.openUpdatePage(url)
     if (result && result.ok === false) throw new Error(result.error || '无法打开更新页面')
+    if (action === 'checksum') return
   } catch (error) {
     window.$toast?.(error?.message || '无法打开更新页面', 'error', 4000)
   }

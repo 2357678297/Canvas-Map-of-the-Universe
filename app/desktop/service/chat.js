@@ -104,7 +104,8 @@ export function registerChat(app, { store, models, upstream, platform, tasks }) 
         emit('[DONE]');
         return res.end();
       }
-      const selection = await models.select(messages.some(row => row.images?.length) ? 'vision' : 'agent', body.modelId);
+      const feature = messages.some(row => row.images?.length) ? 'vision' : 'agent';
+      let selection = await models.select(feature, body.modelId);
       const selectedLabel = selection.model?.label || selection.modelId;
       const request = store.once('agent', requestId, requestId, () => store.write('agent', requestId, { id: requestId }));
       if (!request.created) throw desktopError('此对话已提交', 'IDEMPOTENT_REQUEST_REUSED', 409);
@@ -150,7 +151,22 @@ export function registerChat(app, { store, models, upstream, platform, tasks }) 
       stage('textModel', 'completed', selectedLabel);
       tasks.queueUsage(`agent-${requestId}`);
       if(wantsWorkflow) stage('plan','running','分析目标和交付数量');
-      const result = await upstream.agent(selection, clean, { signal, onEvent: body.stream === false || wantsWorkflow ? () => {} : emit, tools: selection.model.tools && !wantsWorkflow ? toolDefinitions : [] });
+      let started = false;
+      const ask = () => upstream.agent(selection, clean, { signal, onEvent: event => {
+        started = true;
+        if (body.stream !== false && !wantsWorkflow) emit(event);
+      }, tools: selection.model.tools && !wantsWorkflow ? toolDefinitions : [] });
+      let result;
+      try { result = await ask(); }
+      catch (err) {
+        if (started || signal.aborted || !/^CUSTOM_API_UPSTREAM_(400|404)$/.test(err.code) || !/model_not_found|model.{0,100}(does not exist|not found)|模型不存在/i.test(err.message)) throw err;
+        const backup = await models.fallbackFor(feature, selection).catch(()=>null);
+        if (!backup || signal.aborted) throw err;
+        selection = backup;
+        stage('textModel','running','默认模型不可用，正在使用备用模型 '+(backup.model.label || backup.modelId));
+        result = await ask();
+        stage('textModel','completed','已回退到 '+(backup.model.label || backup.modelId));
+      }
       if(wantsWorkflow) return finishPlan(result.content);
       const pending = [];
       if (selection.model.tools) for (const call of result.toolCalls.slice(0, 4)) {

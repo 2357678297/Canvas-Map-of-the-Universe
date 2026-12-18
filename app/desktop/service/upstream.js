@@ -226,8 +226,19 @@ export function createUpstream({ assets, credentials, store, referenceHost }) {
     return platformImage(await readMedia(input, signal));
   }
 
+  async function editMask(task,source) {
+    let mask = task.mask;
+    if (!mask && task.selectionInput) {
+      const structured = normalizeEditSelection(task.selectionInput.contract || task.selectionInput.contractVersion ? task.selectionInput : { contract: EDIT_SELECTION_CONTRACT, selectionMode: 'local', annotations: Array.isArray(task.selectionInput) ? task.selectionInput : [task.selectionInput] });
+      const derived = await buildEditSelectionMaskForSource(structured, source);
+      mask = derived.mask;
+    }
+    return normalizeEditMask(mask, source, { preserveSoftEdges: true });
+  }
+
   async function generateMedia(task, signal, send, timeout) {
-    const { selection, parameters, kind, prompt, feature } = task;
+    const { selection, parameters, kind, feature } = task;
+    let prompt = task.prompt;
     const extraVideo = kind === 'video' && isExtraVideoAdapter(selection.model.adapter);
     const refs = kind === 'video' ? videoReferences(task) : null;
     const legacyInputs = refs ? [refs.firstFrame, ...refs.images].filter(Boolean) : task.references;
@@ -249,6 +260,13 @@ export function createUpstream({ assets, credentials, store, referenceHost }) {
       }
       imageUrls = hosted ? hosted.map(link => link.url) : rows.map(dataUri);
     } else if (!extraVideo) imageUrls = await inputImages(legacyInputs, signal);
+    if (kind === 'image' && feature === 'masked-edit' && selection.model.adapter === 'gemini-image') {
+      const normalized = await editMask(task, imageUrls[0]);
+      if (!normalized.mask?.base64) throw desktopError('局部编辑需要有效选区或遮罩');
+      imageUrls = [...imageUrls, 'data:image/png;base64,' + normalized.mask.base64];
+      prompt += '\n\n[局部编辑] 第一张图是原图，最后一张是与原图对齐的遮罩，中间图片仅作参考。只修改白色区域，黑色区域保持原样，灰色边缘平滑过渡。保持原图构图和比例，不要输出遮罩。';
+      task = { ...task, prompt };
+    }
     if (!selection.callScript) {
       try { return await generateBuiltin(task, signal, imageUrls, send, hosted); }
       catch (error) {
@@ -342,14 +360,7 @@ export function createUpstream({ assets, credentials, store, referenceHost }) {
           body.append('image[]', new Blob([bytes], { type: mime }), `reference-${index}.${extension}`);
         }
         if (task.feature === 'masked-edit') {
-          const source = imageUrls[0];
-          let mask = task.mask;
-          if (!mask && task.selectionInput) {
-            const structured = normalizeEditSelection(task.selectionInput.contract || task.selectionInput.contractVersion ? task.selectionInput : { contract: EDIT_SELECTION_CONTRACT, selectionMode: 'local', annotations: Array.isArray(task.selectionInput) ? task.selectionInput : [task.selectionInput] });
-            const derived = await buildEditSelectionMaskForSource(structured, source);
-            mask = derived.mask;
-          }
-          const normalized = await normalizeEditMask(mask, source, { preserveSoftEdges: true });
+          const normalized = await editMask(task,imageUrls[0]);
           if (!normalized.openAiMask) throw desktopError('局部编辑需要有效选区或遮罩');
           body.set('mask', new Blob([Buffer.from(normalized.openAiMask.base64, 'base64')], { type: 'image/png' }), 'mask.png');
         }

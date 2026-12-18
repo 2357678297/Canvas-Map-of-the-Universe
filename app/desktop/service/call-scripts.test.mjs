@@ -106,6 +106,40 @@ async function setup(t, handleResponse) {
   return { calls, service, request, saveModels, generate, start, dir, baseUrl };
 }
 
+test('Gemini Banana masked edit sends aligned grayscale mask after source and rejects empty selection',async t=>{
+  const {calls,request,saveModels}=await setup(t);
+  const ids=['Nano-Banana-Pro','nano-banana-2.1','nano-banana-3'];
+  const {connection}=await saveModels(ids.map((model,i)=>({id:'banana'+i,model,adapter:'gemini-image'})));
+  assert.ok(connection.models.every(m=>m.capabilities.includes('masked-edit')));
+  const candidates=ids.map((_,i)=>({source:'custom',modelId:'banana'+i}));
+  await request('/api/desktop/routes/masked-edit',{candidates,default:candidates[1]},'PUT');
+  const route=(await request('/api/function-routes')).routes['image-local-edit'];
+  assert.equal(route.modelId,'desktop:banana1');assert.equal(route.options.length,3);
+  const mask=await sharp(Buffer.from([0,255,0,255]),{raw:{width:2,height:2,channels:1}}).png().toBuffer();
+  const edit={prompt:'改为蓝色',modelId:'desktop:banana0',editMode:'brush',referenceImages:[image],mask:{base64:mask.toString('base64')}};
+  await request('/api/ai-edit',edit);
+  const parts=calls.at(-1).body.contents[0].parts;
+  assert.equal(parts.length,3);assert.match(parts[0].text,/白色区域/);assert.equal(parts[1].inlineData.data,base64);
+  const {data,info}=await sharp(Buffer.from(parts[2].inlineData.data,'base64')).greyscale().raw().toBuffer({resolveWithObject:true});
+  assert.equal(info.width,16);assert.equal(info.height,16);assert.equal(data[0],0);assert.equal(data[15],255);
+  await request('/api/ai-edit',{...edit,mask:null},'POST',400);assert.equal(calls.length,1);
+});
+
+test('route fallback retries missing default once, not auth errors or manual alternatives',async t=>{
+  let status=404;
+  const {calls,request,saveModels}=await setup(t,res=>{
+    if(calls.at(-1).body.model!=='missing')return false;
+    res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify({error:{code:'model_not_found',message:'The model missing does not exist'}}));return true;
+  });
+  await saveModels(['missing','backup'].map(id=>({id,model:id,adapter:'chat_completions',capabilities:['agent','vision']})));
+  const [first,second]=['missing','backup'].map(modelId=>({source:'custom',modelId}));
+  const ask=(data={},code)=>request('/api/chat',{stream:false,messages:[{role:'user',content:'你好'}],...data},'POST',code);
+  for(const feature of ['agent','vision'])await request('/api/desktop/routes/'+feature,{candidates:[first,second],default:first,fallback:second},'PUT');
+  await ask();await ask({messages:[{role:'user',content:'看图',images:[image]}]});await ask({modelId:'desktop:backup'});
+  assert.deepEqual(calls.map(c=>c.body.model),['missing','backup','missing','backup','backup']);
+  status=401;const error=await ask({},502);assert.ok(error.error);assert.equal(calls.length,6);
+});
+
 test('visual planner receives the attachment and builds separate branches without generating media', async t => {
   let answer;
   const {calls,request,saveModels}=await setup(t,res=>{

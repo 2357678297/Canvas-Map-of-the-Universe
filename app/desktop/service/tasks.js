@@ -121,6 +121,9 @@ export function createTaskService({ store, assets, models, upstream, platform, r
     if (keyed && get(keyed)) return get(keyed);
     const operation = classify(kind, body);
     const route = await models.select(operation.feature, body.modelId);
+    if (operation.feature === 'masked-edit' && route.model?.adapter === 'gemini-image' && !operation.mask && !operation.selectionInput) {
+      throw desktopError('请先框选或涂抹需要修改的区域。', 'DESKTOP_INVALID_REQUEST', 400);
+    }
     const platformAccount = route.source === 'platform' ? route.accountId || await account() : '';
     if (route.source === 'platform' && !platformAccount) throw desktopError('请先连接平台账号', 'PLATFORM_LOGIN_REQUIRED', 401);
     const id = keyed || randomUUID();

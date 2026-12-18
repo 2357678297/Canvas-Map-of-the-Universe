@@ -10,7 +10,18 @@ const phase = computed(() => props.state.phase)
 const busy = computed(() => ['connecting', 'downloading', 'retrying'].includes(phase.value))
 const total = computed(() => props.state.total || props.notice.size)
 const percent = computed(() => total.value ? Math.min(100, Math.floor((props.state.received || 0) * 100 / total.value)) : 0)
-const notes = computed(() => props.notice.notes.split(/\r?\n/).map(line => line.trim().replace(/^#{1,6}\s+/, '').replace(/^[-*]\s+/, '')).filter(line => line && line !== '本次更新'))
+const resources = [
+  { id: 'mirror', label: '国内镜像', url: 'https://walangx.cn/downloads/studio/windows-x64', title: '从官网直接下载最新版安装包' },
+  { id: 'checksum', label: '校验值', url: 'https://walangx.cn/downloads/studio/SHA256SUMS.txt', title: '查看官网最新版 SHA-256 校验值' },
+]
+const links = computed(() => props.notice.liveId ? [] : resources.filter(item => props.notice.notes.includes(item.url)))
+const notes = computed(() => props.notice.notes.split(/\r?\n/).map(line => {
+  for (const item of links.value) {
+    line = line.replace(/\[([^\]]+)\]\((https:\/\/[^)]+)\)/g, (full, label, url) => url === item.url ? '' : full)
+    if (line.trim() === item.url) line = ''
+  }
+  return line.trim().replace(/^#{1,6}\s+/, '').replace(/^[-*]\s+/, '').replace(/^[·|•\s]+|[·|•\s]+$/g,'')
+}).filter(line => line && line !== '本次更新'))
 const label = computed(() => props.state.rollback ? `回滚包 v${props.state.rollback} · ${updatePhaseLabel(props.state)}` : updatePhaseLabel(props.state))
 const showProgress = computed(() => total.value && !['idle', 'ready', 'installing', 'waiting'].includes(phase.value))
 onMounted(() => modal.value.showModal())
@@ -56,7 +67,10 @@ onBeforeUnmount(() => modal.value?.close())
         <button v-else-if="notice.size && ['idle', 'paused', 'failed'].includes(phase)" type="button" class="primary" data-update-action="download" :disabled="pending" @click="$emit('download')">
           <DesktopSettingsIcon name="download" />{{ phase === 'paused' ? '继续下载' : phase === 'failed' ? '重试下载' : '下载新版' }}
         </button>
-        <button v-if="!notice.liveId && (!notice.size || (state.error && !state.waitReason && phase !== 'installing'))" type="button" :class="{primary: !notice.size}" data-update-action="manual" :disabled="pending" @click="$emit('manual')">手动下载</button>
+        <button v-if="!notice.liveId && (!notice.size || (state.error && !state.waitReason && phase !== 'installing'))" type="button" :class="{primary: !notice.size}" data-update-action="manual" :disabled="pending" @click="$emit('manual', links.some(item=>item.id==='mirror') ? 'release' : 'manual')">手动下载</button>
+        <template v-if="!busy && !['installing','waiting','verifying'].includes(phase)">
+          <button v-for="item in links" :key="item.id" type="button" :title="item.title" :data-update-action="item.id" :disabled="pending" @click="$emit('manual', item.id)">{{ item.label }}</button>
+        </template>
         <button v-if="!busy && phase !== 'installing'" type="button" data-update-action="later" @click="$emit('later')">{{ phase === 'waiting' ? '收起' : phase === 'ready' ? '稍后更新' : '稍后处理' }}</button>
       </div>
     </section>
@@ -97,6 +111,7 @@ progress { appearance: none; width: 100%; height: 8px; border: none; }
 progress::-webkit-progress-bar { background: var(--wash); border-radius: 8px; }
 progress::-webkit-progress-value { background: var(--focus); border-radius: 8px; }
 button { display: inline-flex; justify-content: center; align-items: center; gap: 8px; min-height: 44px; padding: 0 20px; border-radius: 24px; border: none; background: var(--wash); color: inherit; font: inherit; cursor: pointer; }
+.update-notice-actions button { padding-inline: 15px; white-space: nowrap; }
 button.icon-only { width: 44px; padding: 0; }
 button.primary { background: color-mix(in srgb, var(--action) 78%, #000); color: #fff; font-weight: 600; }
 button:hover:not(:disabled) { filter: brightness(.91); }
