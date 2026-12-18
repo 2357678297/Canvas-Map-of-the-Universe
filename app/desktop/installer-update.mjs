@@ -84,18 +84,23 @@ async function readMetadata(endpoint, fetchImpl, timeout) {
 export async function checkRelease(current, installed, { endpoint = latestEndpoint, fetchImpl = fetch } = {}) {
   // Developer fixtures can display notices, never offer an executable or contact production.
   if (endpoint !== latestEndpoint) return releaseInfo(await readMetadata(endpoint, fetchImpl, 8000), current, false)
-  try {
-    return websiteReleaseInfo(await readMetadata(latestEndpoint, fetchImpl, 4500), current, installed)
-  } catch {
-    try {
-      const release = await readMetadata(githubEndpoint, fetchImpl, 6000)
-      const result = releaseInfo(release, current, installed)
-      if (installed && newer(result.notice.version, current) && !result.installer) throw new Error('安装包信息无效')
-      return result
-    } catch {
-      throw new Error('官网和备用更新源暂时不可用，请稍后重试或访问 walangx.cn/downloads/studio/windows-x64')
-    }
+  const [web, github] = await Promise.all([
+    readMetadata(latestEndpoint, fetchImpl, 4500).then(m => websiteReleaseInfo(m, current, installed)).catch(() => null),
+    readMetadata(githubEndpoint, fetchImpl, 6000).then(release => {
+      // Validate the complete asset even for a manual-download client.
+      if (!releaseInfo(release, '0.0.0', true).installer) return null
+      return releaseInfo(release, current, installed)
+    }).catch(() => null),
+  ])
+  if (!web && !github) throw new Error('官网和备用更新源暂时不可用，请稍后重试或访问 walangx.cn/downloads/studio/windows-x64')
+  if (!web) return github
+  if (!github) return web
+  if (newer(github.notice.version, web.notice.version)) return github
+  if (web.installer && github.installer && web.notice.version === github.notice.version &&
+      (web.installer.hash !== github.installer.hash || web.installer.size !== github.installer.size)) {
+    throw new Error('官网与 GitHub 的同版本安装包校验信息不一致，已暂停更新，请稍后重试。')
   }
+  return web
 }
 
 class UpdateError extends Error {}
@@ -118,8 +123,8 @@ async function verified(path, asset) {
   return hash.digest('hex') === asset.hash
 }
 
-async function requestAsset(fetchImpl, asset, offset, signal, fallback) {
-  const options = { headers: { ...headers, ...(offset ? { Range: `bytes=${offset}-` } : {}) }, redirect: 'manual', signal }
+async function requestAsset(fetchImpl, asset, offset, signal, fallback, method = 'GET') {
+  const options = { method, headers: { ...headers, ...(offset ? { Range: `bytes=${offset}-` } : {}) }, redirect: 'manual', signal }
   let url = fallback ? asset.browserUrl : asset.url
   for (let redirects = 0; redirects <= 3; redirects++) {
     const response = await fetchImpl(url, options)
@@ -183,7 +188,59 @@ async function transfer(fetchImpl, asset, part, signal, report, attempt, timeout
   }
 }
 
-export function createInstallerUpdate({ directory, notify, fetchImpl = fetch, retryMs = 1200, timeoutMs = 30000 }) {
+// The hash recorded by NSIS when this version was installed is the trust anchor.
+// Never infer the rollback version from the latest release or replace the NSIS cache.
+async function rollbackFile(installation, directory, fetchImpl, signal, report, retryMs, timeoutMs) {
+  const { version, hash, previous } = installation
+  if (!versionPattern.test(version) || !/^[a-f0-9]{64}$/.test(hash)) throw new UpdateError('当前安装记录异常，请手动覆盖安装。')
+  const name = `WalangxStudio-Setup-${version}-x64.exe`
+  const cached = join(directory, name)
+  for (const path of [previous, cached]) {
+    signal.throwIfAborted()
+    const size = (await inspect(path).catch(() => null))?.size
+    if (size && size <= maximumSize && await verified(path, { size, hash }).catch(() => false)) return path
+  }
+  const url = `${site}/downloads/studio/${name}`
+  const browserUrl = `https://github.com/${repository}/releases/download/v${version}/${name}`
+  report('connecting', { received: 0, total: 0 })
+  for (const source of [url, browserUrl]) {
+    signal.throwIfAborted()
+    try {
+      const head = await requestAsset(fetchImpl, {url:source,browserUrl}, 0, AbortSignal.any([signal,AbortSignal.timeout(10000)]), false, 'HEAD')
+      await head.body?.cancel()
+      const size = Number(head.headers.get('content-length'))
+      if (head.status !== 200 || !Number.isSafeInteger(size) || size <= 0 || size > maximumSize) continue
+      const part = `${cached}.${hash}.part`
+      const asset = {size, hash, name, url:source, browserUrl, version}
+      const prior = await inspect(part)
+      if (prior && prior.size > size) await unlink(part)
+      for (let attempt=0; attempt<2; attempt++) {
+        signal.throwIfAborted()
+        try {
+          await transfer(fetchImpl, asset, part, signal, received => report('downloading', {received, total:size}), 0, timeoutMs)
+          report('verifying', {received:size, total:size})
+          if (!await verified(part,asset)) {
+            await unlink(part)
+            continue
+          }
+          signal.throwIfAborted()
+          await inspect(cached)
+          await rename(part,cached)
+          return cached
+        } catch (error) {
+          if (signal.aborted || error instanceof UpdateError || error.code === 'ENOSPC' || attempt) throw error
+          await delay(retryMs, undefined, {signal})
+        }
+      }
+    } catch (error) {
+      signal.throwIfAborted()
+      if (error.code === 'ENOSPC' || error.code === 'EACCES' || error.code === 'EPERM') throw error
+    }
+  }
+  throw new UpdateError(`未能取得与 v${version} 安装记录一致的回滚包。已保留当前版本和新版下载，请重试或手动安装。`)
+}
+
+export function createInstallerUpdate({ directory, notify, installation = null, fetchImpl = fetch, retryMs = 1200, timeoutMs = 30000 }) {
   let state = { phase: 'idle', version: '' }
   let candidate = null
   let active = null
@@ -193,6 +250,17 @@ export function createInstallerUpdate({ directory, notify, fetchImpl = fetch, re
     notify(state)
   }
   const pathFor = asset => join(directory, asset.name)
+  let rollbackPath
+  async function ready(asset,signal) {
+    if (installation) {
+      if (!newer(asset.version, installation.version)) throw new UpdateError('目标版本必须高于当前安装版本。')
+      rollbackPath = await rollbackFile(installation,directory,fetchImpl,signal,
+        (phase,metrics)=>publish(phase,{...metrics,rollback:installation.version}),retryMs,timeoutMs)
+    }
+    signal.throwIfAborted()
+    candidate = asset
+    publish('ready', { received: asset.size, total: asset.size, rollback: '' })
+  }
   async function download(asset, signal) {
     const target = pathFor(asset)
     const part = `${target}.${asset.hash}.part`
@@ -212,8 +280,7 @@ export function createInstallerUpdate({ directory, notify, fetchImpl = fetch, re
       if (await inspect(target)) {
         publish('verifying')
         if (await verified(target, asset)) {
-          candidate = asset
-          publish('ready', { received: asset.size })
+          await ready(asset,signal)
           return
         }
         await unlink(target)
@@ -237,10 +304,9 @@ export function createInstallerUpdate({ directory, notify, fetchImpl = fetch, re
         return
       }
       await rename(part, target)
-      candidate = asset
-      publish('ready', { received: asset.size })
+      await ready(asset,signal)
     } catch (error) {
-      const received = (await inspect(part).catch(() => null))?.size || 0
+      const received = state.rollback ? state.received : (await inspect(part).catch(() => null))?.size || 0
       if (signal.aborted) publish('paused', { received })
       else publish('failed', { received, error: error instanceof UpdateError ? error.message :
         error.code === 'ENOSPC' ? '磁盘空间不足，请清理后继续。' : ['EACCES', 'EPERM'].includes(error.code) ? '请检查更新目录和磁盘空间后重试。' : '下载中断，请检查网络后重试。' })
@@ -248,9 +314,11 @@ export function createInstallerUpdate({ directory, notify, fetchImpl = fetch, re
   }
   return {
     get state() { return state },
+    get rollbackPath() { return rollbackPath },
     start(asset) {
       if (active || state.phase === 'installing') return false
       candidate = null
+      rollbackPath = undefined
       controller = new AbortController()
       state = { version: asset.version, total: asset.size, received: 0 }
       publish('connecting')
@@ -267,7 +335,19 @@ export function createInstallerUpdate({ directory, notify, fetchImpl = fetch, re
       publish('installing')
       try {
         const path = pathFor(candidate)
-        if (await verified(path, candidate)) return path
+        if (await verified(path, candidate)) {
+          if (installation) {
+            const size=(await inspect(rollbackPath).catch(()=>null))?.size
+            if (!size || size>maximumSize || !await verified(rollbackPath,{size,hash:installation.hash}).catch(()=>false)) {
+              // Leave the restart flow before re-downloading so the UI remains usable.
+              candidate=null
+              state = { phase:'idle', version:asset.version }
+              this.start(asset)
+              return null
+            }
+          }
+          return path
+        }
       } catch { /* Re-download on any read error. */ }
       candidate = null
       publish('failed', { error: '安装前校验失败，请重新下载。', received: 0 })

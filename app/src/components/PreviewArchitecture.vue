@@ -2886,6 +2886,7 @@ import LalangVideoAnalysisCard from './lalang-cards/VideoAnalysisCard.vue'
 import LalangAssistantMessage from './lalang-cards/AssistantMessage.vue'
 import ExecutionSteps from './lalang-cards/ExecutionSteps.vue'
 import { setExecutionStep, settleExecutionSteps } from '../utils/chat-workflow.js'
+import { requestsWorkflow, readyWorkflowStage } from '../../shared/workflow-planner.js'
 import { normalizeTaskWorkflow, ecommerceTaskWorkflow, patternTaskWorkflow, workflowLink } from '../../shared/task-workflow.js'
 import LalangComposerActions from './lalang-cards/ComposerActions.vue'
 import LalangViewerChrome from './lalang-cards/ViewerChrome.vue'
@@ -6863,7 +6864,7 @@ function runSelectedGroupWorkflow() {
   // 选中顺序即执行顺序：批量生成内部按选中顺序逐卡 await。
   setCanvasPick(plan.order)
   revealMultiBar()
-  void generateFromPickedPromptCards()
+  void generateFromPickedPromptCards(true)
 }
 
 function exportSelectedGroupWorkflow() {
@@ -7324,8 +7325,13 @@ async function downloadPickedImages() {
   await packDownload()
 }
 
-async function generateFromPickedPromptCards() {
-  const list = pickedPromptCards()
+async function generateFromPickedPromptCards(groupRun = false) {
+  const picked = pickedPromptCards()
+  const list = groupRun === true ? readyWorkflowStage(picked, canvasLinks.value, findCardById, c => isUsableImageCard(c) && !c._imageBroken && !c.error) : picked
+  if (list !== picked && !list.length) {
+    window.$toast?.('没有待提交的就绪任务。请检查前置结果，已完成的图片不会重复生成。', 'info', 4500)
+    return
+  }
   if (list.some(card => !checkWorkflowInput(card))) return
   if (list.length === 1 && list[0].workflowKind === 'image_prompt') return generateFromPromptCard(list[0])
   if (!list.length) {
@@ -8711,7 +8717,7 @@ function startDesktopLiveUpdates() {
       if (installing && !accepted) {
         if (update?.waiting) await wait('busy')
         else {
-          installError.value = update?.error || '安装失败，请重试。'
+          installError.value = update?.repairing ? '' : update?.error || '安装失败，请重试。'
           updatePromptOpen.value = true
         }
       }
@@ -17177,7 +17183,7 @@ function workflowTaskLabel(status) {
 
 function isKnownWorkflowRequest(message) {
   const text = String(message?.accountOperationText || message?.c || '')
-  return Boolean(patternTaskWorkflow(text) || ecommerceTaskWorkflow(text))
+  return isDesktopStudio ? requestsWorkflow(text) : Boolean(patternTaskWorkflow(text) || ecommerceTaskWorkflow(text))
 }
 
 function messageWorkflowId(message) {
@@ -17263,6 +17269,8 @@ function workflowInputError(card, modelId) {
   if (card?.workflowKind !== 'image_prompt') return ''
   if (workflowGenerating(card)) return '图片正在生成，请等待结果。'
   const valid = imageSourceIdsForPrompt(card.id)
+  const upstream = inboundLinks(canvasLinks.value, card.id).map(link=>findCardById(link.from)).find(c=>c?.workflowKind==='image_output' && (!isUsableImageCard(c) || c._imageBroken || c.error))
+  if (upstream) return `请先完成前置图片「${upstream.workflowTitle || '上一步结果'}」。`
   const missing = inboundLinks(canvasLinks.value, card.id).some(link => {
     const source = findCardById(link.from)
     return source?.workflowKind === 'image_input' && (!isUsableImageCard(source) || source._imageBroken)
@@ -17369,16 +17377,21 @@ function installMessageWorkflow(message, input, { groupId = messageWorkflowId(me
   const levels = new Map()
   for (const node of workflow.nodes) levels.set(node.level, (levels.get(node.level) || 0) + 1)
   const maxRows = Math.max(...levels.values())
+  const branches = workflow.nodes.filter(n=>n.kind==='image_prompt')
+  const grouped = branches.length > 5 && !infoCount && branches.every(n=>n.level===branches[0].level)
+  const perColumn = grouped ? Math.ceil(branches.length / Math.ceil(Math.sqrt(branches.length / 4))) : maxRows
   const idFor = key => `${groupId}_${key}`
   const nodes = workflow.nodes.map(node => {
     const row = rows.get(node.level) || 0
     rows.set(node.level, row + 1)
-    const cx = x + node.level * 448
-    const cy = y + (row + (maxRows - levels.get(node.level)) / 2) * 384
+    const branch = grouped ? branches.findIndex(b=>b.id===(node.kind==='image_output'?node.dependsOn[0]:node.id)) : -1
+    const cx = x + node.level * 448 + (branch>=0 ? Math.floor(branch/perColumn)*944 : 0)
+    const cy = y + (branch>=0 ? branch%perColumn : row + (Math.max(perColumn,inputs.length) - levels.get(node.level)) / 2) * 384
     const base = { id: idFor(node.id), groupId, workflowStage: node.id, workflowKind: node.kind, cx, cy }
     if (node.kind === 'image_input' || node.kind === 'image_output') {
       const isInput = node.kind === 'image_input'
-      const source = isInput && sources.length <= inputs.length ? sources[inputs.indexOf(node)] : null
+      const source = isInput ? (node.sourceIndex != null ? sources[node.sourceIndex] : sources.length <= inputs.length ? sources[inputs.indexOf(node)] : null) : null
+      if (isInput && node.sourceIndex != null && !source) throw new Error('参考图与计划不一致，请重新选择原图。')
       return {
         ...base, kind: 'media', mediaType: 'image', workflowTitle: node.title, _blankUpload: true, _fitContain: true,
         cw: 288, ch: 300, _manualSize: true, o: seq++, r: '1:1', sp: 7, url: '', loading: false, error: '',
@@ -17386,7 +17399,7 @@ function installMessageWorkflow(message, input, { groupId = messageWorkflowId(me
       }
     }
     if (node.kind === 'image_prompt') {
-      const requiredImages = node.dependsOn.filter(id => byId.get(id).kind === 'image_input').length
+      const requiredImages = node.dependsOn.filter(id => ['image_input','image_output'].includes(byId.get(id).kind)).length
       const model = workflowModels(requiredImages > 0)[0]
       return { ...buildPromptCard(null, null, {
         id: base.id, absolutePos: true, cx, cy, cw: 360, ch: 300, promptLabel: node.title, promptText: node.action,
@@ -17411,7 +17424,7 @@ function installMessageWorkflow(message, input, { groupId = messageWorkflowId(me
   refreshCanvasGroupWorkflow(groupId)
   recordCanvasHistory('编排任务工作流', previous, captureCanvasHistoryState())
   scheduleCanvasProjectSave()
-  if (executionStep) setExecutionStep(message, 'plan', 'completed', `${workflow.title} · ${nodes.length} 个节点 · ${linkCount} 条${promptCount ? '连线' : '依赖'} · 编排时未提交生成`)
+  if (executionStep) setExecutionStep(message, 'plan', 'completed', `${workflow.title} · ${promptCount ? promptCount + " 个出图任务 · " : ""}${nodes.length} 个节点 · ${linkCount} 条${promptCount ? '连线' : '依赖'} · 编排时未提交生成`)
   if (reveal) revealWorkflowNodes(nodes)
   return nodes
 }
@@ -17474,8 +17487,7 @@ function workflowReply(nodes) {
 
 function organizeExistingMessage(source) {
   const text = String(source?.accountOperationText || source?.c || '')
-  const workflow = patternTaskWorkflow(text) || ecommerceTaskWorkflow(text)
-  if (!workflow || activePage.value !== 'workspace' || !activeProjectId.value) return
+  if (!isKnownWorkflowRequest(source) || activePage.value !== 'workspace' || !activeProjectId.value) return
   ensureChatMessageIdentity(source)
   const previous = chatMsgs.value.find(message => message.parentMessageId === source.id && hasMessageWorkflow(message))
   if (previous) {
@@ -17484,6 +17496,8 @@ function organizeExistingMessage(source) {
     else locateMessageWorkflow(previous)
     return
   }
+  if (isDesktopStudio) return doChat(text, { retryUserMessage:source, submission:{text,files:source.files || [],mentions:[],accountOperationText:text,workflowSelection:{projectId:activeProjectId.value,images:selectedWorkflowImages()}} })
+  const workflow = patternTaskWorkflow(text) || ecommerceTaskWorkflow(text)
   const entry = assistantMsg('已把任务目的、过程和产出拆成可编辑节点。', 'affirm', { id: createChatRequestId(), parentMessageId: source.id })
   chatMsgs.value.push(entry)
   const message = chatMsgs.value.at(-1)
@@ -17527,12 +17541,13 @@ function applyLalangStreamEvent(p, message) {
       setExecutionStep(message, execution.id, execution.status, execution.detail)
     }
   }
-  if (isDesktopStudio && p._workflow && message.workflowProjectId && message.workflowProjectId === activeProjectId.value) {
+  if (isDesktopStudio && p._workflow && message.workflowProjectId) {
     try {
+      if (message.workflowProjectId !== activeProjectId.value) throw new Error('项目已切换，未创建节点。请回到原项目重新编排。')
       const source = chatMsgs.value.find(item => item.role === 'user' && item.id === message.parentMessageId)
-      installMessageWorkflow(message, p._workflow, { reveal: activePage.value === 'workspace', images: source?.files?.filter(isChatImageAttachment) || [], selected: message.workflowSelection || [] })
+      installMessageWorkflow(message, p._workflow, { reveal: activePage.value === 'workspace', images: message.workflowSelection?.length ? message.workflowSelection : source?.files?.filter(isChatImageAttachment) || [] })
     }
-    catch (error) { setExecutionStep(message, 'plan', 'failed', error.message) }
+    catch (error) { setExecutionStep(message, 'plan', 'failed', error.message); throw error }
   }
   if (p._skill) message.skill = p._skill
   if (p._debug) lalangLastDebug.value = p._debug
@@ -17608,9 +17623,10 @@ async function doChat(msg, options = {}) {
     setExecutionStep(assistantChatMessage, 'canvas', 'completed', `${canvasAgentScopeLabel.value} · 当前画布有 ${cards.value.length} 个节点`)
     assistantChatMessage.workflowProjectId = workflowProjectId
   }
-  const localWorkflow = onCanvas && !requestedActionId && !resumedVideoAnalysis && !currentVideoFile
+  const planOnDesktop = isDesktopStudio && onCanvas && !requestedActionId && !currentVideoFile && !resumedVideoAnalysis && requestsWorkflow(text)
+  const localWorkflow = !isDesktopStudio && onCanvas && !requestedActionId && !resumedVideoAnalysis && !currentVideoFile
     ? (currentFiles.every(isChatImageAttachment) && patternTaskWorkflow(text)) || (!currentFiles.length && ecommerceTaskWorkflow(text)) : null
-  if (onCanvas && /工作流|任务编排|workflow/i.test(text) && !currentFiles.length) {
+  if (onCanvas && requestsWorkflow(text) && !currentFiles.length) {
     const snapshot = submission?.workflowSelection
     assistantChatMessage.workflowSelection = snapshot ? (snapshot.projectId === workflowProjectId ? snapshot.images : []) : selectedWorkflowImages()
   }
@@ -17684,7 +17700,8 @@ async function doChat(msg, options = {}) {
         const fileTxt = await run.waitFor(() => f.file.text())
         extraText += '\n--- ' + f.name + ' ---\n' + fileTxt.slice(0, 3000) + '\n---\n'
       } else if (f.type?.startsWith('image/') || isImageFile(f.file)) {
-        if (imgs.length >= 5) break
+        if (!planOnDesktop && imgs.length >= 5) break
+        if (planOnDesktop && imgs.length >= 8) throw new Error('一次最多编排 8 张参考图，请分批处理。')
         const ref = await run.waitFor(() => uploadChatAttachmentImage(f.file))
         ref.attachmentId = f.attachmentId
         ref.displayLabel = chatImageAttachmentView.value.find(item => item.attachmentId === f.attachmentId)?.displayLabel || f.name
@@ -17717,6 +17734,13 @@ async function doChat(msg, options = {}) {
     }
     if (resumedVideoAnalysis && (!videoMedia || !videoAnalysisReference)) throw new Error('视频分析恢复信息不完整，请重新分析')
     if (currentFiles.length) setExecutionStep(assistantChatMessage, 'input', 'completed', `${currentFiles.length} 个附件已处理`)
+    if (planOnDesktop) {
+      run.assertActive()
+      if (workflowProjectId !== activeProjectId.value || (submission?.workflowSelection && submission.workflowSelection.projectId !== workflowProjectId)) throw new Error('请回到原项目重新编排。')
+      if (!imgs.length) imgs.push(...(assistantChatMessage.workflowSelection || []))
+      if (imgs.length > 8 || imgs.some(image=>!image.assetId)) throw new Error('每次最多使用 8 张原图，请确认素材已保存。')
+      assistantChatMessage.workflowSelection = imgs.map(({assetId,name})=>({assetId,name}))
+    }
     if (localWorkflow) {
       run.assertActive()
       if (workflowProjectId !== activeProjectId.value || (submission?.workflowSelection && submission.workflowSelection.projectId !== workflowProjectId)) throw new Error('项目已切换，请回到原画布重新编排。')

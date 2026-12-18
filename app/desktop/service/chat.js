@@ -2,24 +2,28 @@ import { randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
 import { desktopError } from './store.js';
-import { normalizeTaskWorkflow } from '../../shared/task-workflow.js';
+import { requestsWorkflow, planningInstruction, compilePlan } from '../../shared/workflow-planner.js';
 
-const workflowTool = {
-  name: 'plan_canvas_workflow',
-  description: '仅在明确要求编排时使用，不执行生成。按交付目标精简步骤。图生图用 image_input → image_prompt → image_output，文生图用 image_prompt → image_output。每个提示词只配一个输出，多个独立分支可复用原图。不要将补画、放大或衍生图当成默认步骤。其他说明用 info。',
-  parameters: { type: 'object', required: ['title', 'nodes'], properties: {
-    title: { type: 'string' },
-    nodes: { type: 'array', minItems: 2, maxItems: 12, items: {
-      type: 'object', required: ['id', 'kind', 'title', 'goal', 'action', 'output', 'dependsOn'],
-      properties: {
-        id: { type: 'string', description: '短英文标识，整组唯一' }, title: { type: 'string' }, goal: { type: 'string' },
-        kind: { type: 'string', enum: ['info', 'image_input', 'image_prompt', 'image_output'] },
-        action: { type: 'string', description: 'image_prompt 填可直接用于图像模型的提示词，可依赖原图及信息卡；image_input 无依赖；image_output 只依赖对应的提示词。' }, output: { type: 'string' },
-        dependsOn: { type: 'array', items: { type: 'string' }, description: '依赖的节点 ID，必须在本节点之前出现；并行分支可依赖同一节点' },
-      },
-    } },
-  } },
-};
+async function cloudPlan(response) {
+  if (!response.headers.get('content-type')?.includes('text/event-stream')) return (await response.json()).content;
+  const decoder = new TextDecoder();
+  let tail='', text='';
+  for await (const chunk of response.body) {
+    const lines=(tail+decoder.decode(chunk,{stream:true})).split(/\r?\n/);
+    tail=lines.pop();
+    if(tail.length+text.length>256000) throw desktopError('规划结果过长，请分批处理。');
+    for(const line of lines) {
+      if(!line.startsWith('data:'))continue;
+      const value=line.slice(5).trim();
+      if(value==='[DONE]')return text;
+      if(!value)continue;
+      const event=JSON.parse(value);
+      if(event.error)throw desktopError('平台规划失败，请核对视觉模型。');
+      if(typeof event.content==='string')text+=event.content;
+    }
+  }
+  return text;
+}
 import { inferChatImageActionMode, isChatImageEditDraft, isChatImageGenerateRequest } from '../../server/services/chat-image-actions.js';
 
 const toolDefinitions = [
@@ -69,7 +73,23 @@ export function registerChat(app, { store, models, upstream, platform, tasks }) 
     };
     try {
       const prompt = typeof body.accountOperationText === 'string' && body.accountOperationText.trim() ? body.accountOperationText.trim() : String(last?.content || '').trim();
-      const wantsWorkflow = body.assistantContext?.canvasWorkflow === true && /工作流|任务编排|workflow/i.test(prompt);
+      const wantsWorkflow = body.assistantContext?.canvasWorkflow === true && requestsWorkflow(prompt) && !body.actionId && !last.media && !body.videoAnalysis;
+      const finishPlan = raw => {
+        let result;
+        try { result=compilePlan(raw,references.length,prompt); }
+        catch (err) {
+          const reason = err instanceof SyntaxError || err instanceof TypeError ? '模型没有返回完整的结构化计划' : err.message;
+          result={content:`${reason}。本次未创建节点，请核对目标范围和交付数量后重试。`,invalid:true};
+        }
+        if (body.stream===false) return res.json({ok:true,...result,tasks:[]});
+        if (result.workflow) emit({_workflow:result.workflow});
+        else stage('plan',result.invalid?'failed':'completed','未创建节点，请查看回复');
+        emit({content:result.content});emit('[DONE]');return res.end();
+      };
+      if(wantsWorkflow) {
+        if(references.length>8)throw desktopError('每次最多使用 8 张参考图。');
+        last.content=String(last.content||prompt)+'\n\n'+planningInstruction(references.length);
+      }
       const intent = !wantsWorkflow && !last?.media && (body.assistantContext?.mode === 'image' && !references.length ? { kind: 'image' } : mediaIntent(prompt, references, body.editSelection));
       if (intent) {
         const modelStep = intent.kind === 'video' ? 'videoModel' : 'imageModel';
@@ -100,6 +120,11 @@ export function registerChat(app, { store, models, upstream, platform, tasks }) 
           return { ...row, images };
         }));
         const response = await platform.request('/api/chat/desktop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, modelId: selection.modelId, messages: cloudMessages }), signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]), expectedAccountId: accountId });
+        if (wantsWorkflow && response.ok) {
+          stage('textModel','completed',selectedLabel);stage('plan','running','分析目标和交付数量');
+          tasks.queueUsage('agent-'+requestId);
+          return finishPlan(await cloudPlan(response));
+        }
         res.status(response.status);
         if (response.ok) tasks.queueUsage(`agent-${requestId}`);
         res.set('Content-Type', response.headers.get('content-type') || 'application/json');
@@ -124,15 +149,9 @@ export function registerChat(app, { store, models, upstream, platform, tasks }) 
       if (body.stream !== false) start();
       stage('textModel', 'completed', selectedLabel);
       tasks.queueUsage(`agent-${requestId}`);
-      const result = await upstream.agent(selection, clean, { signal, onEvent: body.stream === false ? () => {} : emit, tools: selection.model.tools ? (wantsWorkflow ? [workflowTool] : toolDefinitions) : [] });
-      let workflow = null;
-      if (wantsWorkflow && selection.model.tools) {
-        const call = result.toolCalls.find(item => item.function.name === workflowTool.name);
-        if (call) {
-          try { workflow = normalizeTaskWorkflow(JSON.parse(call.function.arguments)); } catch { /* Model returned invalid arguments. */ }
-        }
-        if (workflow && body.stream !== false) emit({ _workflow: workflow });
-      }
+      if(wantsWorkflow) stage('plan','running','分析目标和交付数量');
+      const result = await upstream.agent(selection, clean, { signal, onEvent: body.stream === false || wantsWorkflow ? () => {} : emit, tools: selection.model.tools && !wantsWorkflow ? toolDefinitions : [] });
+      if(wantsWorkflow) return finishPlan(result.content);
       const pending = [];
       if (selection.model.tools) for (const call of result.toolCalls.slice(0, 4)) {
         const kind = call.function.name === 'generate_image' ? 'image' : call.function.name === 'generate_video' ? 'video' : '';
@@ -148,9 +167,7 @@ export function registerChat(app, { store, models, upstream, platform, tasks }) 
           if (body.stream !== false) emit({ content: `\n${error.status ? error.message : '无法准备生成任务，请检查功能路由。'}` });
         }
       }
-      if (body.stream === false) return res.json({ ok: true, content: result.content, tasks: pending, ...(workflow ? { workflow } : {}) });
-      if (workflow && !result.content) emit({ content: '已整理工作流节点和依赖。' });
-      if (wantsWorkflow && !workflow) stage('plan', 'failed', selection.model.tools ? '模型未返回有效的节点编排。可重试或更换模型。' : '此模型未启用工具调用。请切换支持工具调用的模型。');
+      if (body.stream === false) return res.json({ ok: true, content: result.content, tasks: pending });
       emit('[DONE]');
       res.end();
     } catch (error) {

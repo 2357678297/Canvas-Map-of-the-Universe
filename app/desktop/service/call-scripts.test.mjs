@@ -106,6 +106,21 @@ async function setup(t, handleResponse) {
   return { calls, service, request, saveModels, generate, start, dir, baseUrl };
 }
 
+test('visual planner receives the attachment and builds separate branches without generating media', async t => {
+  let answer;
+  const {calls,request,saveModels}=await setup(t,res=>{
+    res.setHeader('content-type','application/json');res.end(JSON.stringify({choices:[{message:{content:JSON.stringify(answer)}}]}));return true;
+  });
+  await saveModels([{id:'planner',model:'qa-vision',adapter:'chat_completions',capabilities:['agent','vision'],tools:false}]);
+  const ask=content=>request('/api/chat',{stream:false,modelId:'desktop:planner',messages:[{role:'user',content,images:[image]}],assistantContext:{canvasWorkflow:true}});
+  answer={title:'图稿',count:10,items:Array.from({length:10},(_,i)=>({title:`图案${i}`,sources:[1],target:`第${1+Math.floor(i/5)}行第${1+i%5}列`,prompt:'仅提取该目标，排除相邻图案'}))};
+  const result=await ask('做一个工作流，并将十个手机的图案提取出来生成');
+  assert.equal(calls[0].body.messages.at(-1).content[1].image_url.url,image);
+  assert.equal(result.workflow.nodes.length,21);assert.deepEqual(result.tasks,[]);
+  answer={question:'请选择要处理的区域'};assert.equal((await ask('做个工作流')).workflow,undefined);
+  assert.equal(calls.length,2);
+});
+
 test('picker keeps six image templates in reference order; every starter parses without executing', () => {
   assert.deepEqual(builtInCallTemplates.filter(row => row.kind === 'image').map(row => row.id), defaultIds);
   for (const template of builtInCallTemplates) {

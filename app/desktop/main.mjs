@@ -190,7 +190,7 @@ const updateDirectory = join(dataDir, 'setup-updates')
 let finishInstall
 let preparingInstall = false
 const updater = createInstallerUpdate({
-  directory: updateDirectory,
+  directory: updateDirectory, installation,
   notify(state) {
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed() &&
         window.webContents.mainFrame?.url.split(/[?#]/, 1)[0] === WORKBENCH_URL) {
@@ -230,12 +230,13 @@ async function installUpdate(version) {
   let held = false
   try {
     const installer = await updater.prepare(asset)
-    if (!installer) return { ok: false, error: '安装前校验失败，请重新下载。' }
+    if (!installer && updater.state.phase === 'connecting') return { ok: false, repairing: true }
+    if (!installer) return { ok: false, error: updater.state.error || '安装前校验失败，请重新下载。' }
     if (storageOperationActive || quitInProgress || restartRequested || workbenchService.holdForLiveRestart()) {
       return { ok: false, waiting: true }
     }
     held = true
-    const start = await prepareHandoff({ installation, helper: join(runtimeDir, 'StudioUpdate.exe'), installer, asset, directory: updateDirectory })
+    const start = await prepareHandoff({ installation: { ...installation, previous: updater.rollbackPath }, helper: join(runtimeDir, 'StudioUpdate.exe'), installer, asset, directory: updateDirectory })
     const grant = await start()
     if (quitInProgress || restartRequested) return { ok: false, error: '工作台正在退出。' }
     finishInstall = grant

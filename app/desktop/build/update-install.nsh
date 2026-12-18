@@ -1,3 +1,75 @@
+!ifndef BUILD_UNINSTALLER
+!macro customHeader
+  Var studioUserDir
+  Var studioMachineDir
+  Var studioOldDir
+  Var studioSilent
+  Function StudioRestoreDir
+    !insertmacro GetDParameter $R0
+    StrCpy $studioOldDir $studioUserDir
+    ${If} $installMode == "all"
+      StrCpy $studioOldDir $studioMachineDir
+    ${EndIf}
+    ${If} $R0 != ""
+      StrCpy $INSTDIR $R0
+    ${ElseIf} $studioOldDir != ""
+      StrCpy $INSTDIR $studioOldDir
+    ${EndIf}
+  FunctionEnd
+  Function StudioBeforeCopy
+    ${If} $INSTDIR != $studioOldDir
+      Call instFilesPre
+    ${EndIf}
+    Call StudioCheckTarget
+  FunctionEnd
+  Function StudioCheckTarget
+    ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+      StrCpy $0 3
+      ExecWait '"$PLUGINSDIR\SetupCheck.exe" "${APP_EXECUTABLE_FILENAME}" check "$INSTDIR" $studioSilent' $0
+      ${If} $0 != 0
+        SetErrorLevel 2
+        Quit
+      ${EndIf}
+    ${EndIf}
+  FunctionEnd
+!macroend
+
+; The scope page recalculates INSTDIR after .onInit. Restore the matching scope again on leave.
+!macro customWelcomePage
+  !define MUI_PAGE_CUSTOMFUNCTION_LEAVE StudioRestoreDir
+!macroend
+!macro customPageAfterChangeDir
+  !undef MUI_PAGE_CUSTOMFUNCTION_PRE
+  !define MUI_PAGE_CUSTOMFUNCTION_PRE StudioBeforeCopy
+!macroend
+!macro customInit
+  InitPluginsDir
+  File /oname=$PLUGINSDIR\SetupCheck.exe "${PROJECT_DIR}\runtime\SetupCheck.exe"
+  StrCpy $studioSilent "normal"
+  ${If} ${Silent}
+    StrCpy $studioSilent "silent"
+  ${EndIf}
+  StrCpy $1 "outer"
+  ${If} ${UAC_IsInnerInstance}
+    StrCpy $1 "inner"
+  ${EndIf}
+  StrCpy $0 3
+  ExecWait '"$PLUGINSDIR\SetupCheck.exe" "${APP_EXECUTABLE_FILENAME}" "${INSTALL_REGISTRY_KEY}" "${UNINSTALL_REGISTRY_KEY}" $studioSilent $1' $0
+  ${If} $0 != 0
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  ReadINIStr $studioUserDir "$PLUGINSDIR\location.ini" Install User
+  ReadINIStr $studioMachineDir "$PLUGINSDIR\location.ini" Install Machine
+  ${If} $studioMachineDir != ""
+  ${AndIf} $studioUserDir == ""
+  ${AndIfNot} ${isForCurrentUser}
+    !insertmacro setInstallModePerAllUsers
+  ${EndIf}
+  Call StudioRestoreDir
+!macroend
+!endif
+
 ; Check the actual installation, never terminate a different build with the same name.
 !macro customCheckAppRunning
   ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"

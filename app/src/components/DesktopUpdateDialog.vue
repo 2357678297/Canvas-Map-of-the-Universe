@@ -11,7 +11,7 @@ const busy = computed(() => ['connecting', 'downloading', 'retrying'].includes(p
 const total = computed(() => props.state.total || props.notice.size)
 const percent = computed(() => total.value ? Math.min(100, Math.floor((props.state.received || 0) * 100 / total.value)) : 0)
 const notes = computed(() => props.notice.notes.split(/\r?\n/).map(line => line.trim().replace(/^#{1,6}\s+/, '').replace(/^[-*]\s+/, '')).filter(line => line && line !== '本次更新'))
-const label = computed(() => updatePhaseLabel(props.state))
+const label = computed(() => props.state.rollback ? `回滚包 v${props.state.rollback} · ${updatePhaseLabel(props.state)}` : updatePhaseLabel(props.state))
 const showProgress = computed(() => total.value && !['idle', 'ready', 'installing', 'waiting'].includes(phase.value))
 onMounted(() => modal.value.showModal())
 watch(phase, () => {

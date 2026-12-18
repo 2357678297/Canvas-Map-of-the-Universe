@@ -64,7 +64,7 @@ test('官网只接受确定版本、平台、路径、长度和摘要的完整�
   assert.equal(websiteReleaseInfo(manifest,'2.1.30',false).installer,null)
 })
 
-test('官网正常时不请求 GitHub，超时、错误或损坏时改查固定仓库编号', async () => {
+test('并行核对官网和 GitHub 正式版，官网异常时使用备用源', async () => {
   for (const mode of ['ok','timeout','bad','offline','too-large']) {
     const calls=[]
     const result=await checkRelease('2.1.30',true,{fetchImpl:async (target,options)=>{
@@ -76,12 +76,65 @@ test('官网正常时不请求 GitHub，超时、错误或损坏时改查固定�
       if(mode==='too-large') return new Response('a'.repeat(524289))
       return Response.json(manifest)
     }})
-    assert.deepEqual(calls,mode==='ok'?[latestEndpoint]:[latestEndpoint,githubEndpoint])
+    assert.deepEqual(calls,[latestEndpoint,githubEndpoint])
+    if(mode==='ok') assert.equal(result.installer.url,manifest.downloadUrl)
     assert.equal(result.installer.hash,hash)
   }
   const dev=await checkRelease('2.1.30',true,{endpoint:'http://localhost:2345',fetchImpl:async()=>Response.json(release)})
   assert.equal(dev.installer,null)
   await assert.rejects(checkRelease('2.1.30',true,{fetchImpl:async()=>new Response(null,{status:404})}),/官网和备用更新源/)
+})
+
+test('双源跨版本取高、忽略未完成发布、同版摘要冲突停止', async () => {
+  const choose = (web, gh) => checkRelease('2.1.30',true,{fetchImpl:async url=>Response.json(url===latestEndpoint?web:gh)})
+  const stale={...manifest,version:'2.1.30',fileName:name.replace('31','30'),downloadUrl:manifest.downloadUrl.replace('31','30')}
+  assert.equal((await choose(stale,release)).installer.url,candidate.url)
+  const major={...manifest,version:'3.0.0',fileName:name.replace('2.1.31','3.0.0'),downloadUrl:manifest.downloadUrl.replace('2.1.31','3.0.0')}
+  assert.equal((await choose(major,release)).installer.version,'3.0.0')
+  for(const patch of [{draft:true},{prerelease:true},{assets:[]}]) assert.equal((await choose(manifest,{...release,...patch})).installer.url,manifest.downloadUrl)
+  await assert.rejects(choose({...manifest,sha256:'0'.repeat(64)},release),/不一致/)
+  await assert.rejects(choose({...manifest,size:data.length+1},release),/不一致/)
+})
+
+async function repairFixture(t, responder) {
+  const directory=await temp(t),previous=join(directory,'installer.exe')
+  const old=Buffer.from('known-old-setup'),oldHash=createHash('sha256').update(old).digest('hex')
+  const installation={previous,version:'2.1.30',hash:oldHash}
+  const calls=[],events=[]
+  const fetchImpl=async (url,options)=>{
+    calls.push([url,options.method,options.headers.Range]);assert.match(url,/WalangxStudio-Setup-2\.1\.30-x64\.exe$/)
+    if(responder)return responder(url,options,old)
+    return new Response(options.method==='HEAD'?null:old,{headers:{'content-length':String(old.length)}})
+  }
+  await writeFile(join(directory,name),data)
+  const update=createInstallerUpdate({directory,installation,fetchImpl,notify:s=>events.push(s),retryMs:1})
+  return {directory,installation,old,update,calls,events}
+}
+
+test('旧缓存缺失时补回当前版本，复用已验文件，重启前检查二次损坏',async t=>{
+  const {update,calls,old,events}=await repairFixture(t)
+  update.start(candidate);assert.equal((await update.settled()).phase,'ready')
+  assert.deepEqual(await readFile(update.rollbackPath),old);assert.equal(calls.length,2)
+  assert.ok(events.some(s=>s.rollback==='2.1.30' && s.phase==='downloading'))
+  await writeFile(update.rollbackPath,'corrupt');assert.equal(await update.prepare(candidate),null)
+  assert.equal(update.state.phase,'connecting');assert.equal((await update.settled()).phase,'ready')
+  assert.equal(calls.length,4);update.start(candidate);await update.settled();assert.equal(calls.length,4)
+})
+
+test('旧缓存损坏时从官网转至 GitHub，原文件不被覆盖',async t=>{
+  const {installation,update,old,calls}=await repairFixture(t,(url,opt,bytes)=>url.startsWith('https://walangx.cn/')?new Response(null,{status:404}):new Response(opt.method==='HEAD'?null:bytes,{headers:{'content-length':String(bytes.length)}}))
+  await writeFile(installation.previous,'damaged');update.start(candidate);assert.equal((await update.settled()).phase,'ready')
+  assert.match(calls.at(-1)[0],/^https:\/\/github.com\//);assert.deepEqual(await readFile(update.rollbackPath),old)
+  assert.equal(await readFile(installation.previous,'utf8'),'damaged')
+})
+
+test('有效原安装包无需联网；断网或下载散列不匹配时不交接',async t=>{
+  const valid=await repairFixture(t);await writeFile(valid.installation.previous,valid.old)
+  valid.update.start(candidate);assert.equal((await valid.update.settled()).phase,'ready');assert.equal(valid.calls.length,0)
+  for(const response of [()=>{throw Error('offline')},(_url,opt,bytes)=>new Response(opt.method==='HEAD'?null:Buffer.alloc(bytes.length),{headers:{'content-length':String(bytes.length)}})]){
+    const {update,directory}=await repairFixture(t,response);update.start(candidate);assert.equal((await update.settled()).phase,'failed');assert.equal(await update.prepare(candidate),null)
+    assert.deepEqual(await readFile(join(directory,name)),data)
+  }
 })
 
 test('官网安装包中断时从 GitHub 官方资产继续下载并校验', async t => {

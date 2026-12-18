@@ -1,4 +1,4 @@
-const ENTRY_LIMIT = 12
+const ENTRY_LIMIT = 56 // Up to eight references and 24 independent prompt/output pairs.
 const nodeKinds = new Set(['info', 'image_input', 'image_prompt', 'image_output'])
 const clean = (value, size) => typeof value === 'string' ? value.trim().slice(0, size) : ''
 
@@ -22,10 +22,12 @@ export function normalizeTaskWorkflow(input) {
     const parents = deps.map(dep => nodes.find(node => node.id === dep))
     if (kind === 'image_input' && deps.length) return null
     if (kind === 'image_output' && (parents.length !== 1 || parents[0].kind !== 'image_prompt')) return null
-    if (kind === 'image_prompt' && !parents.every(parent => ['image_input', 'info'].includes(parent.kind))) return null
+    if (kind === 'image_prompt' && !parents.every(parent => ['image_input', 'image_output', 'info'].includes(parent.kind))) return null
     const level = deps.length ? 1 + Math.max(...deps.map(dep => levels.get(dep))) : 0
     levels.set(id, level)
-    nodes.push({ id, kind, title, goal, action, output, dependsOn: deps.slice(), level })
+    const sourceIndex = entry.sourceIndex
+    if (sourceIndex !== undefined && (kind !== 'image_input' || !Number.isInteger(sourceIndex) || sourceIndex < 0 || sourceIndex >= 8)) return null
+    nodes.push({ id, kind, title, goal, action, output, dependsOn: deps.slice(), level, ...(sourceIndex !== undefined ? {sourceIndex} : {}) })
   }
   for (const node of nodes) {
     if (node.kind === 'image_input' && !nodes.some(child => child.kind === 'image_prompt' && child.dependsOn.includes(node.id))) return null
