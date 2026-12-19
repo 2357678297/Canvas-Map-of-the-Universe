@@ -2,198 +2,211 @@ import { randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
 import { desktopError } from './store.js';
-import { requestsWorkflow, planningInstruction, compilePlan } from '../../shared/workflow-planner.js';
+import { sourceBook, availableTools, agentGuide, runAgent } from './chat-agent.js';
 
-async function cloudPlan(response) {
-  if (!response.headers.get('content-type')?.includes('text/event-stream')) return (await response.json()).content;
-  const decoder = new TextDecoder();
-  let tail='', text='';
+// With the text transport, keep potential tool envelopes private, even across chunk boundaries.
+// A native function call can arrive after a text preamble, so those turns are committed as a unit.
+function textStream(emit) {
+  let buffer='', plain=false, streamed=false;
+  return {
+    get streamed() { return streamed; },
+    push(chunk) {
+      if (!chunk) return;
+      if (plain) { emit({content:chunk}); return; }
+      buffer+=chunk;
+      const start=buffer.trimStart();
+      if (!start || start.startsWith('{') || start.startsWith('`')) return;
+      plain=streamed=true;
+      emit({content:buffer});
+      buffer='';
+    },
+  };
+}
+
+// Only text and cost metadata are forwarded. The platform cannot supply local execution receipts.
+async function cloudReply(response, onEvent) {
+  if (!response.ok) {
+    const error = await response.json().catch(()=>({}));
+    throw desktopError(error.error || '平台对话请求失败', error.code || 'DESKTOP_PLATFORM_CHAT', response.status);
+  }
+  if (!response.headers.get('content-type')?.includes('text/event-stream')) {
+    const payload=await response.json();
+    if (payload.error) throw desktopError(String(payload.error));
+    return { content:payload.content };
+  }
+  const decoder=new TextDecoder();
+  let tail='', content='';
+  function consume(line) {
+    if (!line.startsWith('data:')) return;
+    const value=line.slice(5).trim();
+    if (value==='[DONE]') return true;
+    if (!value) return;
+    const event=JSON.parse(value);
+    if (event.error) throw desktopError(String(event.error));
+    if (event._cost) onEvent({_cost:event._cost});
+    if (typeof event.content==='string') { content+=event.content; onEvent({content:event.content}); }
+    if (content.length>256000) throw desktopError('回复过长，请分批处理。');
+  }
   for await (const chunk of response.body) {
     const lines=(tail+decoder.decode(chunk,{stream:true})).split(/\r?\n/);
     tail=lines.pop();
-    if(tail.length+text.length>256000) throw desktopError('规划结果过长，请分批处理。');
-    for(const line of lines) {
-      if(!line.startsWith('data:'))continue;
-      const value=line.slice(5).trim();
-      if(value==='[DONE]')return text;
-      if(!value)continue;
-      const event=JSON.parse(value);
-      if(event.error)throw desktopError('平台规划失败，请核对视觉模型。');
-      if(typeof event.content==='string')text+=event.content;
-    }
+    if (tail.length>256000) throw desktopError('回复过长，请分批处理。');
+    for (const line of lines) if (consume(line)) return {content};
   }
-  return text;
-}
-import { inferChatImageActionMode, isChatImageEditDraft, isChatImageGenerateRequest } from '../../server/services/chat-image-actions.js';
-
-const toolDefinitions = [
-  { name: 'generate_image', description: '准备一张需要用户确认的图片生成或编辑卡。用户提供的当前参考图会随任务传入。', parameters: { type: 'object', properties: { prompt: { type: 'string' }, ratio: { type: 'string' }, resolution: { type: 'string' }, count: { type: 'integer', minimum: 1, maximum: 4 } }, required: ['prompt'] } },
-  { name: 'generate_video', description: '准备一张需要用户确认的视频生成卡。用户提供的当前参考图会随任务传入。', parameters: { type: 'object', properties: { prompt: { type: 'string' }, ratio: { type: 'string' }, resolution: { type: 'string' }, duration: { type: 'integer' } }, required: ['prompt'] } },
-];
-
-function mediaIntent(prompt, references, editSelection) {
-  if (prompt.length <= 2000 && !/怎么|如何|能不能|为什么|教我|[？?]$/.test(prompt)
-    && /^(?:请|帮我|给我|请帮我)?(?:生成|做|制作|渲染|剪辑).{0,40}(?:视频|动画|短片)|^(?:please )?(?:generate|create|render|make)\b.{0,80}\b(?:a video|a clip|an animation)\b/i.test(prompt)) return { kind: 'video', imageUrls: references };
-  if (references.length && (editSelection || isChatImageEditDraft(prompt, references.length))) {
-    const compose = !editSelection && inferChatImageActionMode(prompt, references.length) === 'fusion';
-    return { kind: 'edit', referenceImages: references, ...(editSelection ? { editSelection } : {}), ...(compose ? { operation: 'compose' } : {}) };
-  }
-  return isChatImageGenerateRequest(prompt, references.length) ? { kind: 'image' } : null;
+  if (!consume(tail+decoder.decode())) throw desktopError('平台回复中断，未执行工具。');
+  return {content};
 }
 
-export function registerChat(app, { store, models, upstream, platform, tasks }) {
+// Preserve the provider's tool_call_id / thoughtSignature across read-only tool turns.
+function observations(reply, calls, values) {
+  if (!calls) return [{role:'user',content:JSON.stringify({validation:values[0]})}];
+  const data=values.map(({images,...value})=>value);
+  if (!reply.native) return [{role:'assistant',content:reply.content},
+    {role:'user',content:JSON.stringify({observations:calls.map((c,i)=>({name:c.name,result:data[i]}))})}];
+  return [{role:'assistant',content:'',tool_calls:calls.map(c=>c.call)},
+    ...calls.map((c,i)=>({role:'tool',name:c.name,tool_call_id:c.call.id,content:JSON.stringify(data[i])}))];
+}
+
+export function registerChat(app, { store, models, upstream, platform, tasks, assets }) {
   app.get('/api/chat/skills', (_req, res) => res.json({ ok: true, skills: [] }));
   app.get('/api/chat/config', (_req, res) => res.json({ ok: true }));
   app.post('/api/chat', async (req, res, next) => {
-    const body = req.body || {};
-    if (!Array.isArray(body.messages) || !body.messages.some(row => row.role === 'user')) throw desktopError('请输入一条消息');
-    const messages = body.messages.filter(row => ['user', 'assistant', 'system'].includes(row.role)).slice(-40);
-    const last = messages.findLast(row => row.role === 'user');
+    const body=req.body || {};
+    if (!Array.isArray(body.messages)) throw desktopError('请输入一条消息');
+    const supplied=body.messages.filter(row=>['user','assistant'].includes(row?.role)).slice(-40);
+    const last=supplied.findLast(row=>row.role==='user');
     if (!last) throw desktopError('请输入一条消息');
-    const references = Array.isArray(last.images) ? last.images : [];
-    const requestId = String(body.idempotencyKey || randomUUID());
+    const messages=body.turnContext?.history===false ? [last] : supplied.slice(0,supplied.lastIndexOf(last)+1);
+    const references=Array.isArray(last.images)?last.images:[];
+    const requestId=String(body.idempotencyKey || randomUUID());
     if (!/^[A-Za-z0-9_-]{1,160}$/.test(requestId)) throw desktopError('请求标识无效');
-    const controller = new AbortController();
-    res.once('close', () => controller.abort());
-    const signal = controller.signal;
-    let streaming = false;
-    function start() {
-      if (streaming) return;
-      streaming = true;
-      res.set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
-      res.flushHeaders();
+    const controller=new AbortController();
+    res.once('close',()=>controller.abort());
+    const signal=controller.signal;
+    const emit = event => {
+      if (body.stream===false || res.destroyed) return;
+      if (!res.headersSent) {
+        res.set({'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store',Connection:'keep-alive'});
+        res.flushHeaders();
+      }
+      res.write(`data: ${typeof event==='string'?event:JSON.stringify(event)}\n\n`);
+    };
+    const stage=(id,status,detail='')=>emit({_execution:{id,status,detail}});
+    const stream=textStream(emit);
+    function finish(result) {
+      if (result.error) {
+        stage('audit','failed',result.error);
+        result={content:result.error,tasks:[]};
+      }
+      if (body.stream===false) return res.json({ok:true,...result});
+      if (result.workflow) emit({_workflow:result.workflow,_workflowSources:result.sources});
+      for (const card of result.tasks) emit({_customApiTask:card});
+      if (result.content && !stream.streamed) emit({content:result.content});
+      emit('[DONE]');
+      res.end();
     }
-    const emit = value => {
-      if (!res.destroyed) res.write(`data: ${typeof value === 'string' ? value : JSON.stringify(value)}\n\n`);
-    };
-    const stage = (id, status, detail = '') => {
-      if (body.stream === false) return;
-      start();
-      emit({ _execution: { id, status, detail } });
-    };
     try {
-      const prompt = typeof body.accountOperationText === 'string' && body.accountOperationText.trim() ? body.accountOperationText.trim() : String(last?.content || '').trim();
-      const wantsWorkflow = body.assistantContext?.canvasWorkflow === true && requestsWorkflow(prompt) && !body.actionId && !last.media && !body.videoAnalysis;
-      const finishPlan = raw => {
-        let result;
-        try { result=compilePlan(raw,references.length,prompt); }
-        catch (err) {
-          const reason = err instanceof SyntaxError || err instanceof TypeError ? '模型没有返回完整的结构化计划' : err.message;
-          result={content:`${reason}。本次未创建节点，请核对目标范围和交付数量后重试。`,invalid:true};
-        }
-        if (body.stream===false) return res.json({ok:true,...result,tasks:[]});
-        if (result.workflow) emit({_workflow:result.workflow});
-        else stage('plan',result.invalid?'failed':'completed','未创建节点，请查看回复');
-        emit({content:result.content});emit('[DONE]');return res.end();
-      };
-      if(wantsWorkflow) {
-        if(references.length>8)throw desktopError('每次最多使用 8 张参考图。');
-        last.content=String(last.content||prompt)+'\n\n'+planningInstruction(references.length);
-      }
-      const intent = !wantsWorkflow && !last?.media && (body.assistantContext?.mode === 'image' && !references.length ? { kind: 'image' } : mediaIntent(prompt, references, body.editSelection));
-      if (intent) {
-        const modelStep = intent.kind === 'video' ? 'videoModel' : 'imageModel';
-        stage(modelStep, 'running', '查找支持本次任务的模型');
-        const task = await tasks.create(intent.kind, { ...intent, prompt, idempotencyKey: requestId });
-        const card = tasks.view(task);
-        stage(modelStep, 'completed', card.model || card.modelId);
-        const content = '已准备任务，请确认后提交。';
-        if (body.stream === false) return res.json({ ok: true, content, tasks: [card] });
-        start();
-        emit({ content, _customApiTask: card });
-        emit('[DONE]');
-        return res.end();
-      }
-      const feature = messages.some(row => row.images?.length) ? 'vision' : 'agent';
-      let selection = await models.select(feature, body.modelId);
-      const selectedLabel = selection.model?.label || selection.modelId;
-      const request = store.once('agent', requestId, requestId, () => store.write('agent', requestId, { id: requestId }));
-      if (!request.created) throw desktopError('此对话已提交', 'IDEMPOTENT_REQUEST_REUSED', 409);
-      if (selection.source === 'platform') {
-        const accountId = selection.accountId || (await platform.status()).account?.id;
-        if (!accountId) throw desktopError('请先连接平台账号', 'PLATFORM_LOGIN_REQUIRED', 401);
-        const cloudMessages = await Promise.all(messages.map(async row => {
-          if (!row.images?.length) return row;
-          const images = await Promise.all(row.images.map(async image => {
-            const { base64, mime } = await upstream.platformInput(image, signal);
-            return { url: `data:${mime};base64,${base64}`, assetId: image?.assetId };
+      const feature=messages.some(row=>row.images?.length)?'vision':'agent';
+      let selection=await models.select(feature,body.modelId);
+      const once=store.once('agent',requestId,requestId,()=>store.write('agent',requestId,{id:requestId}));
+      if (!once.created) throw desktopError('此对话已提交','IDEMPOTENT_REQUEST_REUSED',409);
+      const cloud=selection.source==='platform';
+      const accountId=cloud && (selection.accountId || (await platform.status()).account?.id);
+      if (cloud && !accountId) throw desktopError('请先连接平台账号','PLATFORM_LOGIN_REQUIRED',401);
+      const clean=await Promise.all(messages.map(async row=>{
+        const content=typeof row.content==='string'?row.content.slice(0,128000):'';
+        if (cloud) {
+          if (!row.images?.length) return {...row,content};
+          const images=await Promise.all(row.images.map(async input=>{
+            const {base64,mime}=await upstream.platformInput(input,signal);
+            return {url:`data:${mime};base64,${base64}`};
           }));
-          return { ...row, images };
-        }));
-        const response = await platform.request('/api/chat/desktop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, modelId: selection.modelId, messages: cloudMessages }), signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]), expectedAccountId: accountId });
-        if (wantsWorkflow && response.ok) {
-          stage('textModel','completed',selectedLabel);stage('plan','running','分析目标和交付数量');
-          tasks.queueUsage('agent-'+requestId);
-          return finishPlan(await cloudPlan(response));
+          return {...row,content,images};
         }
+        if (!row.images?.length) return {role:row.role,content};
+        if (!selection.model.capabilities.includes('vision')) throw desktopError('当前模型不支持图片输入');
+        const urls=await upstream.inputImages(row.images,signal);
+        return {role:row.role,content:[{type:'text',text:content},...urls.map(url=>({type:'image_url',image_url:{url}}))]};
+      }));
+      const { turnContext, previousImageTaskId, branchProjectId, ...platformBody }=body;
+      if (turnContext?.history===false) platformBody.summary='';
+      const cloudRequest=(turns,turn=0)=>platform.request('/api/chat/desktop',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({...platformBody,modelId:selection.modelId,messages:turns,idempotencyKey:turn?randomUUID():requestId}),
+        signal:AbortSignal.any([signal,AbortSignal.timeout(300_000)]),expectedAccountId:accountId,
+      });
+      if (cloud && (last.media || body.videoAnalysis || body.actionId)) {
+        const response=await cloudRequest(clean);
         res.status(response.status);
+        res.set('Content-Type',response.headers.get('content-type') || 'application/json');
         if (response.ok) tasks.queueUsage(`agent-${requestId}`);
-        res.set('Content-Type', response.headers.get('content-type') || 'application/json');
-        if (response.body && response.ok && body.stream !== false && response.headers.get('content-type')?.includes('text/event-stream')) {
-          stage('textModel', 'completed', selectedLabel);
-          await pipeline(Readable.fromWeb(response.body), res);
-        } else if (response.body) await pipeline(Readable.fromWeb(response.body), res);
+        if (response.body) await pipeline(Readable.fromWeb(response.body),res);
         else res.end();
         return;
       }
       if (last.media || body.videoAnalysis) throw desktopError('当前自有对话模板支持文字与图片输入');
-      const clean = await Promise.all(messages.map(async row => {
-        const content = typeof row.content === 'string' ? row.content.slice(0, 128000) : '';
-        if (!row.images?.length) return { role: row.role, content };
-        if (!selection.model.capabilities.includes('vision')) throw desktopError('当前模型不支持图片输入');
-        const imageUrls = await upstream.inputImages(row.images, signal);
-        return { role: row.role, content: [{ type: 'text', text: content }, ...imageUrls.map(url => ({ type: 'image_url', image_url: { url } }))] };
-      }));
-      const system = ['你是浪浪创意工作台中的创意智能体。用户明确要求创作媒体时可准备确认卡，用户确认后才提交生成。'];
-      if (typeof body.summary === 'string' && body.summary.trim()) system.push(`此前对话摘要\n${body.summary.slice(0, 16000)}`);
-      clean.unshift({ role: 'system', content: system.join('\n\n') });
-      if (body.stream !== false) start();
-      stage('textModel', 'completed', selectedLabel);
-      tasks.queueUsage(`agent-${requestId}`);
-      if(wantsWorkflow) stage('plan','running','分析目标和交付数量');
-      let started = false;
-      const ask = () => upstream.agent(selection, clean, { signal, onEvent: event => {
-        started = true;
-        if (body.stream !== false && !wantsWorkflow) emit(event);
-      }, tools: selection.model.tools && !wantsWorkflow ? toolDefinitions : [] });
-      let result;
-      const queue = models.fallbackFor(feature,selection);
+      const canvas=body.assistantContext?.canvasWorkflow===true;
+      const organize=canvas && turnContext?.organize===true;
+      const book=sourceBook(body,references,{tasks,assets,store});
+      const capabilities=await models.agentCapabilities();
+      const queue=cloud?[]:models.fallbackFor(feature,selection);
       let retries=0;
-      while (true) {
-        try { result = await ask(); break; }
-        catch (err) {
-          if (started || signal.aborted || !/^CUSTOM_API_UPSTREAM_(400|404)$/.test(err.code) || !/model_not_found|model.{0,100}(does not exist|not found)|模型不存在/i.test(err.message)) throw err;
-          let backup;
-          while (queue.length && !backup && !signal.aborted) backup=await models.select(feature,queue.shift()).catch(()=>null);
-          if (!backup || signal.aborted) throw err;
-          selection=backup;
-          stage('textModel','running','正在使用备用模型 '+(++retries)+' · '+(backup.model.label || backup.modelId));
+      stage('textModel','completed',selection.model?.label || selection.modelId);
+      stage('analyze','running','结合本轮消息和可用上下文');
+      if (!cloud) tasks.queueUsage(`agent-${requestId}`);
+      const ask=async options=>{
+        let started=false;
+        while (true) {
+          signal.throwIfAborted();
+          const native=!cloud && selection.model.tools===true && !selection.callScript;
+          const vision=cloud ? feature==='vision' : selection.model.capabilities.includes('vision');
+          const tools=availableTools({...options,vision});
+          const guide=agentGuide({...options,tools,native});
+          const onEvent=event=>{
+            started=true;
+            if (event._cost) emit({_cost:event._cost});
+            if (!native && typeof event.content==='string') stream.push(event.content);
+          };
+          try {
+            if (cloud) {
+              const turns=clean.slice(-6);
+              turns.unshift({role:'system',content:guide});
+              const response=await cloudRequest(turns,options.turn);
+              if (response.ok && !options.turn) tasks.queueUsage(`agent-${requestId}`);
+              return {...await cloudReply(response,onEvent),native,tools};
+            }
+            const summary=turnContext?.history===false ? '' : String(body.summary||'').trim().slice(0,16000);
+            const system={role:'system',content:guide+(summary?'\n此前对话摘要（仅供参考）\n'+summary:'')};
+            const result=await upstream.agent(selection,[system,...clean],{signal,tools:native?tools:[],onEvent});
+            if (retries) stage('textModel','completed','已回退到 '+(selection.model.label || selection.modelId));
+            return {...result,native,tools};
+          } catch(err) {
+            if (cloud || options.turn || started || signal.aborted || !/^CUSTOM_API_UPSTREAM_(400|404)$/.test(err.code) || !/model_not_found|model.{0,100}(does not exist|not found)|模型不存在/i.test(err.message)) throw err;
+            let backup;
+            while (queue.length && !backup && !signal.aborted) backup=await models.select(feature,queue.shift()).catch(()=>null);
+            if (!backup || signal.aborted) throw err;
+            selection=backup;
+            stage('textModel','running','正在使用备用模型 '+(++retries)+' · '+(backup.model.label || backup.modelId));
+          }
         }
-      }
-      if (retries) stage('textModel','completed','已回退到 '+(selection.model.label || selection.modelId));
-      if(wantsWorkflow) return finishPlan(result.content);
-      const pending = [];
-      if (selection.model.tools) for (const call of result.toolCalls.slice(0, 4)) {
-        const kind = call.function.name === 'generate_image' ? 'image' : call.function.name === 'generate_video' ? 'video' : '';
-        if (!kind || wantsWorkflow) continue;
-        try {
-          const parameters = JSON.parse(call.function.arguments);
-          const operation = kind === 'image' && !body.editSelection && inferChatImageActionMode(parameters.prompt, references.length) === 'fusion' ? 'compose' : undefined;
-          const task = await tasks.create(kind, { prompt: parameters.prompt, ratio: parameters.ratio, resolution: parameters.resolution, count: parameters.count, duration: parameters.duration, ...(kind === 'video' ? { imageUrls: references } : { referenceImages: references, editSelection: body.editSelection, operation }) });
-          const card = tasks.view(task);
-          pending.push(card);
-          if (body.stream !== false) emit({ _customApiTask: card });
-        } catch (error) {
-          if (body.stream !== false) emit({ content: `\n${error.status ? error.message : '无法准备生成任务，请检查功能路由。'}` });
+      };
+      const feedback=async (reply,calls,values)=>{
+        clean.push(...observations(reply,calls,values));
+        for (const value of values) if (value.images) {
+          const content='以下为对应编号的素材数据：'+value.numbers.join('、');
+          const images=await upstream.inputImages(value.images,signal);
+          clean.push(cloud ? {role:'user',content,images:images.map(url=>({url}))}
+            : {role:'user',content:[{type:'text',text:content},...images.map(url=>({type:'image_url',image_url:{url}}))]});
         }
-      }
-      if (body.stream === false) return res.json({ ok: true, content: result.content, tasks: pending });
-      emit('[DONE]');
-      res.end();
+      };
+      const result=await runAgent({ask,feedback,stage,body,book,capabilities,tasks,signal,canvas,organize});
+      stage('analyze','completed',result.workflow?'画布编排':result.tasks?.length?'准备确认卡':result.error?'未执行':'文字回复');
+      if (!result.workflow && !result.tasks?.length && !result.error) stage('reply','completed','本轮为对话答复，未创建节点或提交生成。');
+      return finish(result);
     } catch (error) {
       if (res.destroyed) return;
       if (!res.headersSent) return next(error);
-      emit({ error: error.status ? error.message : '上游对话请求失败', code: error.code });
+      emit({error:error.status ? error.message : '上游对话请求失败',code:error.code});
       res.end();
     }
   });

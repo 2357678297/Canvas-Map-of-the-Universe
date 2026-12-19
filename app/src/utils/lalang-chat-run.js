@@ -199,7 +199,7 @@ export function createLalangChatRun({ message, isCurrent = () => true, ownerUser
       if (!String(message.c || '').trim() && !message.action && !message.generation && !message.videoScriptResult && !message.recharge && !message.balance && !message.customApi && !message.customApiTasks?.length) {
         throw new Error('未收到回复正文，请重试。')
       }
-      validate?.(message)
+      if (validate) await waitFor(() => validate(message))
       finish('completed')
     },
     fail(error) {

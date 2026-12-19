@@ -156,10 +156,30 @@ test('multiple fallbacks follow selection order, stop on success and clear on sa
   await put([]);await ask(502);assert.equal(calls.length,4);
 });
 
+test('chat task changes only its own generation model and rejects incompatible choices',async t=>{
+  const {calls,request,saveModels}=await setup(t,(res,req)=>{
+    if(req.url!=='/v1/chat/completions')return false;
+    const content=JSON.stringify({walangx:1,calls:[{name:'generate_image',args:{prompt:'草地上的猫咪',sources:[]}}]});
+    res.setHeader('content-type','application/json');res.end(JSON.stringify({choices:[{message:{content}}]}));return true;
+  });
+  await saveModels(['first','second','hidden','text'].map(id=>({id,model:id,adapter:id==='text'?'chat_completions':'openai-images'})));
+  const candidates=['first','second'].map(modelId=>({source:'custom',modelId}));
+  await request('/api/desktop/routes/text-to-image',{candidates,default:candidates[0]},'PUT');
+  const create=async()=> (await request('/api/chat',{stream:false,assistantContext:{mode:'image'},messages:[{role:'user',content:'生成一张草地上的猫咪图片'}]})).tasks[0];
+  const task=await create();const path='/api/me/custom-api/tasks/'+task.id;
+  assert.equal(task.modelId,'first');assert.deepEqual((await request('/api/desktop/tasks/'+task.id+'/models')).options.map(m=>m.value),['desktop:first','desktop:second']);
+  for(const id of ['text','hidden']) await request(path,{modelId:'desktop:'+id},'PUT',409);
+  const edited=await request(path,{modelId:'desktop:second',prompt:'测试新提示词',parameters:task.parameters},'PUT');assert.equal(edited.task.modelId,'second');assert.deepEqual(calls.map(c=>c.url),['/v1/chat/completions']);
+  await request(path+'/confirm',{});for(let i=0;i<50&&calls.length<2;i++)await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal(calls.length,2);assert.equal(calls[1].body.model,'second');assert.match(calls[1].body.prompt,/测试新提示词/);
+  assert.equal((await create()).modelId,'first');await request(path,{modelId:'desktop:first'},'PUT',409);
+});
+
 test('visual planner receives the attachment and builds separate branches without generating media', async t => {
   let answer;
   const {calls,request,saveModels}=await setup(t,res=>{
-    res.setHeader('content-type','application/json');res.end(JSON.stringify({choices:[{message:{content:JSON.stringify(answer)}}]}));return true;
+    const content=answer.question || JSON.stringify({walangx:1,calls:[{name:'plan_canvas_workflow',args:answer}]});
+    res.setHeader('content-type','application/json');res.end(JSON.stringify({choices:[{message:{content}}]}));return true;
   });
   await saveModels([{id:'planner',model:'qa-vision',adapter:'chat_completions',capabilities:['agent','vision'],tools:false}]);
   const ask=content=>request('/api/chat',{stream:false,modelId:'desktop:planner',messages:[{role:'user',content,images:[image]}],assistantContext:{canvasWorkflow:true}});
@@ -169,6 +189,78 @@ test('visual planner receives the attachment and builds separate branches withou
   assert.equal(result.workflow.nodes.length,21);assert.deepEqual(result.tasks,[]);
   answer={question:'请选择要处理的区域'};assert.equal((await ask('做个工作流')).workflow,undefined);
   assert.equal(calls.length,2);
+});
+
+test('agent uses the real tool catalog, can just answer, inspect and then plan without trigger words',async t=>{
+  const replies=[];
+  const {calls,request,saveModels}=await setup(t,res=>{
+    res.setHeader('content-type','application/json');
+    res.end(JSON.stringify({choices:[{message:replies.shift()}]}));return true;
+  });
+  const call=(name,args,id)=>({id,type:'function',function:{name,arguments:JSON.stringify(args)}});
+  await saveModels([{id:'llm',model:'test',adapter:'chat_completions',capabilities:['agent'],tools:true}]);
+  const ask=(content,idempotencyKey)=>request('/api/chat',{stream:false,assistantContext:{canvasWorkflow:true},idempotencyKey,
+    turnContext:{nodes:[{kind:'info',title:'配色要求',text:'只做灰阶',key:'not-api-key'}]},messages:[{role:'user',content}]});
+  replies.push({content:'先讨论，不调用工具。'});
+  const answer=await ask('用户说“做一张图，给我工作流”，解释这句话，不要动手。','discuss');
+  assert.deepEqual(answer.tasks,[]);assert.equal(answer.workflow,undefined);
+  const graph={goal:'细化展览文案',title:'小展览',nodes:['资料','审核'].map((v,i)=>({id:i?'review':'brief',kind:'info',title:v,action:v,goal:v,output:v,dependsOn:i?['brief']:[]}))};
+  replies.push({content:'',tool_calls:[call('read_tools',{},'inventory'),call('read_context',{},'context')]},
+    {content:'已生成两张图片',tool_calls:[call('plan_canvas_workflow',graph,'write')]});
+  const result=await ask('把墙上这段拆成两步，放右边。','exhibit');
+  assert.equal(result.workflow.nodes.length,2);assert.equal(result.workflow.nodes[1].dependsOn[0],'brief');
+  assert.ok(!result.content.includes('已生成'));assert.equal(calls.length,3);
+  const read=calls[2].body.messages.filter(m=>m.role==='tool');
+  assert.deepEqual(read.map(m=>m.tool_call_id),['inventory','context']);
+  assert.match(read[1].content,/只做灰阶/);assert.ok(!read[1].content.includes('not-api-key'));
+  assert.ok(!calls[1].body.tools.some(t=>t.function.name==='generate_image'));
+  await assert.rejects(ask('再次执行','exhibit'),/已提交/);assert.equal(calls.length,3);
+});
+
+test('non-native assistant can repair invalid sources, declines loops, cannot use credentials or trigger generation',async t=>{
+  const replies=[];
+  const {calls,request,saveModels}=await setup(t,res=>{
+    res.setHeader('content-type','application/json');res.end(JSON.stringify({choices:[{message:{content:replies.shift()}}]}));return true;
+  });
+  await saveModels([{id:'llm',model:'text',adapter:'chat_completions',capabilities:['agent']},{id:'paint',model:'image',adapter:'openai-images'}]);
+  const action=(name,args)=>JSON.stringify({walangx:1,calls:[{name,args}]});
+  const ask=()=>request('/api/chat',{stream:false,sessionId:'a',messages:[{role:'user',content:'Use the same layout in another season.'}]});
+  replies.push(action('generate_image',{prompt:'出图',sources:[9]}),'你指的是哪一张图？');
+  const clarification=await ask();assert.equal(clarification.tasks.length,0);assert.match(clarification.content,/哪一张/);
+  assert.match(calls[1].body.messages.at(-1).content,/编号/);
+  replies.push(action('generate_image',{prompt:'x',modelId:'override'}),action('confirm',{taskId:'q'}));
+  const blocked=await ask();assert.deepEqual(blocked.tasks,[]);assert.match(blocked.content,/未执行/);
+  replies.push(...Array(4).fill(action('read_tools',{})));
+  const exhausted=await ask();assert.match(exhausted.content,/停止/);assert.equal(calls.length,8);
+  assert.ok(calls.every(c=>c.url==='/v1/chat/completions' && !JSON.stringify(c.body).includes(secret)));
+});
+
+test('read_images is opt-in, rebinds by scope, and can combine prior outputs without resubmitting them',async t=>{
+  const answers=[];
+  const {request,calls,saveModels}=await setup(t,(res,req)=>{
+    if(req.url!=='/v1/chat/completions')return false;
+    res.setHeader('content-type','application/json');
+    res.end(JSON.stringify({choices:[{message:{content:answers.shift()}}]}));return true;
+  });
+  await saveModels([{id:'llm',model:'llm',adapter:'chat_completions',capabilities:['agent','vision']},{id:'brush',model:'brush',adapter:'openai-images'}]);
+  const ask=(sessionId,ctx)=>request('/api/chat',{stream:false,sessionId,turnContext:ctx,assistantContext:{canvasWorkflow:true},messages:[{role:'user',content:'retain the outline'}]});
+  const reply=(name,args)=>JSON.stringify({walangx:1,calls:[{name,args}]});
+  const {task}=await request('/api/desktop/tasks',{kind:'image',chatSession:'alpha',prompt:'original illustration'});
+  const path='/api/desktop/tasks/'+task.id;
+  await request(path+'/confirm',{});
+  for(let i=0;i<100 && (await request(path)).task.status!=='completed';i++)await new Promise(r=>setTimeout(r,15));
+  const scope={tasks:[task.id],earlier:[{role:'user',text:'earlier scope'}]};
+  answers.push('no previous result','no history');
+  await ask('beta',{tasks:scope.tasks});await ask('alpha',{...scope,history:false});
+  for(const c of calls.slice(-2))assert.doesNotMatch(JSON.stringify(c.body),/历史任务 1 的成图|earlier scope|original illustration/);
+  answers.push(reply('read_context',{}),reply('read_images',{sources:[1]}),reply('generate_image',{sources:[1],prompt:'色温调整',count:1}));
+  const result=await ask('alpha',scope);
+  assert.equal(result.tasks[0].feature,'image-to-image');assert.equal(result.tasks[0].status,'confirmation_required');
+  const turns=calls.slice(-3).map(c=>c.body.messages);
+  assert.doesNotMatch(JSON.stringify(turns[0]),/original illustration|data:image/);
+  assert.match(JSON.stringify(turns[1]),/original illustration/);assert.match(JSON.stringify(turns[1]),/earlier scope/);
+  assert.equal(turns[2].at(-1).content[1].image_url.url,image);
+  assert.equal(calls.filter(c=>c.url.startsWith('/v1/images/')).length,1);
 });
 
 test('picker keeps six image templates in reference order; every starter parses without executing', () => {

@@ -2,6 +2,7 @@ export const executionTitles = Object.freeze({
   canvas: '读取画布', input: '准备输入', model: '查看模型', textModel: '查看文本模型',
   imageModel: '查看图像模型', videoModel: '查看视频模型', reply: '生成回复',
   plan: '创建工作流', draft: '创建生成流程', submit: '提交生成', audio: '生成音频',
+  analyze: '理解请求', inspect: '读取工具与上下文', purpose: '确认任务目标', audit: '核对结果',
 })
 const states = new Map([
   ['confirmation_required', 'confirmation_required'], ['awaiting_details', 'confirmation_required'],
@@ -29,6 +30,42 @@ export function settleExecutionSteps(message, status, detail = '') {
   for (const step of message.executionSteps || []) {
     if (step.status === 'running') setExecutionStep(message, step.id, status, detail)
   }
+}
+
+// Read back what the project actually retained, not what the model intended to write.
+export function auditCanvas(workflow, groupId, sources, document) {
+  const ids = new Map((document?.nodes || []).filter(n=>n.groupId===groupId).map(n=>[n.id,n]))
+  const edges = new Set((document?.links || []).map(link=>`${link.from}→${link.to}`))
+  let links=0, outputs=0
+  for (const n of workflow.nodes) {
+    const id=`${groupId}_${n.id}`, saved=ids.get(id)
+    if (!saved || saved.workflowKind!==n.kind) throw Error(`节点「${n.title}」未通过回读核对。`)
+    if (n.kind==='image_input' && (!saved.assetId || saved.assetId!==sources[n.sourceIndex]?.assetId)) throw Error('参考图与计划不一致。')
+    if (n.kind==='image_output') outputs++
+    for (const from of n.dependsOn) {
+      if (!edges.has(`${groupId}_${from}→${id}`)) throw Error(`节点「${n.title}」缺少前置连线。`)
+      links++
+    }
+  }
+  return `${workflow.nodes.length} 个节点、${links} 条连线${outputs ? `、${outputs} 个图片输出位` : ''}`
+}
+
+export function auditMedia(tasks) {
+  const rows=tasks || []
+  const pending=rows.filter(t=>t.status==='confirmation_required').length
+  const active=rows.filter(t=>['processing','submitting','queued','pending'].includes(t.status)).length
+  const failed=rows.filter(t=>t.status==='failed').length
+  const cancelled=rows.filter(t=>t.status==='cancelled').length
+  let saved=0, missing=0
+  for (const task of rows.filter(t=>t.status==='completed')) {
+    const received=new Set((task.outputs || []).map(item=>item?.id || item?.url).filter(Boolean)).size
+    saved+=received
+    missing+=Math.max(0, (Number(task.parameters?.count) || 1)-received)
+  }
+  const detail=[saved && `已收到 ${saved} 份素材`,missing && `少于预期 ${missing} 份`,failed && `${failed} 个任务失败`,cancelled && `${cancelled} 个已取消`,active && `${active} 个处理中`,pending && `${pending} 个待确认`].filter(Boolean).join('，')
+  const status=active?'running':pending?'confirmation_required':failed || missing ? (saved?'partial':'failed') : cancelled ? (saved?'partial':'cancelled') : saved?'completed':'interrupted'
+  const next=pending?'请核对任务卡后确认。':active?'请等待实际结果。':failed||missing?'请核对任务详情，未自动重试。':'等待你的下一步指示。'
+  return {status, detail, report:`${detail || '尚未收到有效回执'}。${next}`}
 }
 
 function taskRows(task, key) {
@@ -63,7 +100,9 @@ export function taskExecutionRows(message) {
       if (step.id === 'model' && activeTasks.some(task => [task.model, task.modelId].includes(step.detail))) return false
       return step.id !== 'draft' && (step.id !== 'submit' || step.status === 'failed')
     })
-    return [...earlier, ...taskRowsWithModel]
+    if (!message.agentTasks) return [...earlier, ...taskRowsWithModel]
+    const {status,detail}=auditMedia(activeTasks)
+    return [...earlier, ...taskRowsWithModel, {id:'audit', title:executionTitles.audit, status, detail}]
   }
   const gen = message?.generation
   if (gen && !gen.submissionPending) {

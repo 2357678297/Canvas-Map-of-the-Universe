@@ -15,12 +15,13 @@ defineOptions({ name: 'AssistantMessage', inheritAttrs: false })
 const props = defineProps({
   message: { type: Object, required: true },
   streaming: { type: Boolean, default: false },
+  branchable: Boolean,
   canRetry: { type: Boolean, default: false },
   copied: { type: Boolean, default: false },
   copyBusy: { type: Boolean, default: false },
   canLocateWorkflow: Boolean,
 })
-const emit = defineEmits(['copy', 'retry', 'locate-workflow'])
+const emit = defineEmits(['branch','copy', 'retry', 'locate-workflow'])
 
 const disclosureId = `deeix-thinking-${useId()}`
 const thinkingOpen = ref(false)
@@ -188,6 +189,9 @@ function retryMessage() {
         <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
           <rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h4" />
         </svg>
+      </button>
+      <button v-if="branchable && hasContent" class="deeix-assistant-message__action" type="button" title="从这里新建分支" aria-label="从这里新建分支" @click="emit('branch', message)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M6 8v8m0-4c8 0 12 0 12-4"/><circle cx="6" cy="5" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="6" cy="19" r="3"/></svg>
       </button>
       <button v-if="canRetry" class="deeix-assistant-message__action" type="button" title="重试回复" aria-label="重试回复" @click="retryMessage">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">

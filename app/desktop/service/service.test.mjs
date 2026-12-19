@@ -645,6 +645,7 @@ test('desktop workspace persists local media, project chat and video work across
   let service;
   const usage = new Set();
   const paths = [];
+  const scenePrompt = '生成一张可口可乐放在背景是蓝天白云的白色水泥墙上的清朗场景上';
   const provider = createServer(async (req, res) => {
     const input = [];
     for await (const chunk of req) input.push(chunk);
@@ -654,8 +655,8 @@ test('desktop workspace persists local media, project chat and video work across
     if (req.url === '/v1/models') return res.end(JSON.stringify({ data: [{ id: 'image' }, { id: 'chat' }, { id: 'video' }] }));
     if (req.url === '/v1/chat/completions') {
       const body = JSON.parse(bytes);
-      const wantsCard = body.messages.some(message => message.content === 'make an image');
-      if (wantsCard) return res.end(JSON.stringify({ choices: [{ message: { content: '', tool_calls: [{ id: 'call1', function: { name: 'generate_image', arguments: JSON.stringify({ prompt: 'a circle' }) } }] } }] }));
+      const input = body.messages.at(-1).content;
+      if (input === 'make an image' || input === scenePrompt) return res.end(JSON.stringify({ choices: [{ message: { content: '', tool_calls: [{ id: 'call1', function: { name: 'generate_image', arguments: JSON.stringify({ prompt: input === scenePrompt ? input : 'a circle' }) } }] } }] }));
       return res.end(JSON.stringify({ choices: [{ message: { content: '本机对话正常' } }] }));
     }
     if (req.url === '/v1/images/edits' && !bytes.includes(Buffer.from('name="mask"'))) {
@@ -728,7 +729,7 @@ test('desktop workspace persists local media, project chat and video work across
     const chat = await req('/api/chat', { messages: [{ role: 'user', content: 'make an image' }], stream: false });
     assert.equal(chat.tasks[0].status, 'confirmation_required');
     assert.equal(chat.tasks[0].modelId, 'p');
-    const scenePrompt = '生成一张可口可乐放在背景是蓝天白云的白色水泥墙上的清朗场景上';
+    assert.equal(chat.tasks[0].prompt, 'a circle', '沿用模型工具参数，而非直接套原句');
     const beforeScene = paths.length;
     const scene = await fetch(service.origin + '/api/chat', {
       method: 'POST', headers: { 'x-walangx-desktop-session': token, 'Content-Type': 'application/json' },
@@ -740,8 +741,8 @@ test('desktop workspace persists local media, project chat and video work across
     assert.equal(sceneTask?.kind, 'image');
     assert.equal(sceneTask?.modelId, 'p');
     assert.equal(sceneTask?.prompt, scenePrompt);
-    assert.deepEqual(events.filter(event => event._execution).map(event => [event._execution.id, event._execution.status]), [['imageModel', 'running'], ['imageModel', 'completed']]);
-    assert.equal(paths.length, beforeScene, '编排预览不调用文本或出图接口');
+    assert.ok(events.some(event=>event._execution?.id==='purpose' && event._execution.status==='completed'));
+    assert.deepEqual(paths.slice(beforeScene), ['/v1/chat/completions'], '自然语言委托先询问模型，确认前不调用出图接口');
     const response = await fetch(service.origin + '/api/chat', { method: 'POST', headers: { 'x-walangx-desktop-session': token, 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] }) });
     assert.match(await response.text(), /本机对话正常.*\[DONE\]/s);
 
@@ -765,7 +766,7 @@ test('desktop workspace persists local media, project chat and video work across
       assert.deepEqual(Buffer.from(await reopened.arrayBuffer()), png);
     }
     assert.equal((await service.request('/api/canvas/images/mine')).total, 5);
-    assert.equal(usage.size, 5);
+    assert.equal(usage.size, 6, '两个媒体委托和普通消息各调用一次对话模型');
     assert.equal(service.holdForLiveRestart(), '');
     const duringUpdate = await fetch(service.origin + '/health', { headers: { 'x-walangx-desktop-session': token } });
     assert.equal(duringUpdate.status, 503);
@@ -798,7 +799,9 @@ test('desktop routes keep local Gemini and platform requests on their selected s
       ] });
       if (path === '/api/function-routes') return Response.json({ routes: { 'lalang-chat': { modelId: 'official-agent', options: [{ id: 'official-agent', features: ['agent'] }] } } });
       if (path === '/api/chat/desktop') {
-        assert.equal(JSON.parse(init.body).modelId, 'official-agent');
+        const turn=JSON.parse(init.body);
+        assert.equal(turn.modelId, 'official-agent');
+        if (turn.messages.at(-1).content==='画一张红色海报') return Response.json({content:JSON.stringify({walangx:1,calls:[{name:'generate_image',args:{prompt:'红色海报',sources:[]}}]})});
         return Response.json({ content: '平台 Agent 正常' });
       }
       if (path === '/api/generate/image2') {
@@ -849,7 +852,8 @@ test('desktop routes keep local Gemini and platform requests on their selected s
     assert.deepEqual(mediaChat.tasks.map(({ ownerUserId, source, modelId, status }) => ({ ownerUserId, source, modelId, status })), [
       { ownerUserId: 'desktop', source: 'custom', modelId: 'gemini-image', status: 'confirmation_required' },
     ]);
-    assert.equal(platformCalls.filter(path => path === '/api/chat/desktop').length, 1);
+    assert.equal(platformCalls.filter(path => path === '/api/chat/desktop').length, 2);
+    assert.equal(mediaChat.tasks[0].prompt,'红色海报');
     assert.equal(localCalls.length, 1);
     const settings = await req('/api/desktop/settings');
     assert.equal(settings.connections[0].hasKey, true);

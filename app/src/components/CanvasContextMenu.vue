@@ -13,7 +13,7 @@
           :disabled="imagePending || key==='prompt' && !menu.hasPrompt || key==='group' && !grouped && pickedCount<2"
           :title="key==='prompt' && !menu.hasPrompt ? '此图片没有提示词' : key==='group' && !grouped && pickedCount<2 ? '请先选择至少两个节点' : ''"
           @keydown.space.stop @keyup.space.stop @click.stop="emit('image-action', key, menu.cardId)">
-          <span class="canvas-context-icon"><svg aria-hidden="true"><use :href="'#wc-icon-'+icon" /></svg></span><strong>{{ key==='group' && grouped ? '导出节点组…' : label }}</strong>
+          <span class="canvas-context-icon"><svg aria-hidden="true"><use :href="'#wc-icon-'+icon" /></svg></span><strong>{{ key==='group' && grouped ? '导出节点组…' : label }}</strong><kbd v-if="key==='delete' && pickedCount===1">Delete</kbd>
         </button>
       </template>
     </template>

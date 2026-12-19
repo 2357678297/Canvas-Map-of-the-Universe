@@ -554,7 +554,7 @@ function registerIpc() {
     return {ok:true}
   }, WORKBENCH_URL)
   register('copy-text', text => {
-    if (typeof text !== 'string' || !text.trim() || text.length > 20_000) return { ok: false }
+    if (typeof text !== 'string' || !text.trim() || text.length > 1_000_000) return { ok: false }
     clipboard.writeText(text)
     return { ok: true }
   }, WORKBENCH_URL)

@@ -150,7 +150,9 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
     if (!await projects.get(localUser.id, req.params.id)) throw error('项目不存在', 'DESKTOP_PROJECT_MISSING', 404);
     const { messages, summary, sessionId } = req.body || {};
     if (!Array.isArray(messages) || messages.length > 500 || JSON.stringify(req.body).length > 10 * 1024 * 1024) throw error('项目对话过长', 'DESKTOP_CHAT_SIZE', 413);
-    const chat = store.saveChat(req.params.id, { messages, summary: String(summary || '').slice(0, 12000), sessionId: String(sessionId || '').slice(0, 120) });
+    const tree=req.body.tree;
+    if (tree && (!tree.current?.id || !Array.isArray(tree.archives) || tree.archives.length>99 || tree.archives.some(row=>!row?.id || !Array.isArray(row.messages) || row.messages.length>500))) throw error('会话树数据无效','DESKTOP_CHAT_TREE',400);
+    const chat = store.saveChat(req.params.id, { ...(tree?{tree}:{}), messages, summary: String(summary || '').slice(0, 12000), sessionId: String(sessionId || '').slice(0, 120) });
     res.json({ ok: true, ...chat });
   });
   const syncProjects = {
@@ -250,7 +252,7 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
   app.put('/api/desktop/channels/:id', async (req, res) => res.json({ ok: true, channel: await models.saveChannel(req.params.id, req.body || {}) }));
   app.delete('/api/desktop/channels/:id', async (req, res) => { await models.removeChannel(req.params.id); res.json({ ok: true }); });
   app.put('/api/desktop/connections/:id', async (req, res) => res.json({ ok: true, connection: await models.save(req.params.id, req.body || {}) }));
-  app.delete('/api/desktop/connections/:id', async (req, res) => { await models.remove(req.params.id); res.json({ ok: true }); });
+  app.delete('/api/desktop/connections/:id', async (req, res) => { await models.remove(req.params.id); res.json({ ok: true, routes: models.settings().routes }); });
   app.post('/api/desktop/connections/:id/discover', async (req, res) => {
     const previous = models.get(req.params.id);
     const baseUrl = normalizeBase(req.body?.baseUrl ?? previous?.baseUrl);
@@ -290,7 +292,12 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
   const taskBases = ['/api/desktop/tasks', '/api/me/custom-api/tasks'];
   app.post(taskBases, async (req, res) => res.json({ ok: true, task: tasks.view(await tasks.create(req.body?.kind, req.body || {})) }));
   app.get(taskBases.map(path => `${path}/:id`), async (req, res) => res.json({ ok: true, task: tasks.view(await tasks.status(req.params.id)) }));
-  app.put(taskBases.map(path => `${path}/:id`), (req, res) => res.json({ ok: true, task: tasks.view(tasks.edit(req.params.id, req.body || {})) }));
+  app.get('/api/desktop/tasks/:id/models',async (req,res)=>{
+    const task=tasks.get(req.params.id);
+    if(!task || task.status!=='confirmation_required')return res.json({ok:true,options:[]});
+    res.json({ok:true,options:await models.generationOptions(task.feature)});
+  });
+  app.put(taskBases.map(path => `${path}/:id`), async (req, res) => res.json({ ok: true, task: tasks.view(await tasks.edit(req.params.id, req.body || {})) }));
   app.post(taskBases.map(path => `${path}/:id/confirm`), async (req, res) => res.json({ ok: true, task: tasks.view(await tasks.confirm(req.params.id)) }));
   app.post(taskBases.map(path => `${path}/:id/cancel`), (req, res) => res.json({ ok: true, task: tasks.view(tasks.cancel(req.params.id)) }));
   app.post('/api/generate/image2', async (req, res) => {
@@ -323,7 +330,7 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
     const state = row.status === 'completed' ? 'finished' : row.status === 'submitting' ? 'processing' : row.status;
     res.json({ ok: !['failed', 'cancelled'].includes(state), status: state, progress: row.progress || 0, item: row.outputs?.[0], error: row.error?.message, pollError: row.pollError });
   });
-  registerChat(app, { store, models, upstream, platform, tasks });
+  registerChat(app, { store, models, upstream, platform, tasks, assets });
   app.post('/api/media/describe', async (req, res) => {
     const body = req.body || {};
     const selected = await models.select('vision', body.modelId);

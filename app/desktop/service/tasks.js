@@ -119,6 +119,10 @@ export function createTaskService({ store, assets, models, upstream, platform, r
     const keyed = String(body._taskId || body.idempotencyKey || '');
     if (keyed && !keyPattern.test(keyed)) throw desktopError('请求标识无效');
     if (keyed && get(keyed)) return get(keyed);
+    const task = await prepare(kind, body, keyed || randomUUID(), canvas);
+    return store.once('task', keyed, task.id, () => store.write('task', task.id, task)).value || requireTask(task.id);
+  }
+  async function prepare(kind, body, id, canvas) {
     const operation = classify(kind, body);
     const route = await models.select(operation.feature, body.modelId);
     if (operation.feature === 'masked-edit' && route.model?.adapter === 'gemini-image' && !operation.mask && !operation.selectionInput) {
@@ -126,15 +130,31 @@ export function createTaskService({ store, assets, models, upstream, platform, r
     }
     const platformAccount = route.source === 'platform' ? route.accountId || await account() : '';
     if (route.source === 'platform' && !platformAccount) throw desktopError('请先连接平台账号', 'PLATFORM_LOGIN_REQUIRED', 401);
-    const id = keyed || randomUUID();
-    const task = { ...operation, id, kind: kind === 'edit' ? 'image' : kind, entry: kind, prompt: promptText(body.prompt), selection: route, platformAccount, status: 'confirmation_required', createdAt: Date.now(), parameters: parametersFor({ kind, selection: route }, body), original: route.source === 'platform' ? body : undefined };
+    const task = { ...operation, id, ...(typeof body.chatSession==='string'?{chatSession:body.chatSession}:{}), kind: kind === 'edit' ? 'image' : kind, entry: kind, prompt: promptText(body.prompt), selection: route, platformAccount, status: 'confirmation_required', createdAt: Date.now(), parameters: parametersFor({ kind, selection: route }, body), original: route.source === 'platform' ? body : undefined };
     if (canvas && task.kind === 'image') task.canvasResult = true;
-    return store.once('task', keyed, id, () => store.write('task', id, task)).value || requireTask(id);
+    return task;
   }
-  function edit(id, body) {
+  // Resolve the entire proposal before storing any cards. No generation or billing here.
+  async function draftBatch(entries, signal) {
+    if (!entries.length || entries.length > 4 || entries.some(e=>!['image','edit','video'].includes(e.kind))) throw desktopError('任务明细无效');
+    const drafts = await Promise.all(entries.map(({kind, body}) => prepare(kind, body, randomUUID(), false)));
+    signal.throwIfAborted();
+    return store.transaction(() => drafts.map(task => view(store.write('task', task.id, task))));
+  }
+  async function edit(id, body) {
     const row = requireTask(id);
     if (row.status !== 'confirmation_required') throw desktopError('任务已确认，无法修改', 'DESKTOP_TASK_ALREADY_STARTED', 409);
-    return update(row, { prompt: promptText(body.prompt ?? row.prompt), parameters: parametersFor(row, body.parameters || body) });
+    let selection=row.selection, platformAccount=row.platformAccount;
+    if (body.modelId !== undefined) {
+      if (typeof body.modelId !== 'string' || !body.modelId.trim()) throw desktopError('请选择生成模型');
+      selection=await models.select(row.feature,body.modelId);
+      platformAccount=selection.source==='platform' ? selection.accountId || await account() : '';
+      if(selection.source==='platform' && !platformAccount) throw desktopError('请先连接平台账号','PLATFORM_LOGIN_REQUIRED',401);
+      if(row.platformAccount && platformAccount && row.platformAccount!==platformAccount) throw desktopError('平台账号已更换，请重新创建任务');
+    }
+    const current=requireTask(id);
+    if(current.status!=='confirmation_required'||current.updatedAt!==row.updatedAt) throw desktopError('任务状态已变化，请刷新后重试','TASK_CHANGED',409);
+    return update(row, { selection,platformAccount, prompt: promptText(body.prompt ?? row.prompt), parameters: parametersFor({...row,selection}, body.parameters || body) });
   }
 
   async function platformRequest(task, path, body, signal) {
@@ -381,5 +401,5 @@ export function createTaskService({ store, assets, models, upstream, platform, r
     for (const controller of controllers.values()) controller.abort();
     await Promise.allSettled([...submissions.values(), ...imageAdmission.values(), ...polls.values()]);
   }
-  return { create, edit, confirm, status, get, cancel, view, close, queueUsage };
+  return { create, draftBatch, edit, confirm, status, get, cancel, view, close, queueUsage };
 }

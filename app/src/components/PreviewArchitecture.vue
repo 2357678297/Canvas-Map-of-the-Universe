@@ -381,7 +381,6 @@
             @scroll="onCanvasViewportScroll"
             @dblclick.self="openCanvasNodeMenu"
             @contextmenu.prevent="openCanvasContextMenu"
-            @paste="onCanvasPaste"
             @dragenter.prevent="onCanvasDragEnter"
             @dragover.prevent="onCanvasDragOver"
             @dragleave="onCanvasDragLeave"
@@ -1651,6 +1650,7 @@
         <div v-if="showGlobalAssistant" class="global-assistant" :class="theme">
           <div class="ga-panel" :class="{ 'ga-panel--drag': assistantDragOver }" @dragenter.prevent="onAssistantDragEnter" @dragover.prevent="onAssistantDragOver" @dragleave.prevent="onAssistantDragLeave" @drop.prevent="onAssistantDrop">
             <div class="ga-head">
+              <WorkspaceChatTree v-if="isDesktopStudio && activePage==='workspace' && activeProjectId" :key="activeProjectId" :current="branchCurrent" :archives="branchArchives" :disabled="branchSaving" @select="switchBranch" @create="switchBranch('')" />
               <div class="ga-actions">
                 <button v-if="isAdmin" type="button" class="ga-icon-btn" :class="{ 'is-preview-on': lalangCardPreviewActive }" :title="lalangCardPreviewActive ? '移除消息卡预览' : '消息卡预览 · 注入各场景示例卡'" :aria-label="lalangCardPreviewActive ? '移除消息卡预览' : '消息卡预览'" @click="toggleLalangCardPreviews">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M7 13h7"/><path d="M7 16.5h4"/></svg>
@@ -1716,7 +1716,7 @@
               <h2 class="assistant-welcome-greeting" data-text="你好，我是创意智能体">你好，我是创意智能体</h2>
             </div>
             <LalangChatRow v-for="(m,i) in chatMsgs" v-show="visibleChatAccountMessage(m)" :key="m.id || i" :role="m.role" :error="isAssistantErrorMsg(m)" :boundary="i>0 && chatMsgs[i-1]?.role !== m.role">
-                <LalangAssistantMessage v-if="m.role === 'assistant' && visibleChatAccountMessage(m)" :message="m" :can-locate-workflow="hasMessageWorkflow(m)" @locate-workflow="locateMessageWorkflow" :data-message-id="m.id" :data-status="m.status" :streaming="isLalangReplyActive(m)" :can-retry="canRetryLalangMessage(m)" :copied="chatCopiedId === m.id" @copy="copyLalangMessage" @retry="retryLalangMessage">
+                <LalangAssistantMessage v-if="m.role === 'assistant' && visibleChatAccountMessage(m)" :message="m" :branchable="isDesktopStudio && activePage==='workspace' && !m.studioCreationThreadId" @branch="switchBranch('', $event)" :can-locate-workflow="hasMessageWorkflow(m)" @locate-workflow="locateMessageWorkflow" :data-message-id="m.id" :data-status="m.status" :streaming="isLalangReplyActive(m)" :can-retry="canRetryLalangMessage(m)" :copied="chatCopiedId === m.id" @copy="copyLalangMessage" @retry="retryLalangMessage">
                   <template #default>
                     <div v-if="m.customApiRoute" class="cm-skill">自定义 API · {{m.customApiRoute.model}} · 上游 Key 计费</div>
                     <div v-if="m.skill && !m.generation?.chatOnly" class="cm-skill">{{ m.skill.label || '浪浪能力' }}</div>
@@ -1727,7 +1727,7 @@
                   </template>
                   <template #cards>
                     <UserCustomApiCard v-if="m.customApi" :card="m.customApi" :api="api" :is-current="() => customApiMessageIsCurrent(m)" @update="m.customApi=$event;persistChatMessages()" @recharge="doChat('开通自定义 API')" />
-                    <UserCustomApiTaskCard v-for="task in m.customApiTasks||[]" :key="task.id" :task="task" :api="api" :auto-poll="!m.studioCreationMode" :fixed-parameters="!!m.studioCreationMode && m.studioCreationMode !== 'agent'" :is-current="() => customApiMessageIsCurrent(m)" @update="updateCustomApiTask(m,$event)" />
+                    <UserCustomApiTaskCard v-for="task in m.customApiTasks||[]" :key="task.id" :ref="el=>el ? pendingChatCards.set(task.id,el) : pendingChatCards.delete(task.id)" :task="task" :api="api" :auto-poll="!m.studioCreationMode" :fixed-parameters="!!m.studioCreationMode && m.studioCreationMode !== 'agent'" :is-current="() => customApiMessageIsCurrent(m)" @update="updateCustomApiTask(m,$event)" />
                     <AccountActionCard v-if="m.accountCard && visibleChatAccountMessage(m)" :card="m.accountCard" :api="api" :is-current="() => accountCardIsCurrent(m)" @update="updateAccountCard(m, $event)" @changed="refreshAccountCardBalances" />
                     <section v-if="m.balance && visibleChatAccountMessage(m)" class="lc-account-balance" aria-label="账户积分摘要">
                       <div class="account-balance-total"><span>可用总积分</span><strong>{{ m.balance.availableCredits.toLocaleString() }}</strong><button type="button" @click="showChatRecharge">充值</button></div>
@@ -2883,14 +2883,16 @@ import { isDesktopStudio, studioRequest } from '../utils/desktopStudio.js'
 import { resultFormat } from '../../shared/canvas-result-preferences.js'
 import { exportConversations, importConversations } from '../../shared/project-conversations.js'
 import { aiEditFunctionKey as editFunctionKey, availableAiEditModels, selectAiEditModelId } from '../utils/ai-edit-model-catalog.js'
+import { restoreChatAttachments, buildChatImageMentionBindings } from '../utils/chatAttachments.js'
+import {lastMediaTurn, confirmsMedia, threadPrefix, recentMediaTasks} from '../../shared/chat-continuation.js'
 import UserCustomApiTaskCard from './lalang-cards/UserCustomApiTaskCard.vue'
 import { accountCardIntent } from '../utils/account-cards.js'
 import LalangGenResultCard from './lalang-cards/GenResultCard.vue'
 import LalangVideoAnalysisCard from './lalang-cards/VideoAnalysisCard.vue'
 import LalangAssistantMessage from './lalang-cards/AssistantMessage.vue'
 import ExecutionSteps from './lalang-cards/ExecutionSteps.vue'
-import { setExecutionStep, settleExecutionSteps } from '../utils/chat-workflow.js'
-import { requestsWorkflow, readyWorkflowStage } from '../../shared/workflow-planner.js'
+import { setExecutionStep, settleExecutionSteps, auditCanvas, auditMedia } from '../utils/chat-workflow.js'
+import { readyWorkflowStage } from '../../shared/workflow-planner.js'
 import { normalizeTaskWorkflow, ecommerceTaskWorkflow, patternTaskWorkflow, workflowLink } from '../../shared/task-workflow.js'
 import LalangComposerActions from './lalang-cards/ComposerActions.vue'
 import LalangViewerChrome from './lalang-cards/ViewerChrome.vue'
@@ -2911,6 +2913,7 @@ import CanvasMiniMap from './CanvasMiniMap.vue'
 import CanvasMultiBar from './CanvasMultiBar.vue'
 import CanvasLinkLayer from './CanvasLinkLayer.vue'
 import CanvasGroupOutlines from './CanvasGroupOutlines.vue'
+import WorkspaceChatTree from './WorkspaceChatTree.vue'
 import CanvasContextMenu from './CanvasContextMenu.vue'
 import CanvasNodeMenu from './CanvasNodeMenu.vue'
 import CanvasImageSettings from './CanvasImageSettings.vue'
@@ -5514,7 +5517,10 @@ function onCanvasPointerDown(e) {
   canvasContextMenu.value = null
   contextNodeExpanded.value = false
   const onEmpty = isCanvasEmptyTarget(e)
-  if (onEmpty) activeFrameId.value = null
+  if (onEmpty) {
+    activeFrameId.value = null
+    canvasViewport.value?.focus({preventScroll:true})
+  }
   // 空格 / 中键：平移画布；左键在空白处长按后进入框选
   const wantPan = e.button === 1 || canvasSpaceDown.value
   if (!onEmpty && !wantPan) return
@@ -5593,6 +5599,10 @@ function onCardPointerDown(e, card) {
   }
   if (infoFieldMenu.value && !e.target?.closest?.('.info-field-menu, .info-fields-bar, .info-field-label')) closeInfoFieldMenu()
   if (e.target?.closest?.('.canvas-node-bar, .wc-err, .canvas-link-handle, .canvas-multi-bar, .prompt-card-ta, .pc-chip, .pc-dd, .pc-dd-menu, .prompt-card-badge, .info-card-title-input, .info-card-textarea, button, input, textarea, select')) return
+  if (!isCanvasKeyboardEditableTarget(e.target)) {
+    selectedLinkId.value = null
+    canvasViewport.value?.focus({ preventScroll:true })
+  }
   armCanvasTouchContextMenu(e, e.target)
   if (isPromptCard(card)) hideCardToolbar()
   // Shift+click: toggle multi-select without starting a drag intent yet
@@ -7398,6 +7408,14 @@ function onCanvasKeydown(e) {
   const editable = isCanvasKeyboardEditableTarget(e.target)
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !editable) {
     const key = String(e.key || '').toLowerCase()
+    if (key === 'v' || e.code === 'KeyV') {
+      // Keep native paste so clipboard data is only exposed for this user gesture.
+      if (canPasteOnCanvas(e) && !e.shiftKey) {
+        if (e.repeat) e.preventDefault()
+        else if (e.target === document.body) canvasViewport.value?.focus({preventScroll:true})
+      }
+      return
+    }
     if (key === 'z') {
       e.preventDefault()
       if (e.shiftKey) redoCanvasHistory()
@@ -7426,7 +7444,12 @@ function onCanvasKeydown(e) {
     canvasSpaceDown.value = true
     e.preventDefault()
   }
-  if ((e.key === 'Delete' || e.key === 'Backspace') && !editable) {
+  if (e.key === 'Delete' || e.code === 'Delete' || e.key === 'Backspace') {
+    if (activePage.value !== 'workspace' || e.defaultPrevented || e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey || editable ||
+        isCanvasKeyboardEditableTarget(document.activeElement) || showModal.value || showViewer.value || showStudioSettings.value ||
+        document.querySelector('dialog[open]') || e.target?.closest?.('[role="textbox"], .ga-panel, [role="dialog"]')) return
+    if (e.target !== document.body && e.target !== document && e.target !== window && !canvasViewport.value?.contains(e.target)) return
+    canvasContextMenu.value = null
     if (selectedLinkId.value) {
       e.preventDefault()
       deleteSelectedLink()
@@ -7503,6 +7526,7 @@ function onCanvasVisibilityChange() {
 }
 
 if (typeof window !== 'undefined') {
+  window.addEventListener('paste', onCanvasPaste)
   window.addEventListener('keydown', onCanvasKeydown)
   window.addEventListener('keyup', onCanvasKeyup)
   window.addEventListener('blur', onCanvasWindowBlur)
@@ -13430,6 +13454,10 @@ function updateCustomApiTask(message, task) {
   if (isDesktopStudio && message.workflowProjectId && message.workflowProjectId === activeProjectId.value) {
     syncCanvasMediaWorkflow(message, task, previous)
   }
+  if (message.agentTasks && !isLalangReplyActive(message)) {
+    message.c = auditMedia(message.customApiTasks).report
+    refreshChatSummary()
+  }
   persistChatMessages();
 }
 function visibleChatAccountMessage(message) {
@@ -13661,6 +13689,7 @@ function setAssistantComposerMode(_mode) {
   closeAssistantMenus()
 }
 const chatRetrySubmissions = new Map()
+const pendingChatCards = new Map()
 const composerCanSubmit = computed(() => !isGen.value && !assistantMissingPresetSlots.value.length && (Boolean(assistantComposerText.value.trim()) || attachFiles.value.length > 0))
 
 async function submitStudioCreation({ mode, modelId, prompt: value, files = [], params, onAccepted }) {
@@ -13769,15 +13798,29 @@ async function submitStudioCreation({ mode, modelId, prompt: value, files = [], 
 }
 
 async function submitAssistantComposer() {
+  if(branchSaving.value)return false
   closeAssistantMenus()
   if (!isDesktopStudio && !hasStoredSession()) { goHomeForAuth(); return false }
   if (!composerCanSubmit.value) return false
+  if (isDesktopStudio && !attachFiles.value.length && confirmsMedia(assistantComposerText.value)) {
+    const task=lastMediaTurn(chatMsgs.value,null,String(user.value?.id || user.value?.userId || ''),'',activePage.value==='workspace'?activeProjectId.value:'')
+    const card=task?.status==='confirmation_required' && pendingChatCards.get(task.id)
+    if (!card || chatBusy.value || queuedChatSubmissions.value.length) {
+      window.$toast?.('没有唯一可确认的当前任务，请在对应任务卡上确认生成。','info',4000)
+      return false
+    }
+    const typed=assistantComposerText.value
+    const status=await card.confirmPending()
+    if (status && assistantComposerText.value===typed) assistantComposerText.value=''
+    if (!status) window.$toast?.('未提交，请检查任务卡的参数和提示。','info',3500)
+    return Boolean(status)
+  }
   const submission = {
     id: createChatRequestId(),
     text: assistantComposerText.value.trim() || (attachFiles.value.some(item => isChatVideoAttachment(item) || isVideoFile(item.file)) ? '请分析这段视频并输出逐镜脚本' : '请分析这些附件'),
     accountOperationText: assistantComposerText.value.trim(),
     files: attachFiles.value.slice(),
-    workflowSelection: activePage.value === 'workspace' ? { projectId: activeProjectId.value, images: selectedWorkflowImages() } : null,
+    workflowSelection: activePage.value === 'workspace' ? agentCanvasSnapshot() : null,
     mentions: assistantMentionBindings.value.map(item => ({ ...item })),
     skillId: selectedAssistantSkillId.value,
     context: currentAssistantContext(),
@@ -13832,11 +13875,20 @@ function retryLalangMessage(message) {
   return doChat(submission.text, { submission, retryUserMessage: parent })
 }
 
+let copiedTimer
 async function copyLalangMessage(message) {
   try {
-    await navigator.clipboard.writeText(displayChatContent(message.c))
+    const text=displayChatContent(message.c)
+    if (!text.trim()) throw Error('empty')
+    if (window.walangxDesktop?.copyText) {
+      const result=await window.walangxDesktop.copyText(text)
+      if (!result?.ok) throw Error('clipboard')
+    } else await navigator.clipboard.writeText(text)
     chatCopiedId.value = message.id
-  } catch { warnMsg.value = '复制失败，请手动选择文本。' }
+    clearTimeout(copiedTimer)
+    copiedTimer=setTimeout(()=>{chatCopiedId.value=''},1800)
+    window.$toast?.('文本已复制','info',1800)
+  } catch { window.$toast?.('复制失败，请手动选择文本。','error',3000) }
 }
 
 /**
@@ -13868,8 +13920,27 @@ function deleteLalangUserMessage(message) {
 }
 function editLalangUserMessage(message) {
   if (message?.role !== 'user' || !chatMsgs.value.includes(message)) return
+  if (chatBusy.value || queuedChatSubmissions.value.length) {
+    window.$toast?.('当前对话正在处理，请稍后再编辑。','info',3000)
+    return
+  }
+  if (assistantComposerText.value.trim() || attachFiles.value.length) {
+    if (!window.confirm('当前编辑区已有未发送内容，替换为这条消息的文字和附件吗？')) return
+    for (const file of attachFiles.value) if (file.url?.startsWith('blob:')) URL.revokeObjectURL(file.url)
+    attachFiles.value=[];assistantMentionBindings.value=[];assistantEditSelection.value=null
+  }
   setAssistantComposerMode('agent')
   chatTxt.value = displayChatContent(message.c)
+  const cached = chatMsgs.value.filter(m=>m.parentMessageId===message.id).reverse().map(m=>chatRetrySubmissions.get(m.id)).find(Boolean)
+  const files = message.files?.length ? message.files : cached?.files || []
+  const restored = restoreChatAttachments(files,cached?.files)
+  activeAssistantPresetSlots.value=[]
+  activeAssistantTaskPreset.value=''
+  assistantEditSelection.value=null
+  attachFiles.value=restored
+  assistantMentionBindings.value=buildChatImageMentionBindings(restored,message.imageMentions || cached?.mentions || [])
+  if (restored.length!==files.length) window.$toast?.('部分附件已失效，请重新添加后再发送。','info',4000)
+  if (cached?.text && cached.files?.some(f=>f.file && !isChatImageAttachment(f) && !isChatVideoAttachment(f))) chatTxt.value=cached.text
   nextTick(() => assistantMentionComposerRef.value?.focus?.())
 }
 const pricingFeatureFallback = [
@@ -16610,6 +16681,43 @@ let desktopChatProjectId = ''
 let webSyncChatProjectId = ''
 let webLocalChat = null
 let desktopChatSave = Promise.resolve(true)
+function newRootChat(){return {id:crypto.randomUUID(),title:'主会话',created:Date.now()}}
+const branchCurrent=ref(newRootChat()), branchArchives=ref([]), branchSaving=ref(false)
+async function switchBranch(id, fork) {
+  if(branchSaving.value || id===branchCurrent.value.id || !desktopChatProjectId || desktopChatProjectId!==activeProjectId.value)return
+  if(chatBusy.value || queuedChatSubmissions.value.length || chatTxt.value.trim() || attachFiles.value.length || assistantEditSelection.value || projectHydrating || projectBusy.value){
+    window.$toast?.('请先处理当前草稿或等待回复完成。','info',3000);return
+  }
+  const source=branchCurrent.value, archived=branchArchives.value
+  const next=id && archived.find(row=>row.id===id)
+  if(id && !next)return
+  if(!id && archived.length>=99){window.$toast?.('此项目的会话已达上限。','info',3000);return}
+  const end=fork?chatMsgs.value.indexOf(fork):-1
+  if(fork && end<0)return
+  const keep=chatMsgs.value.filter(m=>m.studioCreationThreadId)
+  const messages=chatMsgs.value.filter(m=>!m.studioCreationThreadId)
+  const snapshot={...source,messages,sessionId:customApiChatSessionId,summary:chatSummary.value}
+  const title=(fork?'分支 ':'会话 ')+(archived.length+1)
+  const dest=next || {...newRootChat(),title,...(fork?{parent:source.id,at:fork.id}:{})}
+  const prefix=fork?chatMsgs.value.slice(0,end+1).filter(m=>!m.studioCreationThreadId):[]
+  const inherited=next ? next.messages : prefix.map(m=>({id:m.id,role:m.role,c:m.c,ownerUserId:m.ownerUserId,parentMessageId:m.parentMessageId,createdAt:m.createdAt,status:'completed',files:m.files,workflowProjectId:m.workflowProjectId,customApiTasks:m.customApiTasks?.filter(t=>t.status==='completed')}))
+  const old=chatMsgs.value, project=desktopChatProjectId
+  branchSaving.value=true
+  try {
+    branchArchives.value=[...archived.filter(row=>row.id!==id),snapshot]
+    const {messages:unused,sessionId,summary,...meta}=dest
+    branchCurrent.value=meta
+    customApiChatSessionId=sessionId || crypto.randomUUID()
+    chatMsgs.value=[...keep,...restoreLalangChatMessages(JSON.parse(JSON.stringify(inherited)))]
+    chatSummary.value=summary || buildChatAccountSafeContext(inherited,null,String(user.value?.id||'')).summary
+    chatCopiedId.value='';canvasAgentAction.value=null;canvasAgentActionMessage.value=null
+    if(!await persistChatMessages() && project===desktopChatProjectId){
+      branchCurrent.value=source;branchArchives.value=archived;chatMsgs.value=old;chatSummary.value=snapshot.summary;customApiChatSessionId=snapshot.sessionId
+      window.$toast?.('会话保存失败，已保留原会话。','error',4000);return
+    }
+    await nextTick();chatScroll.toBottom()
+  }finally{branchSaving.value=false}
+}
 function persistChatMessages() {
   clearTimeout(chatPersistTimer)
   chatPersistTimer = null
@@ -16621,6 +16729,7 @@ function persistChatMessages() {
   if (!desktopChatProjectId) return true
   const id = desktopChatProjectId
   const data = JSON.parse(JSON.stringify({
+    tree:{current:branchCurrent.value,archives:branchArchives.value},
     messages: chatMsgs.value, summary: chatSummary.value, sessionId: customApiChatSessionId,
   }))
   desktopChatSave = desktopChatSave.then(async () => {
@@ -16659,12 +16768,15 @@ async function restoreDesktopProjectChat(projectId) {
   await desktopChatSave
   try {
     const result = await studioRequest('projects/' + encodeURIComponent(projectId) + '/chat')
+    branchCurrent.value=result.tree?.current || newRootChat()
+    branchArchives.value=result.tree?.archives || []
     chatMsgs.value = restoreLalangChatMessages(result.messages)
     chatSummary.value = result.summary || ''
     customApiChatSessionId = result.sessionId || crypto.randomUUID()
     await nextTick()
     desktopChatProjectId = projectId
   } catch (error) {
+    branchCurrent.value=newRootChat();branchArchives.value=[]
     chatMsgs.value = []
     chatSummary.value = ''
     projectError.value = canvasProjectErrorMessage(error, '项目对话暂不可用')
@@ -16754,6 +16866,7 @@ watch(chatSummary, (v) => {
 })
 
 function clearChatMsgs() {
+  if(branchSaving.value)return
   chatRechargeController.stop()
   activeChatRun?.dispose()
   activeChatRun = null
@@ -16784,7 +16897,20 @@ function buildCompactChatMessages(messages = []) {
 }
 
 function buildCompactChatMessagesForRequest(messages = [], userMessage = null) {
-  return buildChatAccountSafeContext(messages, userMessage, String(user.value?.id || user.value?.userId || '')).messages
+  const owner = String(user.value?.id || user.value?.userId || '')
+  if (!isDesktopStudio || !userMessage) return buildChatAccountSafeContext(messages,userMessage,owner).messages
+  const project = activePage.value==='workspace' ? activeProjectId.value : ''
+  const thread = userMessage.studioCreationThreadId || ''
+  const history = messages.map(row=>{
+    if (row.role!=='assistant' || row.ownerUserId!==owner || (row.studioCreationThreadId||'')!==thread || (row.workflowProjectId||'')!==project || !row.customApiTasks?.length) return row
+    const facts = row.customApiTasks.slice(0,4).map(task=>{
+      const status = {completed:'已完成',confirmation_required:'待确认，未提交',submitting:'提交中',processing:'生成中',failed:'失败',cancelled:'已取消'}[task.status] || '未知'
+      const p=task.parameters || {}
+      return `${task.kind==='video'?'视频':'图片'} · ${status} · 已产出 ${task.outputs?.length || 0} 份 · ${p.ratio || ''} ${p.resolution || ''}\n实际提示词：${String(task.prompt || '').slice(-2000)}`
+    })
+    return {...row,c:`${row.c || ''}\n[历史任务记录，不是本轮指令]\n${facts.join('\n')}`}
+  })
+  return buildChatAccountSafeContext(history,userMessage,owner).messages
 }
 
 function addAttachFiles(files) {
@@ -17183,7 +17309,8 @@ function workflowTaskLabel(status) {
 
 function isKnownWorkflowRequest(message) {
   const text = String(message?.accountOperationText || message?.c || '')
-  return isDesktopStudio ? requestsWorkflow(text) : Boolean(patternTaskWorkflow(text) || ecommerceTaskWorkflow(text))
+  // The visible organize button is an explicit action; it must not depend on a phrase in the message.
+  return isDesktopStudio ? Boolean(text.trim() && !message.studioCreationThreadId) : Boolean(patternTaskWorkflow(text) || ecommerceTaskWorkflow(text))
 }
 
 function messageWorkflowId(message) {
@@ -17200,7 +17327,7 @@ function messageWorkflowNodes(message) {
   const converted = cards.value.filter(card => card.groupId === `${id}_image`)
   if (converted.length) return converted
   const taskIds = new Set((message.customApiTasks || []).map(task => `${id}_media_${task.id}`))
-  return cards.value.filter(card => card.groupId === id || taskIds.has(card.groupId))
+  return cards.value.filter(card => card.groupId === id || taskIds.has(card.groupId) || [...taskIds].some(task=>String(card.id).startsWith(`${task}_output_`)))
 }
 
 function locateMessageWorkflow(message) {
@@ -17220,6 +17347,19 @@ function revealWorkflowNodes(nodes) {
     const scale = Math.max(.1, Math.min(1, (width - 64) / bounds.w, (viewport.height - 112) / bounds.h))
     setCanvasRuntimeCamera({ scale, x: left + (width - bounds.w * scale) / 2 - bounds.x * scale, y: (viewport.height - bounds.h * scale) / 2 - bounds.y * scale }, { commit: true })
   })
+}
+
+function agentCanvasSnapshot() {
+  const scope = currentCanvasAgentRequest()
+  const picked = scope.nodeIds.map(findCardById).filter(Boolean).slice(0,32)
+  const images = picked.filter(isUsableImageCard).slice(0,8).map(card=>({assetId:extractStoredImageId(card),name:card._filename || '画布图片'}))
+  const nodes = picked.map(card=>({
+    kind:card.workflowKind || card.kind || card.mediaType,
+    title:card.workflowTitle || card.infoTitle || card.promptLabel || '',
+    text:String(card.promptText || card.infoText || '').slice(0,600),
+    state:card.loading ? '处理中' : card.error ? '失败' : card.url ? '有素材' : '',
+  }))
+  return {projectId:scope.projectId,images,nodes}
 }
 
 function selectedWorkflowImages() {
@@ -17433,49 +17573,38 @@ function syncCanvasMediaWorkflow(message, task, previous) {
   const parent = messageWorkflowId(message)
   if (!parent || !task.id) return
   const groupId = `${parent}_media_${task.id}`
-  let node = cards.value.find(card => card.id === `${groupId}_generate`)
-  if (!node && !previous && task.status === 'confirmation_required') {
-    const kind = task.kind === 'video' ? '视频' : '图片'
-    try {
-      installMessageWorkflow(message, { title: `${kind}生成工作流`, nodes: [
-        { id: 'input', title: '确认输入', goal: '核对生成要求和参考素材', action: String(task.prompt || '检查任务确认卡中的提示词与参考素材。').slice(0, 640), output: '确认后的提示词与输入', dependsOn: [] },
-        { id: 'model', title: '查看模型', goal: '选择与任务相符的模型', action: `模型：${task.model || task.modelId || '见任务卡'}`, output: '生成模型与参数', dependsOn: ['input'] },
-        { id: 'generate', title: '生成素材', goal: `获得目标${kind}`, action: '在对话任务卡确认后提交生成。', output: `${kind}素材`, dependsOn: ['model'] },
-      ] }, { groupId, reveal: false, executionStep: false })
-      node = cards.value.find(card => card.id === `${groupId}_generate`)
-    } catch (error) {
-      setExecutionStep(message, 'plan', 'failed', error.message)
-    }
-  }
-  if (!node) return
-  if (node.workflowTaskStatus !== task.status) {
+  // Honor old status nodes, but never turn a pending card into a boilerplate graph.
+  const node = cards.value.find(card => card.id === `${groupId}_generate`)
+  if (!node && !previous) return
+  if (node && node.workflowTaskStatus !== task.status) {
     node.workflowTaskStatus = task.status
     scheduleCanvasProjectSave()
   }
   if (task.status === 'completed' && previous?.status !== 'completed') {
     const outputs = (Array.isArray(task.outputs) ? task.outputs : []).filter(item => /^[A-Za-z0-9_-]{1,160}$/.test(String(item?.id || '')))
     const fresh = [...new Map(outputs.map(item => [item.id, item])).values()].filter(item => !cards.value.some(card => String(extractStoredImageId(card)) === String(item.id)))
-    if (fresh.length && canvasLinks.value.length + fresh.length <= CANVAS_MAX_LINKS && enforceCanvasLimit(fresh.length, { kind: task.kind === 'video' ? 'video' : 'image' })) {
+    if (fresh.length && (!node || canvasLinks.value.length + fresh.length <= CANVAS_MAX_LINKS) && enforceCanvasLimit(fresh.length, {kind:'media'}) && enforceCanvasLimit(fresh.length, { kind: task.kind === 'video' ? 'video' : 'image' })) {
       const before = captureCanvasHistoryState()
       const results = fresh.map((item, index) => ({
-        ...galleryItemToCard(item, index), id: `${groupId}_output_${index + 1}`, groupId,
+        ...galleryItemToCard(item, index), id: `${groupId}_output_${index + 1}`, ...(node ? {groupId} : {}),
       }))
       const area = canvasSceneBounds()
-      let y = node.cy
+      let y = node?.cy ?? (cards.value.length ? area.minY : 80)
       for (const card of results) {
-        card.cx = area.maxX + 104
+        card.cx = cards.value.length ? area.maxX + 104 : 80
         card.cy = y
         y += card.ch + 36
-        canvasLinks.value = addCanvasLink(canvasLinks.value, node.id, card.id, { kind: 'workflow', role: 'workflow_dependency' }).links
+        if (card._req) card._req.prompt=task.prompt
+        if (node) canvasLinks.value = addCanvasLink(canvasLinks.value, node.id, card.id, { kind: 'workflow', role: 'workflow_dependency' }).links
       }
       cards.value = [...results, ...cards.value]
-      refreshCanvasGroupWorkflow(groupId)
+      if (node) refreshCanvasGroupWorkflow(groupId)
       recordCanvasHistory('添加工作流生成结果', before, captureCanvasHistoryState())
       scheduleCanvasProjectSave()
       return
     }
   }
-  if (previous?.status !== task.status) refreshCanvasGroupWorkflow(groupId)
+  if (node && previous?.status !== task.status) refreshCanvasGroupWorkflow(groupId)
 }
 
 function workflowReply(nodes) {
@@ -17496,7 +17625,7 @@ function organizeExistingMessage(source) {
     else locateMessageWorkflow(previous)
     return
   }
-  if (isDesktopStudio) return doChat(text, { retryUserMessage:source, submission:{text,files:source.files || [],mentions:[],accountOperationText:text,workflowSelection:{projectId:activeProjectId.value,images:selectedWorkflowImages()}} })
+  if (isDesktopStudio) return doChat(text, { retryUserMessage:source, submission:{organize:true,text,files:source.files || [],mentions:[],accountOperationText:text,workflowSelection:agentCanvasSnapshot()} })
   const workflow = patternTaskWorkflow(text) || ecommerceTaskWorkflow(text)
   const entry = assistantMsg('已把任务目的、过程和产出拆成可编辑节点。', 'affirm', { id: createChatRequestId(), parentMessageId: source.id })
   chatMsgs.value.push(entry)
@@ -17523,7 +17652,11 @@ function applyLalangStreamEvent(p, message) {
     if (balance) { creditTotal.value = balance.permanentCredits; persistChatMessages() }
   }
   if (p._customApi || p.customApi) { const card = p._customApi || p.customApi; if (card.ownerUserId === currentUserId) { message.customApi = card; persistChatMessages(); } }
-  if (p._customApiTask) updateCustomApiTask(message, p._customApiTask)
+  if (p._customApiTask) {
+    if (isDesktopStudio && message.workflowProjectId && message.workflowProjectId !== activeProjectId.value) throw Error('项目已切换，未提交任务。')
+    if (isDesktopStudio) message.agentTasks=true
+    updateCustomApiTask(message, p._customApiTask)
+  }
   if (p._customApiRoute) message.customApiRoute = p._customApiRoute
   if (p._recharge || p.recharge) chatRechargeController.live(message, p._recharge || p.recharge)
   if (p._cost) {
@@ -17532,22 +17665,8 @@ function applyLalangStreamEvent(p, message) {
     if (p._cost.freeTotal !== undefined) adminInfo.value.dailyFreeChat = Number(p._cost.freeTotal || 0)
   }
   const execution = p._execution
-  if (isDesktopStudio && ['model', 'textModel', 'imageModel', 'videoModel', 'plan', 'draft'].includes(execution?.id) && ['running', 'completed', 'failed'].includes(execution.status)) {
-    if (execution.id === 'imageModel' || execution.id === 'videoModel') {
-      // The direct media route creates a task card without asking a text model to reply.
-      message.executionSteps = (message.executionSteps || []).filter(step => step.id !== 'reply')
-    }
-    if (execution.id !== 'plan' || message.workflowProjectId) {
-      setExecutionStep(message, execution.id, execution.status, execution.detail)
-    }
-  }
-  if (isDesktopStudio && p._workflow && message.workflowProjectId) {
-    try {
-      if (message.workflowProjectId !== activeProjectId.value) throw new Error('项目已切换，未创建节点。请回到原项目重新编排。')
-      const source = chatMsgs.value.find(item => item.role === 'user' && item.id === message.parentMessageId)
-      installMessageWorkflow(message, p._workflow, { reveal: activePage.value === 'workspace', images: message.workflowSelection?.length ? message.workflowSelection : source?.files?.filter(isChatImageAttachment) || [] })
-    }
-    catch (error) { setExecutionStep(message, 'plan', 'failed', error.message); throw error }
+  if (isDesktopStudio && ['model','textModel','imageModel','videoModel','plan','draft','analyze','inspect','purpose','audit','reply'].includes(execution?.id)) {
+    setExecutionStep(message, execution.id, execution.status, execution.detail)
   }
   if (p._skill) message.skill = p._skill
   if (p._debug) lalangLastDebug.value = p._debug
@@ -17623,13 +17742,9 @@ async function doChat(msg, options = {}) {
     setExecutionStep(assistantChatMessage, 'canvas', 'completed', `${canvasAgentScopeLabel.value} · 当前画布有 ${cards.value.length} 个节点`)
     assistantChatMessage.workflowProjectId = workflowProjectId
   }
-  const planOnDesktop = isDesktopStudio && onCanvas && !requestedActionId && !currentVideoFile && !resumedVideoAnalysis && requestsWorkflow(text)
-  const localWorkflow = !isDesktopStudio && onCanvas && !requestedActionId && !resumedVideoAnalysis && !currentVideoFile
-    ? (currentFiles.every(isChatImageAttachment) && patternTaskWorkflow(text)) || (!currentFiles.length && ecommerceTaskWorkflow(text)) : null
-  if (onCanvas && requestsWorkflow(text) && !currentFiles.length) {
-    const snapshot = submission?.workflowSelection
-    assistantChatMessage.workflowSelection = snapshot ? (snapshot.projectId === workflowProjectId ? snapshot.images : []) : selectedWorkflowImages()
-  }
+  const desktopTurn = isDesktopStudio && !requestedActionId && !currentVideoFile && !resumedVideoAnalysis
+  const scope = desktopTurn && onCanvas ? submission?.workflowSelection || agentCanvasSnapshot() : null
+  let proposal = null
   if (currentFiles.length) setExecutionStep(assistantChatMessage, 'input', 'running', `${currentFiles.length} 个附件`)
   else if (!onCanvas) setExecutionStep(assistantChatMessage, 'input', 'completed', '文字消息')
   const creation = submission?.creation || (options.retryUserMessage?.studioCreationMode === 'agent' ? {
@@ -17661,7 +17776,15 @@ async function doChat(msg, options = {}) {
     ownerUserId,
     getUserId: () => String(user.value?.id || user.value?.userId || ''),
     isCurrent: () => !chatDisposed && activeChatRun === run && chatMsgs.value.includes(assistantChatMessage),
-    onEvent: applyLalangStreamEvent,
+    onEvent(event,message) {
+      if (desktopTurn && event._workflow) {
+        if (!onCanvas || proposal || workflowProjectId!==activeProjectId.value) throw Error('项目或计划已变化，未创建节点。')
+        // A truncated stream must not leave a half-applied graph on the canvas.
+        proposal = {workflow:event._workflow, sources:event._workflowSources || []}
+        setExecutionStep(message,'plan','running','正在核对节点和来源')
+      }
+      applyLalangStreamEvent(event,message)
+    },
     onChange: () => chatScroll.follow(),
   })
   activeChatRun = run
@@ -17700,8 +17823,8 @@ async function doChat(msg, options = {}) {
         const fileTxt = await run.waitFor(() => f.file.text())
         extraText += '\n--- ' + f.name + ' ---\n' + fileTxt.slice(0, 3000) + '\n---\n'
       } else if (f.type?.startsWith('image/') || isImageFile(f.file)) {
-        if (!planOnDesktop && imgs.length >= 5) break
-        if (planOnDesktop && imgs.length >= 8) throw new Error('一次最多编排 8 张参考图，请分批处理。')
+        if (!desktopTurn && imgs.length >= 5) break
+        if (desktopTurn && imgs.length >= 8) throw new Error('一次最多使用 8 张参考图，请分批处理。')
         const ref = await run.waitFor(() => uploadChatAttachmentImage(f.file))
         ref.attachmentId = f.attachmentId
         ref.displayLabel = chatImageAttachmentView.value.find(item => item.attachmentId === f.attachmentId)?.displayLabel || f.name
@@ -17734,37 +17857,26 @@ async function doChat(msg, options = {}) {
     }
     if (resumedVideoAnalysis && (!videoMedia || !videoAnalysisReference)) throw new Error('视频分析恢复信息不完整，请重新分析')
     if (currentFiles.length) setExecutionStep(assistantChatMessage, 'input', 'completed', `${currentFiles.length} 个附件已处理`)
-    if (planOnDesktop) {
-      run.assertActive()
-      if (workflowProjectId !== activeProjectId.value || (submission?.workflowSelection && submission.workflowSelection.projectId !== workflowProjectId)) throw new Error('请回到原项目重新编排。')
-      if (!imgs.length) imgs.push(...(assistantChatMessage.workflowSelection || []))
-      if (imgs.length > 8 || imgs.some(image=>!image.assetId)) throw new Error('每次最多使用 8 张原图，请确认素材已保存。')
-      assistantChatMessage.workflowSelection = imgs.map(({assetId,name})=>({assetId,name}))
-    }
-    if (localWorkflow) {
-      run.assertActive()
-      if (workflowProjectId !== activeProjectId.value || (submission?.workflowSelection && submission.workflowSelection.projectId !== workflowProjectId)) throw new Error('项目已切换，请回到原画布重新编排。')
-      setExecutionStep(assistantChatMessage, 'plan', 'running', '正在连接画布节点')
-      const nodes = installMessageWorkflow(assistantChatMessage, localWorkflow, {
-        images: imgs.length ? imgs : (userChatMessage.files || []).filter(isChatImageAttachment),
-        selected: assistantChatMessage.workflowSelection || [], reveal: activePage.value === 'workspace',
-      })
-      assistantChatMessage.c = workflowReply(nodes)
-      assistantChatMessage.expr = 'affirm'
-      run.completeLocal()
-      for (const file of currentFiles) if (file.url?.startsWith('blob:') && !attachFiles.value.includes(file)) URL.revokeObjectURL(file.url)
-      refreshChatSummary()
-      chatSucceeded = true
-      return true
-    }
+    run.assertActive()
+    if (scope && (scope.projectId!==workflowProjectId || workflowProjectId!==activeProjectId.value)) throw Error('项目已切换，请回到原画布重试。')
     // 如果有文本文件内容，追加到消息
     if (extraText) {
       userChatMessage.c = text + extraText
     }
     refreshChatSummary()
     // 构建压缩消息体：只发送最近 3 轮左右，旧内容用本地摘要承接。
-    const history = studioThreadId ? (studioCreationThreads.value.get(studioThreadId)?.messages || []) : chatMsgs.value
-    const body = buildCompactChatMessagesForRequest(creation?.useHistory === false ? [userChatMessage] : history, userChatMessage)
+    const allMessages = studioThreadId ? (studioCreationThreads.value.get(studioThreadId)?.messages || []) : chatMsgs.value
+    const history = creation?.useHistory === false ? [userChatMessage] : desktopTurn
+      ? threadPrefix(allMessages,userChatMessage,ownerUserId,studioThreadId,workflowProjectId) : allMessages
+    const body = buildCompactChatMessagesForRequest(history,userChatMessage)
+    const turnContext = desktopTurn ? {
+      history:creation?.useHistory !== false, projectId:workflowProjectId, organize:submission?.organize === true,
+      tasks:recentMediaTasks(history,ownerUserId,workflowProjectId),
+      uploadTurns:studioThreadId ? [] : history.slice(0,-1).filter(m=>m.role==='user' && m.files?.length).slice(-4).reverse().map(m=>m.id),
+      earlier:history.slice(0,-7).filter(m=>visibleChatAccountMessage(m) && !m.accountCard && !m.balance && !m.recharge && !m.customApi)
+        .slice(-16).map(m=>({role:m.role,text:displayChatContent(m.c).slice(0,500)})),
+      selection:(scope?.images || []).map(image=>image.assetId), nodes:scope?.nodes || [],
+    } : undefined
     // 首页可选上下文窗口与自动压缩：超出预算时先丢最早的对话，再补一条说明。
     if (creation?.mode === 'agent') {
       const fitted = fitMessagesToContext(body, {
@@ -17811,14 +17923,15 @@ async function doChat(msg, options = {}) {
     if (!isDesktopStudio) await run.waitFor(() => ensureAccessToken())
     const idempotencyKey = createAuthRequestId('chat')
     const chatRequest = isDesktopStudio ? fetch : authenticatedFetch
-    setExecutionStep(assistantChatMessage, 'reply', 'running', '等待服务返回')
+    if (!desktopTurn) setExecutionStep(assistantChatMessage, 'reply', 'running', '等待服务返回')
     const res = await run.request(() => chatRequest('/api/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         messages: body,
+        turnContext,
         ...(studioThreadId && studioThreadId !== 'legacy' ? { sessionId: studioThreadId } : { sessionId: customApiChatSessionId }),
         accountOperationText,
-        summary: creation?.useHistory === false ? '' : studioThreadId
+        summary: creation?.useHistory === false ? '' : (desktopTurn || studioThreadId)
           ? buildChatAccountSafeContext(history, null, ownerUserId).summary
           : chatSummary.value,
         ...(creation?.modelId ? { modelId: creation.modelId } : {}),
@@ -17835,7 +17948,30 @@ async function doChat(msg, options = {}) {
     // Consume only the selection actually submitted by this turn.
     if (pendingEditSelection && assistantEditSelection.value === submittedSelection) assistantEditSelection.value = null
     await run.readResponse(res, {
-      validate: () => {
+      validate: async message => {
+        if (proposal) {
+          const {workflow,sources} = proposal
+          message.c=''
+          if (activeProjectId.value!==workflowProjectId || projectHydrating) throw Error('画布已切换，未写入计划。')
+          const groupId=messageWorkflowId(message)
+          const existing=cards.value.some(card=>card.groupId===groupId)
+          installMessageWorkflow(message,workflow,{images:sources, reveal:activePage.value==='workspace'})
+          if (existing) {
+            message.c='这条消息已有工作流，已定位到原节点，没有重复创建。'
+            return
+          }
+          setExecutionStep(message,'audit','running','正在回读画布记录')
+          const saved = await flushCanvasProjectSave()
+          run.assertActive()
+          if (!saved || activeProjectId.value!==workflowProjectId) throw Error('节点已写入画布，未确认保存成功。请检查项目状态。')
+          const record=await api('GET','/api/canvas/projects/'+encodeURIComponent(workflowProjectId))
+          run.assertActive()
+          const receipt=auditCanvas(workflow,groupId,sources,record.project?.document)
+          setExecutionStep(message,'audit','completed',receipt)
+          message.c=`「${workflow.title}」已保存并核对：${receipt}。尚未提交生成，请核对后决定下一步。`
+        } else if (message.agentTasks) {
+          message.c=auditMedia(message.customApiTasks).report
+        }
         if (videoAnalysisReference && !assistantChatMessage.videoScriptResult) throw new Error('脚本生成未返回结构化结果，请重试')
         if (assistantChatMessage.generation?.submissionPending && !String(assistantChatMessage.c || '').trim() && !assistantChatMessage.action) throw new Error('图片任务未提交，请重新确认')
       },
@@ -22809,6 +22945,7 @@ onUnmounted(() => {
   document.removeEventListener('click', closeProjectMenusOnDocumentClick)
   window.removeEventListener('beforeunload', persistEmergencyProjectDraft)
   window.removeEventListener('resize', syncCanvasViewportSize)
+   window.removeEventListener('paste', onCanvasPaste)
    window.removeEventListener('keydown', onCanvasKeydown)
    window.removeEventListener('keyup', onCanvasKeyup)
    window.removeEventListener('blur', onCanvasWindowBlur)
@@ -23131,6 +23268,8 @@ function openCanvasContextMenu(e) {
   const cardId = e.target?.closest?.('[data-card-id]')?.getAttribute('data-card-id') || ''
   const frameId = e.target?.closest?.('[data-frame-id]')?.getAttribute('data-frame-id') || ''
   if (cardId) {
+    selectedLinkId.value = null
+    activeFrameId.value = null
     const ids = groupIdsForNode(cards.value, cardId)
     if (!canvasPickIds.value.some(id => String(id) === cardId)) setCanvasPick(ids)
   } else if (frameId) {
@@ -23510,11 +23649,21 @@ async function pasteFromClipboard() {
   }
 }
 
+function canPasteOnCanvas(e) {
+  if (activePage.value !== 'workspace' || !activeProjectId.value || projectHydrating || projectBusy.value || e.defaultPrevented || e.isComposing || directorBridge.value || showModal.value || showViewer.value || showStudioSettings.value || document.querySelector('dialog[open]')) return false
+  if (isCanvasKeyboardEditableTarget(e.target) || isCanvasKeyboardEditableTarget(document.activeElement) || e.target?.closest?.('[role="textbox"],.ga-panel,[role="dialog"]')) return false
+  return e.target===document.body || e.target===document || e.target===window || canvasViewport.value?.contains(e.target)
+}
 async function onCanvasPaste(e) {
-  if (directorBridge.value) return
-  if (/input|textarea|select/i.test(e.target?.tagName || '') || e.target?.isContentEditable) return
+  if (!canPasteOnCanvas(e)) return
   const origin = clipboardOrigin()
   const files = Array.from(e.clipboardData?.files || []).filter(isCanvasMediaFile)
+  if (!files.length) {
+    for (const item of Array.from(e.clipboardData?.items || [])) {
+      const file = item.kind==='file' && item.getAsFile?.()
+      if (file && isCanvasMediaFile(file)) files.push(file)
+    }
+  }
   const text = e.clipboardData?.getData?.('text/plain') || ''
   if (!files.length && !text.trim()) return
   e.preventDefault()

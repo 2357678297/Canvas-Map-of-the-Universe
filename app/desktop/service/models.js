@@ -391,9 +391,9 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
     if (fallbacks.length && (!['agent','vision'].includes(feature) || selected?.source!=='custom' || fallbacks.some(b=>!b || b===selected) || new Set(fallbacks).size!==fallbacks.length)) throw invalid('备用模型必须是不同的已启用自有候选模型');
     return store.write('route',feature,{feature,candidates,default:selected||null,fallbacks});
   }
-  async function eligible(feature) {
-    const local = modelRows().filter(({ model }) => model.capabilities.includes(feature)).map(({ model }) => ({ source: 'custom', modelId: model.id }));
-    const cloud = await getPlatformCatalog();
+  async function eligible(feature, snapshot) {
+    const local = (snapshot?.rows || modelRows()).filter(({ model }) => model.capabilities.includes(feature)).map(({ model }) => ({ source: 'custom', modelId: model.id }));
+    const cloud = snapshot?.cloud || await getPlatformCatalog();
     const platform = (cloud.models || []).filter(model => platformSupports(model, feature, cloud.routes)).map(model => ({ source: 'platform', modelId: model.id, accountId: cloud.accountId }));
     const available = [...local, ...platform];
     const saved = route(feature);
@@ -439,6 +439,29 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
     const ids = new Set(backups(saved).filter(b=>b?.source==='custom' && b.modelId!==primary.modelId).map(b=>b.modelId));
     return [...ids].filter(id=>saved.candidates.some(c=>c.source==='custom' && c.modelId===id)).map(id=>optionId({source:'custom',modelId:id}));
   }
+  // Public capability counts only. Do not serialize credentials or the provider configuration to the LLM.
+  async function agentCapabilities() {
+    const features = ['text-to-image', 'image-to-image', 'masked-edit', 'image-compose', 'text-to-video', 'image-to-video', 'reference-to-video'];
+    const snapshot = { rows:modelRows(), cloud:await getPlatformCatalog() };
+    return Object.fromEntries(await Promise.all(features.map(async feature => {
+      const { candidates } = await eligible(feature, snapshot);
+      return [feature, candidates.length];
+    })));
+  }
+  async function generationOptions(feature) {
+    const { candidates, cloud } = await eligible(feature);
+    const rows=modelRows();
+    const names=new Map(channels().map(c=>[c.id,c.name]));
+    return candidates.flatMap(option=>{
+      const local=option.source==='custom' ? rows.find(r=>r.model.id===option.modelId) : null;
+      const model=local ? customCatalog(local.connection,local.model) : cloud.models?.find(m=>m.id===option.modelId);
+      if(!model)return [];
+      const outputs=model.capabilitySpec?.outputs;
+      return [{value:optionId(option),source:option.source,label:model.label || model.name || option.modelId,
+        description:local ? [...new Set([names.get(channelOf(local.connection)),local.connection.name,'上游 Key 计费'].filter(Boolean))].join(' · ') : '平台积分计费',
+        ratios:outputs?.ratio?.values,resolutions:outputs?.resolution?.values}];
+    });
+  }
   async function catalog() {
     const cloud = await getPlatformCatalog();
     const custom = modelRows().filter(({ model }) => ADAPTERS[model.adapter]?.kind !== 'audio')
@@ -467,5 +490,5 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
     remove: id => change(() => scriptLibrary.remove(id)),
     import: document => change(() => scriptLibrary.importDocument(document)),
   };
-  return { settings, get, save, remove, saveChannel, removeChannel, exportChannels, importChannels, callScripts, saveRoute, select, fallbackFor, savedModel, catalog, functionRoutes, normalizedConnection, clearUnusedCredentials: () => change(clearUnusedCredentials) };
+  return { settings, get, save, remove, saveChannel, removeChannel, exportChannels, importChannels, callScripts, saveRoute, select, generationOptions, agentCapabilities, fallbackFor, savedModel, catalog, functionRoutes, normalizedConnection, clearUnusedCredentials: () => change(clearUnusedCredentials) };
 }

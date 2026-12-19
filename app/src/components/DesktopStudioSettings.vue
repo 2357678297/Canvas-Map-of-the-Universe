@@ -375,6 +375,12 @@ function updateScriptNames(scripts) {
   connectionState.value = { ...connectionState.value, callScriptNames }
 }
 
+function onGroupRemoved({id,routes}) {
+  const state=connectionState.value
+  connectionState.value={...state,connections:state.connections.filter(row=>row.id!==id),routes:routes || state.routes}
+  restoreRoute()
+  emit('changed')
+}
 function updateSavedGroup(connection) {
   const state = connectionState.value
   const exists = state.connections.some(row => row.id === connection.id)
@@ -554,7 +560,7 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
             </form>
           </template>
           <DesktopVersionPane v-if="section === 'about'" :version="appVersion" :build="appBuild" :update="updateState" @check="emit('check-update')" />
-          <DesktopChannelSettings v-show="section === 'channels'" ref="channelEditor" :busy="busy" :channels="connectionState.channels" :connections="connectionState.connections" :call-script-names="connectionState.callScriptNames" :theme="theme" @refresh="refreshModels" @group-saved="updateSavedGroup" @scripts-changed="updateScriptNames" />
+          <DesktopChannelSettings v-show="section === 'channels'" ref="channelEditor" :busy="busy" :channels="connectionState.channels" :connections="connectionState.connections" :call-script-names="connectionState.callScriptNames" :theme="theme" @refresh="refreshModels" @group-saved="updateSavedGroup" @group-removed="onGroupRemoved" @scripts-changed="updateScriptNames" />
           <template v-if="section === 'routes'">
             <form aria-label="功能路由" @submit.prevent="saveRoute">
               <fieldset class="studio-fieldset">

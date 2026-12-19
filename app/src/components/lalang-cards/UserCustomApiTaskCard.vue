@@ -13,6 +13,30 @@ const videoRatios = options(['16:9','9:16'])
 const imageResolutions = options(['1K','2K','4K'])
 const videoResolutions = options(['720p','1080p'])
 const isVideo = computed(() => props.task.kind === 'video')
+const canChoose = computed(()=>isDesktopStudio && waiting.value && !props.fixedParameters && !!props.task.feature)
+const taskModel = task => task.source==='custom' ? 'desktop:'+task.modelId : task.modelId
+const modelId = ref(taskModel(props.task))
+const modelOptions = ref([])
+const selectedModel = computed(()=>modelOptions.value.find(m=>m.value===modelId.value))
+const billingSource = computed(()=>selectedModel.value?.source || props.task.source)
+const choices = (values,defaults) => Array.isArray(values) && values.length && values.every(v=>typeof v==='string') ? options(values) : defaults
+const ratios = computed(()=>choices(selectedModel.value?.ratios,isVideo.value?videoRatios:imageRatios))
+const resolutions = computed(()=>choices(selectedModel.value?.resolutions,isVideo.value?videoResolutions:imageResolutions))
+function adjustParameters() {
+  for (const [key,list] of [['ratio',ratios.value],['resolution',resolutions.value]]) {
+    if(!list.some(o=>o.value===parameters.value[key])) parameters.value[key]=list.find(o=>o.value==='1:1')?.value || list[0].value
+  }
+}
+async function loadModels(){
+  if(!canChoose.value)return
+  const id=props.task.id
+  try {
+    const result=await props.api('GET','/api/desktop/tasks/'+encodeURIComponent(id)+'/models')
+    if(disposed || id!==props.task.id || !waiting.value)return
+    modelOptions.value=result.options || []
+    if(selectedModel.value)adjustParameters()
+  } catch { if(!disposed)error.value='候选模型加载失败，仍可使用当前模型。' }
+}
 const numericKey = computed(() => isVideo.value ? 'duration' : 'count')
 const numericLabel = computed(() => isVideo.value ? '时长（秒）' : '数量')
 const numericMax = computed(() => isVideo.value ? Math.max(30, Number(props.task.parameters?.duration) || 0) : 4)
@@ -46,6 +70,7 @@ async function read() {
     schedule()
   }
 }
+defineExpose({confirmPending:()=>waiting.value && !props.fixedParameters && !busy.value && !(canChoose.value && modelOptions.value.length && !selectedModel.value) ? act('confirm') : false})
 async function act(operation) {
   if (busy.value || !props.isCurrent()) return
   busy.value = true
@@ -54,12 +79,14 @@ async function act(operation) {
     const path = '/api/me/custom-api/tasks/' + encodeURIComponent(props.task.id)
     if (operation === 'confirm' && !props.fixedParameters) {
       parameters.value[numericKey.value] = normalizeNumber(numericValue.value)
-      const result = await props.api('PUT', path, { prompt: prompt.value, parameters: parameters.value })
+      const result = await props.api('PUT', path, { prompt: prompt.value, parameters: parameters.value, ...(canChoose.value && modelId.value!==taskModel(props.task) ? {modelId:modelId.value} : {}) })
+      if(disposed || !props.isCurrent() || result.task.status!=='confirmation_required' || (canChoose.value && taskModel(result.task)!==modelId.value)) throw Error('任务或模型已变化，请重新确认。')
       patch(result.task)
     }
     const result = await props.api('POST', path + '/' + operation)
     patch(result.task)
     schedule()
+    return result.task.status
   } catch (reason) {
     if (props.isCurrent()) error.value = reason.message
   } finally {
@@ -67,24 +94,29 @@ async function act(operation) {
   }
 }
 watch(() => [props.task.status, props.autoPoll], schedule)
-onMounted(() => { if (props.autoPoll) void read() })
+onMounted(() => { if (props.autoPoll) void read(); void loadModels() })
 onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
 </script>
 <template>
  <section class="custom-api-task" :aria-busy="busy||['submitting','processing'].includes(task.status)">
-  <header><strong>{{ task.kind==='video'?'视频':'图片' }} · {{ task.source==='platform'?'平台模型':'自定义 API' }}</strong><span>{{ {confirmation_required:'待确认',submitting:'正在提交',processing:'生成中',completed:'已完成',failed:'失败',cancelled:'已取消'}[task.status] }}</span></header>
-  <p>{{ task.model }} · {{ task.source==='platform'?'平台积分计费':'上游 Key 计费' }}</p>
+  <header><strong>{{ task.kind==='video'?'视频':'图片' }} · {{ billingSource==='platform'?'平台模型':'自定义 API' }}</strong><span>{{ {confirmation_required:'待确认',submitting:'正在提交',processing:'生成中',completed:'已完成',failed:'失败',cancelled:'已取消'}[task.status] }}</span></header>
+  <div v-if="canChoose && modelOptions.length" class="task-param task-model">
+    <span>生成模型</span>
+    <CustomSelect v-model="modelId" :options="modelOptions" aria-label="生成模型" panel-class="task-choice-panel" :disabled="busy" @change="adjustParameters" />
+    <small v-if="!selectedModel">原模型已不在候选列表，请重新选择。</small>
+  </div>
+  <p v-else>{{ task.model }} · {{ task.source==='platform'?'平台积分计费':'上游 Key 计费' }}</p>
   <template v-if="waiting">
     <template v-if="!fixedParameters">
       <label class="task-prompt">提示词<textarea v-model="prompt" rows="5" /></label>
       <div class="parameters">
         <div class="task-param">
           <span>比例</span>
-          <CustomSelect v-model="parameters.ratio" :options="isVideo ? videoRatios : imageRatios" aria-label="比例" panel-class="task-choice-panel" :disabled="busy" />
+          <CustomSelect v-model="parameters.ratio" :options="ratios" aria-label="比例" panel-class="task-choice-panel" :disabled="busy" />
         </div>
         <div class="task-param">
           <span>分辨率</span>
-          <CustomSelect v-model="parameters.resolution" :options="isVideo ? videoResolutions : imageResolutions" aria-label="分辨率" panel-class="task-choice-panel" :disabled="busy" />
+          <CustomSelect v-model="parameters.resolution" :options="resolutions" aria-label="分辨率" panel-class="task-choice-panel" :disabled="busy" />
         </div>
         <div class="task-param">
           <label :for="fieldId">{{ numericLabel }}</label>
@@ -101,7 +133,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
       </div>
     </template>
     <div class="task-actions">
-      <button type="button" class="task-confirm" :disabled="busy" @click="act('confirm')">确认生成</button>
+      <button type="button" class="task-confirm" :disabled="busy || (canChoose && modelOptions.length>0 && !selectedModel)" @click="act('confirm')">确认生成</button>
       <button type="button" :disabled="busy" @click="act('cancel')">取消</button>
     </div>
   </template>
@@ -168,6 +200,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
   background: var(--task-field);
   color: inherit;
 }
+.task-model :deep(.cselect-trigger) { min-height:52px; height:auto; padding-block:6px; }
+.task-model :deep(.cselect-trigger-copy small) { color:var(--task-muted); }
 .task-param :deep(.cselect) { color: inherit; }
 .task-param :deep(.cselect-trigger) { font: inherit; padding-inline: 10px; }
 .task-param :deep(.cselect-trigger-copy strong) { font-size: inherit; font-weight: 500; }

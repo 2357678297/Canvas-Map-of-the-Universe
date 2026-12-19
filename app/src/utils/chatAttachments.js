@@ -14,6 +14,23 @@ export function chatAttachmentLabel(index) {
   return `图${chineseOrdinal(index)}`
 }
 
+export function restoreChatAttachments(files, cache = []) {
+  return files.flatMap((item, index) => {
+    const original = item.attachmentId ? cache.find(f=>f.attachmentId===item.attachmentId) : cache[index]
+    const name = item.originalName || item.name || `附件${index+1}`
+    const attachmentId = item.attachmentId || original?.attachmentId || crypto.randomUUID()
+    const type = item.type === 'image' ? 'image/png' : item.type || original?.type || (item.kind==='video'?'video/mp4':'image/png')
+    if (item.assetId && item.url && !item.url.startsWith('blob:')) {
+      const {file, previewFailed, ...stored} = item
+      return [{...stored, name, attachmentId, type, previewUrl:item.previewUrl && !item.previewUrl.startsWith('blob:') ? item.previewUrl : item.url}]
+    }
+    const file = item.file || original?.file
+    if (!file) return []
+    const url = URL.createObjectURL(file)
+    return [{...original, file, name, attachmentId, type:file.type || type, url, previewUrl:url}]
+  })
+}
+
 export function isChatImageAttachment(item) {
   return String(item?.type || item?.file?.type || '').startsWith('image/')
 }

@@ -10,7 +10,7 @@ import DesktopCallPicker from './DesktopCallPicker.vue'
 import DesktopSettingsIcon from './DesktopSettingsIcon.vue'
 
 const props = defineProps({ channels: Array, connections: Array, callScriptNames: Object, theme: String, busy: Boolean })
-const emit = defineEmits(['refresh', 'group-saved', 'scripts-changed'])
+const emit = defineEmits(['refresh', 'group-saved', 'group-removed', 'scripts-changed'])
 const channelId = ref('')
 const groupId = ref('')
 const channelForm = reactive({ name: '', baseUrl: '' })
@@ -283,14 +283,35 @@ function removeChannel(row) {
   })
 }
 
-function removeGroup(row) {
-  if (!window.confirm(`删除 Key 分组「${row.name}」及其模型？`)) return
-  return perform('remove', async () => {
-    await studioRequest(`connections/${row.id}`, 'DELETE')
-    if (groupId.value === row.id) chooseGroup(groups.value.find(item => item.id !== row.id)?.id)
-    emit('refresh')
-    notice.value = 'Key 分组已删除。'
-  })
+const deleteDialog=ref(null)
+const deletingGroup=ref(null)
+const addGroupButton=ref(null)
+async function removeGroup(row) {
+  if (groupSaveRequest.value) await groupSaveRequest.value
+  if (locked.value || deletingGroup.value || !groups.value.some(g=>g.id===row.id)) return
+  deletingGroup.value=row
+  await nextTick()
+  deleteDialog.value?.showModal()
+}
+async function finishGroupRemoval(confirmed) {
+  const row=deletingGroup.value
+  if (!row || locked.value) return
+  deleteDialog.value?.close()
+  deletingGroup.value=null
+  if (confirmed && groups.value.some(g=>g.id===row.id)) {
+    await perform('remove',async()=>{
+      const result=await studioRequest('connections/'+row.id,'DELETE')
+      if (groupId.value===row.id) {
+        const i=groups.value.findIndex(g=>g.id===row.id)
+        chooseGroup((groups.value[i+1] || groups.value[i-1])?.id)
+      }
+      emit('group-removed',{id:row.id,routes:result.routes})
+      notice.value='Key 分组已删除。'
+    })
+  }
+  await nextTick()
+  const input=groupNameInput.value || addGroupButton.value
+  if (input?.isConnected && !input.disabled) input.focus({preventScroll:true})
 }
 
 function pullModels() {
@@ -417,6 +438,12 @@ function removeModels(rows) {
 
 <template>
   <div class="channels-layout" :aria-busy="Boolean(pending)">
+    <dialog ref="deleteDialog" class="group-delete" aria-labelledby="group-delete-title" @cancel.prevent="finishGroupRemoval(false)" @keydown.stop>
+      <strong id="group-delete-title">删除 Key 分组「{{ deletingGroup?.name }}」？</strong>
+      <p>该分组的密钥和模型将一起移除，其他分组不受影响。</p>
+      <div><button autofocus type="button" class="action" @click="finishGroupRemoval(false)">取消</button>
+        <button type="button" class="action danger" @click="finishGroupRemoval(true)">确认删除</button></div>
+    </dialog>
     <aside class="channel-rail" aria-label="渠道列表">
       <div class="rail-heading"><strong>渠道</strong><button class="icon-btn" type="button" aria-label="新增渠道" title="新增渠道" :disabled="locked" @click="startChannel"><DesktopSettingsIcon name="plus" /></button></div>
       <ul class="rail-list">
@@ -442,7 +469,7 @@ function removeModels(rows) {
       </form>
       <div class="group-layout">
         <aside class="channel-rail" aria-label="Key 分组列表">
-          <div class="rail-heading"><strong>Key 分组</strong><button class="icon-btn" type="button" aria-label="新增 Key 分组" title="新增 Key 分组" :disabled="locked || !channel" @click="startGroup"><DesktopSettingsIcon name="plus" /></button></div>
+          <div class="rail-heading"><strong>Key 分组</strong><button ref="addGroupButton" class="icon-btn" type="button" aria-label="新增 Key 分组" title="新增 Key 分组" :disabled="locked || !channel" @click="startGroup"><DesktopSettingsIcon name="plus" /></button></div>
           <ul class="rail-list">
             <li v-for="row in groups" :key="row.id" :class="{ current: row.id === groupId }">
               <button class="rail-choice" type="button" :title="row.name" :aria-current="row.id === groupId ? 'true' : undefined" :disabled="locked" @click="visitGroup(row.id)">{{ row.name }}</button>
@@ -552,6 +579,11 @@ function removeModels(rows) {
 </template>
 
 <style scoped>
+.group-delete { margin:auto; width:min(380px,85vw); color:var(--ink); background:var(--rail); border:1px solid var(--line); border-radius:18px; padding:22px; overflow-wrap:anywhere; }
+.group-delete::backdrop { background:rgba(0,0,0,.46) }
+.group-delete p { margin:10px 0 20px; color:var(--muted) }
+.group-delete div { display:flex; justify-content:flex-end; gap:10px }
+.group-delete .action { min-height:40px; padding:0 16px; background:var(--field-hover) }
 .channels-layout,.group-layout { display:grid; grid-template-columns:clamp(132px,15.38%,176px) minmax(0,1fr); min-width:0; min-height:0; height:100%; }
 .group-layout { grid-template-columns:clamp(122px,16.53%,160px) minmax(0,1fr); flex:1; }
 .channel-rail { display:flex; flex-direction:column; gap:8px; min-width:0; min-height:0; padding:12px 8px; border-inline-end:1px solid var(--line-soft); background:var(--rail); }
