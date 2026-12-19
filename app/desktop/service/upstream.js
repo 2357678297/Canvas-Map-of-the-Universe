@@ -19,8 +19,9 @@ import { prepareReferences } from './reference-images.js';
 import { isExtraVideoAdapter, runExtraVideo, videoReferences, videoResultAuthScheme, videoTaskId } from './video-adapters.js';
 
 const remoteError = () => desktopError('上游请求失败，请检查服务地址及网络', 'DESKTOP_UPSTREAM_CONNECTION', 502);
-// 认证、余额、限流类错误换协议也没用，其余状态都值得往 chat/completions 试一次。
-const RESPONSES_NO_RETRY = new Set([401, 402, 403, 429]);
+// Only probe the compatibility endpoint for unsupported request/endpoint responses.
+// Transient gateway errors must reach the model queue without a second call to the same provider.
+const RESPONSES_COMPAT_STATUS = new Set([400, 404, 405, 415, 422, 501]);
 const isData = value => /^data:/i.test(String(value || ''));
 const withDeadline = (signal, deadline) => signal ? AbortSignal.any([signal, deadline]) : deadline;
 
@@ -187,7 +188,7 @@ export function createUpstream({ assets, credentials, store, referenceHost }) {
     };
     let attempt = await send(config.agent.endpointMode);
     // 不少中转只实现了 /v1/chat/completions：Responses 端点报错时按同一模型自动降级重试一次。
-    if (!attempt.response.ok && config.agent.endpointMode === 'responses' && !RESPONSES_NO_RETRY.has(attempt.response.status)) {
+    if (config.agent.endpointMode === 'responses' && RESPONSES_COMPAT_STATUS.has(attempt.response.status) && !signal?.aborted) {
       try { await attempt.response.body?.cancel?.() } catch { /* 丢弃失败响应体 */ }
       attempt = await send('chat_completions');
     }

@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { desktopAdapters, desktopModelFeatureLabels, desktopListFormats } from '../../shared/desktop-model-config.js'
+import { desktopAdapters, desktopModelFeatureLabels, desktopListFormats, isNanoImageModel, MAX_GROUP_MODELS } from '../../shared/desktop-model-config.js'
 import { builtInCallTemplates, callKinds as kinds } from '../../shared/desktop-call-templates.js'
 import { MODEL_CATALOG } from '../data/modelCatalog.js'
 import { gptImageProfileForName } from '../../shared/image-size-presets.js'
@@ -331,7 +331,8 @@ function adapterFor(kind, protocol) {
   return (entries.find(([, spec]) => spec.protocol === protocol) || entries[0])?.[0]
 }
 
-function suggestAdapter(name) {
+function suggestAdapter(name, label) {
+  if (isNanoImageModel(name) || isNanoImageModel(label)) return 'gemini-image'
   const found = MODEL_CATALOG.find(row => row.id === name)
   const kind = found?.categories.find(item => item === 'image' || item === 'video') || (
     /(?:^|[-_/])(sora|veo|seedance|kling|video|wan)(?:[-_/\d]|$)/i.test(name) ? 'video'
@@ -345,8 +346,8 @@ function addModel(name, label) {
   if (!name || locked.value) return
   return perform('model', async () => {
     if (availableNames.value.has(name)) throw new Error('当前分组已包含这个模型。')
-    if (models.value.length >= 32) throw new Error('每个分组最多配置 32 个模型。')
-    const template = suggestAdapter(name)
+    if (models.value.length >= MAX_GROUP_MODELS) throw new Error(`每个分组最多配置 ${MAX_GROUP_MODELS} 个模型。`)
+    const template = suggestAdapter(name, label)
     const entry = { id: crypto.randomUUID(), model: name, label: label || name, adapter: template, capabilities: [...adapter(template).capabilities], tools: false }
     await persistGroup([...models.value, entry])
     modelName.value = ''

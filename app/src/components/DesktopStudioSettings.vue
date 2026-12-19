@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { desktopFeatureLabels } from '../../shared/desktop-model-config.js'
+import DesktopRouteSettings from './DesktopRouteSettings.vue'
 import { defaultResultPreferences, resultPreferenceError, IMAGE_TIMEOUT_DEFAULT, IMAGE_TIMEOUT_MAX, RESULT_FORMATS, RESULT_TRANSPORTS } from '../../shared/canvas-result-preferences.js'
 import { studioRequest } from '../utils/desktopStudio.js'
 import { defaultReferencePreferences, referencePreferenceError, REFERENCE_LINK_MINUTES, REFERENCE_TARGETS } from '../../shared/reference-preferences.js'
@@ -105,7 +105,6 @@ const closeBehaviorOptions = [
   { value: 'minimize', label: '最小化到托盘', desc: '窗口收进托盘，任务继续执行。' },
   { value: 'quit', label: '直接退出程序', desc: '退出时，进行中的任务会中断。' },
 ]
-const featureOptions = Object.entries(desktopFeatureLabels).map(([value, label]) => ({ value, label }))
 const section = ref('channels')
 const dialog = ref(null)
 const channelEditor = ref(null)
@@ -183,39 +182,14 @@ async function saveResults() {
 }
 const promptSources = ref(null)
 const feature = ref('agent')
-const selected = ref([])
-const defaultId = ref('')
+const routeDrafts = ref({})
+const routeDirty = computed(() => Object.keys(routeDrafts.value).length > 0)
 let pollId
 let destroyed = false
 
 watch(() => platform.value?.connected, connected => {
   if (typeof connected === 'boolean') emit('platform-status', connected)
 })
-
-const routeOptions = computed(() => {
-  const names = new Map(connectionState.value.channels.map(row => [row.id, row.name]))
-  const local = connectionState.value.connections.flatMap(group => group.models.filter(model => model.capabilities.includes(feature.value)).map(model => ({
-    source: 'custom', modelId: model.id, name:model.label || model.model, channel:[...new Set([names.get(group.channelId),group.name].filter(Boolean))].join(' · '), label: [model.label || model.model, names.get(group.channelId), group.name].filter(Boolean).join(' · '),
-  })))
-  const cloud = platformModels.value
-    .filter(model => model.source === 'platform' && model.desktopFeatures?.includes(feature.value))
-    .map(model => ({ source: 'platform', modelId: model.id, label: `${model.label || model.name || model.id} · 平台积分` }))
-  return [...local, ...cloud]
-})
-const rowKey = row => `${row.source}:${row.modelId}`
-const fallbackIds = ref([])
-const canFallback = computed(()=>['agent','vision'].includes(feature.value))
-const activeRouteRows = computed(()=>routeOptions.value.filter(row=>selected.value.includes(rowKey(row))))
-const primaryKey = computed(()=>activeRouteRows.value.find(row=>rowKey(row)===defaultId.value) ? defaultId.value : (activeRouteRows.value[0] ? rowKey(activeRouteRows.value[0]) : ''))
-function reconcileRoute() {
-  defaultId.value = primaryKey.value
-  fallbackIds.value = canFallback.value && primaryKey.value.startsWith('custom:')
-    ? fallbackIds.value.filter(key=>key!==primaryKey.value && key.startsWith('custom:') && activeRouteRows.value.some(row=>rowKey(row)===key)) : []
-}
-function toggleCandidate(key) {
-  selected.value=selected.value.includes(key)?selected.value.filter(id=>id!==key):[...selected.value,key]
-  reconcileRoute()
-}
 
 async function guarded(operation) {
   if (busy.value) return
@@ -234,7 +208,6 @@ async function reloadSettings() {
   connectionState.value = { channels: data.channels || [], connections: data.connections || [], routes: data.routes || {}, callScriptNames: data.callScriptNames || {} }
   const response = await fetch('/api/models').catch(() => null)
   platformModels.value = response?.ok ? (await response.json()).models || [] : []
-  restoreRoute()
 }
 
 function refreshModels() {
@@ -244,29 +217,14 @@ function refreshModels() {
   })
 }
 
-function restoreRoute() {
-  notice.value = ''
-  const data = connectionState.value.routes[feature.value]
-  selected.value = (data ? data.candidates : routeOptions.value).map(rowKey)
-  defaultId.value = data?.default ? rowKey(data.default) : ''
-  fallbackIds.value = (data?.fallbacks ?? (data?.fallback ? [data.fallback] : [])).map(rowKey)
-  reconcileRoute()
-}
-
-function saveRoute() {
-  return guarded(async () => {
-    const candidates = routeOptions.value.filter(row => selected.value.includes(rowKey(row)))
-    const chosen = candidates.find(row => rowKey(row) === defaultId.value) || candidates[0] || null
-    const fallbacks = fallbackIds.value.map(key=>candidates.find(row=>rowKey(row)===key)).filter(Boolean)
-    await studioRequest('routes/' + feature.value, 'PUT', {
-      fallbacks: fallbacks.map(({source,modelId})=>({source,modelId})),
-      candidates: candidates.map(({ source, modelId }) => ({ source, modelId })),
-      default: chosen && { source: chosen.source, modelId: chosen.modelId },
-    })
-    await reloadSettings()
+async function saveRoute(id, payload) {
+  busy.value = true
+  notice.value = error.value = ''
+  try {
+    const { route } = await studioRequest('routes/' + id, 'PUT', payload)
+    connectionState.value.routes[id] = route
     emit('changed')
-    notice.value = '路由已保存。'
-  })
+  } finally { busy.value = false }
 }
 
 const cloudLoading = ref(false)
@@ -378,7 +336,6 @@ function updateScriptNames(scripts) {
 function onGroupRemoved({id,routes}) {
   const state=connectionState.value
   connectionState.value={...state,connections:state.connections.filter(row=>row.id!==id),routes:routes || state.routes}
-  restoreRoute()
   emit('changed')
 }
 function updateSavedGroup(connection) {
@@ -392,6 +349,7 @@ function updateSavedGroup(connection) {
 }
 
 async function selectTab(tab) {
+  if (busy.value && section.value === 'routes') return
   if (section.value === 'channels' && tab !== section.value) {
     const saved = await channelEditor.value?.saveGroup()
     if (saved === false) return
@@ -442,6 +400,7 @@ async function saveCloseBehavior(value) {
 
 async function canClose({ discardResults = true } = {}) {
   if (busy.value || backupBusy.value) return false
+  if (discardResults && routeDirty.value && !window.confirm('功能路由尚未保存，放弃更改并关闭？')) return false
   if (discardResults && (referenceDirty.value || resultDirty.value) && !window.confirm('偏好设置尚未保存，放弃更改并关闭？')) return false
   return await channelEditor.value?.confirmClose() !== false && !busy.value && !backupBusy.value
 }
@@ -508,7 +467,7 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
             <small>含密钥的备份请妥善保管</small>
           </div>
         </aside>
-        <section class="studio-settings-body" :class="{ 'studio-channel-page': section === 'channels', 'studio-storage-page': section === 'storage' }" :aria-busy="busy" :key="'body'">
+        <section class="studio-settings-body" :class="{ 'studio-channel-page': section === 'channels', 'studio-storage-page': section === 'storage', 'studio-route-page': section === 'routes' }" :aria-busy="busy" :key="'body'">
           <p v-if="error" class="studio-feedback studio-error" role="alert">{{ error }}</p>
           <p v-else-if="notice" class="studio-feedback" role="status">{{ notice }}</p>
           <template v-if="section === 'params'">
@@ -561,35 +520,8 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
           </template>
           <DesktopVersionPane v-if="section === 'about'" :version="appVersion" :build="appBuild" :update="updateState" @check="emit('check-update')" />
           <DesktopChannelSettings v-show="section === 'channels'" ref="channelEditor" :busy="busy" :channels="connectionState.channels" :connections="connectionState.connections" :call-script-names="connectionState.callScriptNames" :theme="theme" @refresh="refreshModels" @group-saved="updateSavedGroup" @group-removed="onGroupRemoved" @scripts-changed="updateScriptNames" />
-          <template v-if="section === 'routes'">
-            <form aria-label="功能路由" @submit.prevent="saveRoute">
-              <fieldset class="studio-fieldset">
-                <legend>功能</legend>
-                <div class="studio-pill-grid">
-                  <label v-for="opt in featureOptions" :key="opt.value" class="studio-pill" :class="{ on: feature === opt.value }">
-                    <input v-model="feature" type="radio" :value="opt.value" @change="restoreRoute" /><span>{{ opt.label }}</span>
-                  </label>
-                </div>
-              </fieldset>
-              <section class="route-models" aria-label="候选模型">
-                <header class="route-tools"><strong>候选模型 · {{ activeRouteRows.length }} / {{ routeOptions.length }}</strong>
-                  <button v-if="canFallback && fallbackIds.length" type="button" @click="fallbackIds=[]">清空备用</button>
-                </header>
-                <p v-if="canFallback">模型不存在时按勾选顺序回退，每个备用模型最多尝试一次。跨渠道回退会发送本次对话和附件。</p>
-                <p v-if="!routeOptions.length">请先在「渠道」中添加支持此功能的模型。</p>
-                <div v-for="row in routeOptions" :key="rowKey(row)" class="route-row">
-                  <label><input type="checkbox" :checked="selected.includes(rowKey(row))" @change="toggleCandidate(rowKey(row))" />
-                    <span>{{ row.name || row.label }}<small v-if="row.channel">{{ row.channel }}</small></span>
-                  </label>
-                  <label><input type="radio" name="route-default" :aria-label="row.label+' 设为默认'" :checked="primaryKey===rowKey(row)" :disabled="!selected.includes(rowKey(row))" @change="defaultId=rowKey(row); reconcileRoute()" />默认</label>
-                  <label v-if="canFallback" class="route-backup"><input v-model="fallbackIds" type="checkbox" name="route-backup" :value="rowKey(row)" :aria-label="row.label+' 备用 '+(fallbackIds.indexOf(rowKey(row))+1 || '')" :disabled="!selected.includes(rowKey(row)) || primaryKey===rowKey(row) || row.source!=='custom' || !primaryKey.startsWith('custom:')" />备用 {{ fallbackIds.indexOf(rowKey(row))+1 || '' }}</label>
-                </div>
-              </section>
-              <div class="route-tools"><button type="button" :disabled="busy || !routeOptions.length" @click="defaultId=''; reconcileRoute()">恢复首个候选</button>
-                <button class="studio-primary" type="submit" :disabled="busy || !routeOptions.length">保存路由</button>
-              </div>
-            </form>
-          </template>
+          <DesktopRouteSettings v-if="section === 'routes'" v-model:feature="feature" v-model:drafts="routeDrafts"
+            :state="connectionState" :platform-models="platformModels" :busy="busy" :persist="saveRoute" />
           <template v-else-if="section === 'plugins'">
             <section class="studio-card" aria-labelledby="studio-plugins-title">
               <header class="studio-section-head">
@@ -914,26 +846,9 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
 .studio-settings .studio-primary:hover:not(:disabled) { background:var(--wb-action-hover,var(--primary)); }
 .studio-settings-body button[aria-pressed=true] { background:var(--active); color:var(--active-ink); border-color:var(--accent); }
 .studio-primary { justify-self:end; }
-.studio-fieldset { min-width:0; margin:0; border:1px solid var(--line); padding:12px; border-radius:var(--r-md); }
-.studio-fieldset legend { color:var(--muted); padding:0 6px; font-size:12px; }
-.studio-pill-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:8px; }
-.studio-pill { position:relative; display:grid; place-items:center; min-height:36px; padding:4px 9px; text-align:center; border-radius:9px; border:1px solid var(--line); background:var(--field); cursor:pointer; font-size:13px; overflow-wrap:anywhere; }
-.studio-pill.on { border-color:var(--accent); background:var(--active); color:var(--active-ink); }
-.studio-pill input { position:absolute; width:1px; height:1px; opacity:0; }
-.studio-pill:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; }
-.route-models { min-width:0; padding:0 12px; }
-.route-models > p { margin:4px 0 12px; }
-.route-tools { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; min-height:36px; }
-.route-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; border-top:1px solid var(--line-soft); gap:18px; padding:4px 0; }
-.route-row label { display:flex; align-items:center; min-height:44px; gap:9px; min-width:0; cursor:pointer; font-size:13px; }
-.route-row .route-backup { min-width:76px; font-variant-numeric:tabular-nums; }
-.route-row label:has(:disabled) { color:var(--muted); cursor:default; }
-.route-row label:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; }
-.route-row input[type=radio] { width:16px;height:16px;accent-color:var(--accent); margin:0; }
-.route-row span { overflow-wrap:anywhere; font-weight:550; }
-.route-row small { display:block;color:var(--muted);font-weight:400;font-size:12px;margin-top:2px; }
-.studio-settings-body form[aria-label="功能路由"] .studio-pill-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
-@media (max-width:760px){.route-row {grid-template-columns:auto 1fr;gap:0 20px}.route-row label:first-child{grid-column:1/-1}.studio-settings-body form[aria-label="功能路由"] .studio-pill-grid {grid-template-columns:repeat(2,minmax(0,1fr))}}
+.studio-settings-body.studio-route-page { display:flex; flex-direction:column; padding:0; overflow:hidden; }
+.studio-route-page .studio-feedback { margin:0; padding:8px 22px; }
+.studio-settings-body .route-editor { display:flex; gap:0; }
 .studio-checklist { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:10px 18px; }
 .studio-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .studio-checklist label { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start; gap:8px; min-width:0; overflow-wrap:anywhere; line-height:1.45; cursor:pointer; }

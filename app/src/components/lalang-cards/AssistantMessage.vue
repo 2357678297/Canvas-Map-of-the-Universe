@@ -134,6 +134,8 @@ function retryMessage() {
       >{{ thinking }}</div>
     </section>
 
+    <ExecutionSteps :message="message" :can-locate="canLocateWorkflow" @locate="emit('locate-workflow', message)" />
+
     <div v-if="showSkeleton" class="deeix-assistant-message__pending" role="status" aria-live="polite">
       <span class="deeix-assistant-message__sr-only">{{ activityLabel }}</span>
       <div class="deeix-assistant-message__skeleton" aria-hidden="true">
@@ -144,8 +146,6 @@ function retryMessage() {
     <div v-if="showContent" class="deeix-assistant-message__content">
       <slot :message="message" :streaming="activeStreaming" />
     </div>
-
-    <ExecutionSteps :message="message" :can-locate="canLocateWorkflow" @locate="emit('locate-workflow', message)" />
 
     <div v-if="failed" class="deeix-assistant-message__alert" role="alert">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true" focusable="false">

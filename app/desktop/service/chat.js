@@ -67,6 +67,16 @@ function observations(reply, calls, values) {
     ...calls.map((c,i)=>({role:'tool',name:c.name,tool_call_id:c.call.id,content:JSON.stringify(data[i])}))];
 }
 
+// The HTTP status exposed by the desktop bridge is 502 even for invalid keys and input.
+// Only use the upstream code to decide whether another configured model may take over.
+function fallbackReason(error) {
+  const status = /^CUSTOM_API_UPSTREAM_(\d{3})$/.exec(error.code)?.[1];
+  if (['408','429','500','502','503','504','529'].includes(status)) return `HTTP ${status}`;
+  if (['400','404'].includes(status) && /model_not_found|model.{0,100}(does not exist|not found)|模型不存在/i.test(error.message)) return `HTTP ${status}`;
+  if (['CUSTOM_API_CONNECTION_FAILED','DESKTOP_UPSTREAM_CONNECTION','EAI_AGAIN','ENOTFOUND','ECONNRESET','ETIMEDOUT'].includes(error.code)) return '连接失败';
+  return '';
+}
+
 export function registerChat(app, { store, models, upstream, platform, tasks, assets }) {
   app.get('/api/chat/skills', (_req, res) => res.json({ ok: true, skills: [] }));
   app.get('/api/chat/config', (_req, res) => res.json({ ok: true }));
@@ -150,8 +160,13 @@ export function registerChat(app, { store, models, upstream, platform, tasks, as
       const book=sourceBook(body,references,{tasks,assets,store});
       const capabilities=await models.agentCapabilities();
       const queue=cloud?[]:models.fallbackFor(feature,selection);
-      let retries=0;
-      stage('textModel','completed',selection.model?.label || selection.modelId);
+      const attempts=[];
+      const label=()=>String(selection.model?.label || selection.modelId).slice(0,64);
+      const trace=()=>[...attempts,attempts.length ? `备用 ${attempts.length}：${label()}` : label()].join(' → ');
+      const inputLength=clean.length;
+      // Only carry verified read results between providers. Signatures and tool call IDs belong to the old model.
+      const portableReads=[];
+      stage('textModel',cloud?'completed':'running',label());
       stage('analyze','running','结合本轮消息和可用上下文');
       if (!cloud) tasks.queueUsage(`agent-${requestId}`);
       const ask=async options=>{
@@ -178,25 +193,46 @@ export function registerChat(app, { store, models, upstream, platform, tasks, as
             const summary=turnContext?.history===false ? '' : String(body.summary||'').trim().slice(0,16000);
             const system={role:'system',content:guide+(summary?'\n此前对话摘要（仅供参考）\n'+summary:'')};
             const result=await upstream.agent(selection,[system,...clean],{signal,tools:native?tools:[],onEvent});
-            if (retries) stage('textModel','completed','已回退到 '+(selection.model.label || selection.modelId));
+            stage('textModel','completed',trace());
             return {...result,native,tools};
           } catch(err) {
-            if (cloud || options.turn || started || signal.aborted || !/^CUSTOM_API_UPSTREAM_(400|404)$/.test(err.code) || !/model_not_found|model.{0,100}(does not exist|not found)|模型不存在/i.test(err.message)) throw err;
+            if (cloud || signal.aborted) throw err;
+            const reason=fallbackReason(err);
             let backup;
-            while (queue.length && !backup && !signal.aborted) backup=await models.select(feature,queue.shift()).catch(()=>null);
-            if (!backup || signal.aborted) throw err;
+            // The queue is consumed once per user submission, including subsequent read-only tool turns.
+            if (reason && !started && !stream.streamed) {
+              while (queue.length && !backup) {
+                signal.throwIfAborted();
+                const candidate=await models.select(feature,queue.shift()).catch(()=>null);
+                if (candidate?.source!=='custom') continue;
+                if (!candidate.model.capabilities.includes('vision') && portableReads.some(r=>Array.isArray(r.content))) continue;
+                backup=candidate;
+              }
+            }
+            signal.throwIfAborted();
+            if (!backup) {
+              stage('textModel','failed',trace()+(reason ? `（${reason}）` : ''));
+              if (attempts.length && reason) {
+                throw desktopError(`已尝试默认模型和 ${attempts.length} 个备用模型，仍未收到回复。${err.message}`,err.code,502);
+              }
+              throw err;
+            }
+            attempts.push(`${attempts.length ? `备用 ${attempts.length}` : '默认'}：${label()}（${reason}）`);
             selection=backup;
-            stage('textModel','running','正在使用备用模型 '+(++retries)+' · '+(backup.model.label || backup.modelId));
+            clean.splice(inputLength,clean.length-inputLength,...portableReads);
+            stage('textModel','running',trace());
           }
         }
       };
       const feedback=async (reply,calls,values)=>{
         clean.push(...observations(reply,calls,values));
+        if (queue.length) portableReads.push(observations({native:false},calls,values).at(-1));
         for (const value of values) if (value.images) {
           const content='以下为对应编号的素材数据：'+value.numbers.join('、');
           const images=await upstream.inputImages(value.images,signal);
           clean.push(cloud ? {role:'user',content,images:images.map(url=>({url}))}
             : {role:'user',content:[{type:'text',text:content},...images.map(url=>({type:'image_url',image_url:{url}}))]});
+          if (queue.length) portableReads.push(clean.at(-1));
         }
       };
       const result=await runAgent({ask,feedback,stage,body,book,capabilities,tasks,signal,canvas,organize});

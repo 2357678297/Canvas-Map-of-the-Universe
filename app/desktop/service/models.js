@@ -3,7 +3,10 @@ import { effectiveCapabilities, normalizeCapabilitySpec } from '../../shared/mod
 import { IMAGE_RATIO_CHOICES, STANDARD_IMAGE_QUALITIES, desktopGptImageProfile } from '../../shared/image-size-presets.js';
 import { geminiSvgLayering, imageBackgroundMode } from '../../shared/image-output-fields.js';
 import { desktopError } from './store.js';
-import { desktopAdapters as ADAPTERS, desktopFeatureLabels, desktopListFormats } from '../../shared/desktop-model-config.js';
+import {
+  desktopAdapters as ADAPTERS, desktopFeatureLabels, desktopListFormats,
+  MAX_GROUP_MODELS, MAX_ROUTE_CANDIDATES, MAX_ROUTE_RETRIES, supportsRouteFallback,
+} from '../../shared/desktop-model-config.js';
 import { createCallScriptLibrary } from './call-scripts.js';
 import { desktopVideoProfile } from './video-profiles.js';
 
@@ -60,7 +63,7 @@ function normalizedConnection(value, previous, id, channel = null, callScriptFor
   if (!protocols.has(protocol)) throw invalid('请选择模型列表格式');
   const baseUrl = channel?.baseUrl || normalizeBase(value.baseUrl ?? previous?.baseUrl);
   const sourceModels = value.models ?? previous?.models ?? [];
-  if (!Array.isArray(sourceModels) || sourceModels.length > 32) throw invalid('每个连接最多配置 32 个模型');
+  if (!Array.isArray(sourceModels) || sourceModels.length > MAX_GROUP_MODELS) throw invalid(`每个分组最多配置 ${MAX_GROUP_MODELS} 个模型`);
   const ids = new Set();
   const models = sourceModels.map(row => {
     const model = text(row?.model, 200);
@@ -298,6 +301,7 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
       const callScripts = scriptLibrary.list().scripts.filter(script => scriptIds.has(script.id));
       return { format: 'walangx-studio-channels', version: 1, channels: snapshot, ...(callScripts.length ? { callScripts } : {}), routes: Object.fromEntries(store.list('route').map(row => [row.feature, {
         candidates: row.candidates.filter(item => item.source === 'custom'),
+        ...(row.candidates.length === 0 ? { disabled:true } : {}),
         default: row.default?.source === 'custom' ? row.default : null,
         fallbacks: backups(row).filter(b=>b.source==='custom'),
       }])) };
@@ -323,7 +327,7 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
         const baseUrl = normalizeBase(source.baseUrl);
         const channel = { id: randomUUID(), baseUrl, name: oldChannels.some(item => item.name === name && item.baseUrl === baseUrl) ? `${name.slice(0, 94)}（导入）` : name };
         const groups = source.groups.map(group => {
-          if (typeof group?.name !== 'string' || !group.name.trim() || !protocols.has(group.protocol) || !Array.isArray(group.models) || group.models.length > 32) {
+          if (typeof group?.name !== 'string' || !group.name.trim() || !protocols.has(group.protocol) || !Array.isArray(group.models) || group.models.length > MAX_GROUP_MODELS) {
             throw invalid('备份中的 Key 分组无效');
           }
           const models = group.models.map(model => {
@@ -359,37 +363,51 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
         for (const feature of FEATURES) {
           if (route(feature)) continue;
           const saved = document.routes?.[feature];
-          if (!Array.isArray(saved?.candidates) || saved.candidates.length > 32) continue;
+          if (!Array.isArray(saved?.candidates)) continue;
+          if (saved.candidates.length > MAX_ROUTE_CANDIDATES || backups(saved).length > MAX_ROUTE_CANDIDATES) {
+            throw invalid(`备份中的${desktopFeatureLabels[feature]}路由超出 ${MAX_ROUTE_CANDIDATES} 个模型上限`);
+          }
           const modelIds = new Set(saved.candidates.filter(item => item?.source === 'custom').map(item => mapping.get(item.modelId)));
           const candidates = [...modelIds].filter(id => imported.get(id)?.capabilities.includes(feature)).map(modelId => ({ source: 'custom', modelId }));
-          const primary = candidates.find(item => item.modelId === mapping.get(saved.default?.modelId));
-          const mapped = backups(saved).filter(b=>b?.source==='custom').map(b=>candidates.find(c=>c.modelId===mapping.get(b.modelId))).filter(c=>c && c!==primary);
-          if (candidates.length) store.write('route', feature, {
-            feature, candidates, default: primary || candidates[0],
-            ...(primary && ['agent','vision'].includes(feature) ? {fallbacks:[...new Set(mapped)]} : {}),
+          const byId = new Map(candidates.map(item => [item.modelId, item]));
+          const primary = byId.get(mapping.get(saved.default?.modelId));
+          const mapped = backups(saved).filter(b => b?.source === 'custom').map(b => byId.get(mapping.get(b.modelId))).filter(c => c && c !== primary);
+          if (candidates.length || (!saved.candidates.length && saved.disabled === true)) store.write('route', feature, {
+            feature, candidates, default: primary || candidates[0] || null,
+            fallbacks: primary && supportsRouteFallback(feature) ? [...new Set(mapped)] : [],
           });
         }
       });
       return snapshot.length;
     });
   }
-  function saveRoute(feature, body) {
+  async function saveRoute(feature, body) {
     if (!FEATURES.includes(feature)) throw invalid('未知的功能路由');
-    const requested = Array.isArray(body.candidates) ? body.candidates : [];
-    if (requested.length > 32) throw invalid('每个功能最多配置 32 个候选模型');
-    const candidates = [];
+    const requested = body.candidates;
+    if (!Array.isArray(requested)) throw invalid('候选模型列表无效');
+    if (requested.length > MAX_ROUTE_CANDIDATES) throw invalid(`每个功能最多配置 ${MAX_ROUTE_CANDIDATES} 个候选模型`);
+    if ((body.fallbacks !== undefined && !Array.isArray(body.fallbacks)) || backups(body).length > MAX_ROUTE_CANDIDATES) throw invalid('备用模型列表无效');
+    const cloud = requested.some(row => row?.source === 'platform') ? await getPlatformCatalog() : null;
+    const platformIds = new Set(cloud?.models?.filter(m => platformSupports(m, feature, cloud.routes)).map(m => m.id));
+    // One snapshot per save, rather than re-reading the entire catalogue for every checkbox.
+    const customIds = new Set(modelRows().filter(({model}) => model.capabilities.includes(feature)).map(({model}) => model.id));
+    const index = new Map();
+    const key = row => `${row?.source}:${text(row?.modelId, 250).replace(/^desktop:/, '')}`;
     for (const entry of requested) {
-      const option = { source: text(entry.source, 20), modelId: text(entry.modelId, 250).replace(/^desktop:/, '') };
-      if (!['custom', 'platform'].includes(option.source) || !option.modelId) throw invalid('候选模型无效');
-      if (option.source === 'custom' && !modelRows().some(({ model }) => model.id === option.modelId && model.capabilities.includes(feature))) throw invalid('候选模型不支持此功能');
-      if (!candidates.some(row => row.source === option.source && row.modelId === option.modelId)) candidates.push(option);
+      const source = entry?.source, modelId = text(entry?.modelId, 250).replace(/^desktop:/, '');
+      if (!['custom', 'platform'].includes(source) || !modelId) throw invalid('候选模型无效');
+      if (!(source === 'custom' ? customIds : platformIds).has(modelId)) throw invalid('候选模型不可用或不支持此功能');
+      index.set(key(entry), {source, modelId});
     }
-    const selected = body.default ? candidates.find(item => item.source === body.default.source && item.modelId === String(body.default.modelId || '').replace(/^desktop:/, '')) : candidates[0];
+    const candidates = [...index.values()];
+    const selected = body.default ? index.get(key(body.default)) : candidates[0];
     if (body.default && !selected) throw invalid('默认模型必须来自候选列表');
-    if (body.fallbacks !== undefined && !Array.isArray(body.fallbacks)) throw invalid('备用模型列表无效');
-    const fallbacks = backups(body).map(b=>candidates.find(c=>c.source==='custom' && b?.source==='custom' && c.modelId===b.modelId));
-    if (fallbacks.length && (!['agent','vision'].includes(feature) || selected?.source!=='custom' || fallbacks.some(b=>!b || b===selected) || new Set(fallbacks).size!==fallbacks.length)) throw invalid('备用模型必须是不同的已启用自有候选模型');
-    return store.write('route',feature,{feature,candidates,default:selected||null,fallbacks});
+    const fallbacks = backups(body).map(b => index.get(key(b)));
+    if (fallbacks.length && (!supportsRouteFallback(feature) || selected?.source !== 'custom' ||
+        fallbacks.some(b => b?.source !== 'custom' || b === selected) || new Set(fallbacks).size !== fallbacks.length)) {
+      throw invalid('备用模型必须是不同的已启用自有候选模型');
+    }
+    return store.write('route',feature,{feature,candidates,default:selected || null,fallbacks});
   }
   async function eligible(feature, snapshot) {
     const local = (snapshot?.rows || modelRows()).filter(({ model }) => model.capabilities.includes(feature)).map(({ model }) => ({ source: 'custom', modelId: model.id }));
@@ -397,7 +415,8 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
     const platform = (cloud.models || []).filter(model => platformSupports(model, feature, cloud.routes)).map(model => ({ source: 'platform', modelId: model.id, accountId: cloud.accountId }));
     const available = [...local, ...platform];
     const saved = route(feature);
-    const filter = option => available.some(candidate => candidate.source === option.source && candidate.modelId === option.modelId);
+    const valid = new Set(available.map(item => `${item.source}:${item.modelId}`));
+    const filter = option => valid.has(`${option.source}:${option.modelId}`);
     const candidates = saved ? saved.candidates.filter(filter) : available;
     const key = feature === 'agent' || feature === 'vision' ? 'lalang-chat' : Object.entries(functionFeatures).find(([, item]) => item === feature)?.[0];
     const platformDefault = cloud.routes?.[key]?.modelId;
@@ -435,9 +454,16 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
   }
   function fallbackFor(feature, primary) {
     const saved = route(feature);
-    if (!['agent','vision'].includes(feature) || primary.source!=='custom' || saved?.default?.source!=='custom' || saved.default.modelId!==primary.modelId) return [];
-    const ids = new Set(backups(saved).filter(b=>b?.source==='custom' && b.modelId!==primary.modelId).map(b=>b.modelId));
-    return [...ids].filter(id=>saved.candidates.some(c=>c.source==='custom' && c.modelId===id)).map(id=>optionId({source:'custom',modelId:id}));
+    if (!supportsRouteFallback(feature) || primary.source !== 'custom' || saved?.default?.source !== 'custom' || saved.default.modelId !== primary.modelId) return [];
+    const remaining = new Set(saved.candidates.filter(c => c.source === 'custom').map(c => c.modelId));
+    remaining.delete(primary.modelId);
+    const queue = [];
+    for (const option of backups(saved)) {
+      if (option?.source !== 'custom' || !remaining.delete(option.modelId)) continue;
+      queue.push(optionId(option));
+      if (queue.length === MAX_ROUTE_RETRIES) break;
+    }
+    return queue;
   }
   // Public capability counts only. Do not serialize credentials or the provider configuration to the LLM.
   async function agentCapabilities() {
@@ -450,11 +476,12 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
   }
   async function generationOptions(feature) {
     const { candidates, cloud } = await eligible(feature);
-    const rows=modelRows();
+    const rows = new Map(modelRows().map(row => [row.model.id, row]));
+    const platform = new Map((cloud.models || []).map(model => [model.id, model]));
     const names=new Map(channels().map(c=>[c.id,c.name]));
     return candidates.flatMap(option=>{
-      const local=option.source==='custom' ? rows.find(r=>r.model.id===option.modelId) : null;
-      const model=local ? customCatalog(local.connection,local.model) : cloud.models?.find(m=>m.id===option.modelId);
+      const local=option.source==='custom' ? rows.get(option.modelId) : null;
+      const model=local ? customCatalog(local.connection,local.model) : platform.get(option.modelId);
       if(!model)return [];
       const outputs=model.capabilitySpec?.outputs;
       return [{value:optionId(option),source:option.source,label:model.label || model.name || option.modelId,

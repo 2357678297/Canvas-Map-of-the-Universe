@@ -280,7 +280,7 @@ export async function startDesktopService({ dataDir, sessionToken, sealSecret, o
     const audio = await upstream.previewAudio(selection, req.body, signal);
     res.set('Cache-Control', 'no-store').type(audio.mime).send(audio.bytes);
   });
-  app.put('/api/desktop/routes/:feature', (req, res) => res.json({ ok: true, route: models.saveRoute(req.params.feature, req.body || {}) }));
+  app.put('/api/desktop/routes/:feature', async (req, res) => res.json({ ok: true, route: await models.saveRoute(req.params.feature, req.body || {}) }));
   app.get(['/api/models', '/api/models/available', '/api/models/recommend'], async (req, res) => {
     const { accountId: _accountId, ...catalog } = await models.catalog();
     const filtered = req.query.role ? catalog.models.filter(row => row.role === req.query.role) : catalog.models;

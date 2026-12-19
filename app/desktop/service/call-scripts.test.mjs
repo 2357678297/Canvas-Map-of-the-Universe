@@ -156,6 +156,127 @@ test('multiple fallbacks follow selection order, stop on success and clear on sa
   await put([]);await ask(502);assert.equal(calls.length,4);
 });
 
+test('502 failover reaches the third backup in order on both routes and reports the actual chain', async t => {
+  let statuses = [];
+  const {calls,service,request,saveModels} = await setup(t,res=>{
+    const status = statuses.shift() || 200;
+    res.writeHead(status,{'content-type':'application/json'});
+    res.end(JSON.stringify(status === 200 ? {choices:[{message:{content:'第三个备用已回复'}}]} :
+      {error:{message:'Upstream service temporarily unavailable',type:'upstream_error',param:'',code:null}}));
+    return true;
+  });
+  const ids=['main','a','b','c','unused'];
+  await saveModels(ids.map(id=>({id,model:id,adapter:id==='b'?'responses':'chat_completions'})));
+  const candidates=ids.map(modelId=>({source:'custom',modelId}));
+  for (const feature of ['agent','vision']) await request('/api/desktop/routes/'+feature,
+    {candidates,default:candidates[0],fallbacks:[candidates[3],candidates[2],candidates[1],candidates[4]]},'PUT');
+  const ask=async(vision=false)=>{
+    const result=await fetch(service.origin+'/api/chat',{method:'POST',headers:{'content-type':'application/json','x-walangx-desktop-session':token},
+      body:JSON.stringify({assistantContext:{canvasWorkflow:true},messages:[{role:'user',content:'给我画布工作流',...(vision?{images:[image]}:{})}]})});
+    return (await result.text()).split('\n').filter(s=>s.startsWith('data: {')).map(s=>JSON.parse(s.slice(6)));
+  };
+  statuses=[502,503,502,200];
+  const events=await ask();
+  assert.deepEqual(calls.map(c=>c.body.model),['main','c','b','a']);
+  assert.deepEqual(events.filter(e=>e.content).map(e=>e.content),['第三个备用已回复']);
+  const step=events.map(e=>e._execution).findLast(e=>e?.id==='textModel');
+  assert.equal(step.status,'completed');assert.match(step.detail,/main.*502.*c.*503.*b.*502.*a/);
+  assert.ok(!JSON.stringify(events).includes(secret));
+  statuses=[502,502,502,502];
+  const failed=await ask(true);
+  assert.deepEqual(calls.slice(4).map(c=>c.body.model),['main','c','b','a']);
+  assert.ok(calls.slice(4).every(c=>JSON.stringify(c.body).includes(image)));
+  assert.equal(failed.at(-1).code,'CUSTOM_API_UPSTREAM_502');
+  assert.match(failed.at(-1).error,/3 个备用/);
+  assert.equal(failed.map(e=>e._execution).findLast(e=>e?.id==='textModel').status,'failed');
+  statuses=[502,200];await ask();assert.deepEqual(calls.slice(8).map(c=>c.body.model),['main','c']);
+  assert.equal((await request('/api/desktop/settings')).routes.agent.default.modelId,'main');
+});
+
+test('failover after a tool read keeps observations without leaking provider-specific call IDs or resetting the budget', async t => {
+  const {calls,request,saveModels}=await setup(t,res=>{
+    const n=calls.length;
+    if (n===2 || n===4) {
+      const message=n===2 ? {content:'',tool_calls:[{id:'first-provider-private-id',type:'function',function:{name:'read_tools',arguments:'{}'}}]}
+        : {content:JSON.stringify({walangx:1,calls:[{name:'read_context',args:{}}]})};
+      res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{message}]}));
+    } else {
+      res.writeHead(502,{'content-type':'application/json'});res.end('{}');
+    }
+    return true;
+  });
+  const ids=['main','native','json','last','unused'];
+  await saveModels(ids.map(id=>({id,model:id,adapter:'chat_completions',tools:id==='native'})));
+  const candidates=ids.map(modelId=>({source:'custom',modelId}));
+  await request('/api/desktop/routes/agent',{candidates,default:candidates[0],fallbacks:candidates.slice(1)},'PUT');
+  const result=await request('/api/chat',{stream:false,messages:[{role:'user',content:'读取并整理'}],assistantContext:{canvasWorkflow:true},turnContext:{nodes:[{kind:'info',title:'独立测试节点'}]}},'POST',502);
+  assert.equal(result.code,'CUSTOM_API_UPSTREAM_502');
+  assert.deepEqual(calls.map(c=>c.body.model),['main','native','native','json','json','last']);
+  assert.match(JSON.stringify(calls[2].body),/first-provider-private-id/);
+  const history=JSON.stringify(calls.at(-1).body.messages.slice(1));
+  assert.doesNotMatch(history,/first-provider-private-id/);
+  assert.match(history,/read_tools/);assert.match(history,/独立测试节点/);
+});
+
+test('fallback ignores permanent errors, manual alternatives, and a stream that has emitted text', async t=>{
+  let status=400;
+  const {calls,request,saveModels}=await setup(t,res=>{
+    if (status===200) {
+      res.writeHead(200,{'content-type':'text/event-stream'});
+      res.end('data: {"choices":[{"delta":{"content":"部分回复"}}]}\n\n');
+    } else { res.writeHead(status,{'content-type':'application/json'});res.end('{}'); }
+    return true;
+  });
+  await saveModels(['main','backup'].map(id=>({id,model:id,adapter:'chat_completions'})));
+  const candidates=['main','backup'].map(modelId=>({source:'custom',modelId}));
+  await request('/api/desktop/routes/agent',{candidates,default:candidates[0],fallbacks:[candidates[1]]},'PUT');
+  const ask=modelId=>request('/api/chat',{stream:false,modelId,messages:[{role:'user',content:'你好'}]},'POST',502);
+  for (status of [400,401,402,403,404,413,422,200]) await ask();
+  status=502;await ask('desktop:backup');
+  assert.deepEqual(calls.map(c=>c.body.model),[...Array(8).fill('main'),'backup']);
+});
+
+test('500 candidates and long backup order survive import; missing defaults make only three fallback requests', async t => {
+  const {calls,service,request,saveModels,start} = await setup(t,res => {
+    res.writeHead(404,{'content-type':'application/json'});
+    res.end(JSON.stringify({error:{code:'model_not_found',message:'Model does not exist'}}));
+    return true;
+  });
+  const models = Array.from({length:500}, (_,i) => ({id:`r${i}`,model:`pick-${i}`,adapter:'chat_completions',capabilities:['agent','vision']}));
+  await saveModels(models);
+  const candidates = models.map(({id}) => ({source:'custom',modelId:id}));
+  const fallbacks = candidates.slice(1).reverse();
+  const payload = {candidates, default:candidates[0], fallbacks};
+  const save = (body,code) => request('/api/desktop/routes/agent',body,'PUT',code);
+  assert.deepEqual((await save(payload)).route.fallbacks, fallbacks);
+  await request('/api/desktop/routes/vision',{candidates:[],default:null,fallbacks:[]},'PUT');
+  await save({...payload,candidates:[...candidates,candidates[0]]},400);
+  await request('/api/desktop/connections/test-group',{models:[...models,{...models[0],id:'r500'}]},'PUT',400);
+  await request('/api/desktop/routes/text-to-image',{candidates},'PUT',400);
+  await save({candidates:[{source:'platform',modelId:'not-available'}]},400);
+  await save({candidates:[null]},400);
+  const preserved = (await request('/api/desktop/settings')).routes.agent;
+  assert.deepEqual(preserved.candidates,candidates);
+  assert.equal(preserved.fallbacks.length,499);
+  await request('/api/chat',{stream:false,messages:[{role:'user',content:'Check retry budget'}]},'POST',502);
+  assert.deepEqual(calls.map(call => call.body.model),['pick-0','pick-499','pick-498','pick-497']);
+  const doc = await service.channelSettings.export();
+  assert.ok(!JSON.stringify(doc).includes(secret));
+  const restored = await start();
+  const oversized = structuredClone(doc);
+  oversized.routes.agent.candidates.push(candidates[0]);
+  await assert.rejects(restored.service.channelSettings.import(oversized),/500/);
+  assert.equal((await restored.request('/api/desktop/settings')).connections.length,0);
+  assert.equal(await restored.service.channelSettings.import(doc),1);
+  const {connections,routes} = await restored.request('/api/desktop/settings');
+  const names = new Map(connections[0].models.map(m => [m.id,m.model]));
+  assert.equal(routes.agent.candidates.length,500);
+  assert.equal(names.get(routes.agent.default.modelId),'pick-0');
+  assert.deepEqual(routes.agent.fallbacks.map(r=>names.get(r.modelId)),models.slice(1).reverse().map(m=>m.model));
+  assert.deepEqual(routes.vision.candidates,[]);
+  assert.equal(routes.vision.default,null);
+});
+
 test('chat task changes only its own generation model and rejects incompatible choices',async t=>{
   const {calls,request,saveModels}=await setup(t,(res,req)=>{
     if(req.url!=='/v1/chat/completions')return false;

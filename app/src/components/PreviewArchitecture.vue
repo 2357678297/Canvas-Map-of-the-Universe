@@ -1591,7 +1591,7 @@
           </aside>
         </div>
         <div class="pg-title">
-          <h2>工作台</h2>
+          <h2>{{ canvasPageLabel }}</h2>
           <p>图片生成与编辑</p>
         </div>
       </section>
@@ -1650,7 +1650,9 @@
         <div v-if="showGlobalAssistant" class="global-assistant" :class="theme">
           <div class="ga-panel" :class="{ 'ga-panel--drag': assistantDragOver }" @dragenter.prevent="onAssistantDragEnter" @dragover.prevent="onAssistantDragOver" @dragleave.prevent="onAssistantDragLeave" @drop.prevent="onAssistantDrop">
             <div class="ga-head">
-              <WorkspaceChatTree v-if="isDesktopStudio && activePage==='workspace' && activeProjectId" :key="activeProjectId" :current="branchCurrent" :archives="branchArchives" :disabled="branchSaving" @select="switchBranch" @create="switchBranch('')" />
+              <WorkspaceChatTree v-if="isDesktopStudio && activePage==='workspace' && activeProjectId" :key="activeProjectId"
+                :current="branchCurrent" :archives="branchArchives" :disabled="branchSaving"
+                @select="switchBranch" @create="switchBranch('')" @remove="removeWorkspaceChat" />
               <div class="ga-actions">
                 <button v-if="isAdmin" type="button" class="ga-icon-btn" :class="{ 'is-preview-on': lalangCardPreviewActive }" :title="lalangCardPreviewActive ? '移除消息卡预览' : '消息卡预览 · 注入各场景示例卡'" :aria-label="lalangCardPreviewActive ? '移除消息卡预览' : '消息卡预览'" @click="toggleLalangCardPreviews">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M7 13h7"/><path d="M7 16.5h4"/></svg>
@@ -2373,7 +2375,6 @@
       </section>
     </main>
     <nav ref="workbenchDock" class="dock" aria-label="工作台工具坞" data-sg-surface="soft" data-sg-track data-sg-optics :class="{ 'dock-assistant-open': showGlobalAssistant }">
-      <div class="dock-tip" v-if="hoverTip && !projectMenuOpen && !assistantAssetLibraryOpen" aria-hidden="true">{{ hoverTip }}</div>
       <button v-if="isDesktopStudio" type="button" class="d-btn" :class="{ on: isCreationPage }" :aria-current="isCreationPage ? 'page' : undefined" aria-label="首页创作台" title="首页创作台" @click="switchPage('creation')" @mouseenter="hoverTip = '首页创作台'" @mouseleave="hoverTip = ''">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7M5 9v11h14V9M10 20v-6h4v6" /></svg>
       </button>
@@ -2390,7 +2391,11 @@
       </template>
       <template v-for="{ icon, key, label, accountOnly } in visibleDockPages" :key="key">
         <div v-if="accountOnly" class="d-sep" aria-hidden="true"></div>
-        <button type="button" class="d-btn" :class="{ on: activePage === key }" :aria-current="activePage === key ? 'page' : undefined" :aria-label="label" :title="label" @click="switchPage(key)" @mouseenter="hoverTip=label" @mouseleave="hoverTip=''" v-html="icon"></button>
+        <button type="button" class="d-btn" :class="{ on: activePage === key, 'dock-canvas': key === 'workspace' }"
+          :aria-current="activePage === key ? 'page' : undefined" :aria-label="label" :title="label" @click="switchPage(key)"
+          @mouseenter="hoverTip=label" @mouseleave="hoverTip=''"
+          @focus="$event.currentTarget.matches(':focus-visible') && (hoverTip=label)" @blur="hoverTip===label && (hoverTip='')"
+          v-html="icon"></button>
       </template>
       <div v-if="isDesktopStudio || user" class="d-sep" aria-hidden="true"></div>
       <button v-if="isDesktopStudio || user" type="button" class="d-btn dock-project-btn" :class="{ on: projectMenuOpen }" title="项目" aria-label="打开项目" :aria-expanded="projectMenuOpen" :aria-controls="projectMenuOpen ? 'dock-project-popover' : undefined" @click.stop="toggleProjectMenu" @mouseenter="hoverTip='项目'" @mouseleave="hoverTip=''">
@@ -2399,6 +2404,8 @@
       <button v-if="isDesktopStudio || user" type="button" class="d-btn dock-asset-btn" :class="{ on: assistantAssetLibraryOpen }" title="资产库" aria-label="打开资产库" :aria-expanded="assistantAssetLibraryOpen" @click.stop="openAssistantLibraryFromDock" @mouseenter="hoverTip='资产库'" @mouseleave="hoverTip=''">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="13" height="13" rx="2"/><path d="M7.5 4h11a2 2 0 0 1 2 2v11"/><path d="m6 16 3-3 3.5 3.5"/></svg>
       </button>
+      <div v-if="hoverTip && !projectMenuOpen && !assistantAssetLibraryOpen" class="dock-tip"
+        :class="{ 'dock-canvas-tip': hoverTip === canvasPageLabel }" aria-hidden="true">{{ hoverTip }}</div>
     </nav>
 
 		    <!-- ═══ 弹窗规范（动态冒泡，后台可配置） ═══ -->
@@ -2914,6 +2921,7 @@ import CanvasMultiBar from './CanvasMultiBar.vue'
 import CanvasLinkLayer from './CanvasLinkLayer.vue'
 import CanvasGroupOutlines from './CanvasGroupOutlines.vue'
 import WorkspaceChatTree from './WorkspaceChatTree.vue'
+import { nextChatTitle, withoutChatSession } from '../utils/workspaceChatTree.js'
 import CanvasContextMenu from './CanvasContextMenu.vue'
 import CanvasNodeMenu from './CanvasNodeMenu.vue'
 import CanvasImageSettings from './CanvasImageSettings.vue'
@@ -12652,13 +12660,18 @@ watch(user, (u) => {
 
 const tabs = [{k:'image',l:'图生图'}]
 const docks = [
-  '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2" width="7" height="7" rx="1.2"/><rect x="11" y="2" width="7" height="7" rx="1.2"/><rect x="2" y="11" width="7" height="7" rx="1.2"/><rect x="11" y="11" width="7" height="7" rx="1.2"/></svg>',
+  `<svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" stroke="none" aria-hidden="true">
+    <circle cx="3" cy="3" r="1.6"/><circle cx="9" cy="3" r="1.6"/><circle cx="15" cy="3" r="1.6"/>
+    <circle cx="3" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="15" cy="9" r="1.6"/>
+    <circle cx="3" cy="15" r="1.6"/><circle cx="9" cy="15" r="1.6"/><circle cx="15" cy="15" r="1.6"/>
+  </svg>`,
   '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M4 5h12a1.5 1.5 0 011.5 1.5v9a1.5 1.5 0 01-1.5 1.5H4A1.5 1.5 0 012.5 15.5v-9A1.5 1.5 0 014 5z"/><path d="M6 2.5h8l2 3H4l2-3z"/></svg>',
   '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M10 2l2.5 5 5.5.5-4 4L14.5 17 10 14.5 5.5 17l.5-5.5-4-4L7.5 7 10 2z"/></svg>',
   '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="10" cy="10" r="2.5"/><path d="M10 1.5v2.5M10 16v2.5M18.5 10H16M4 10H1.5M16.5 3.5l-1.5 1.5M5 15l-1.5 1.5M16.5 16.5L15 15M5 5L3.5 3.5"/></svg>'
 ]
+const canvasPageLabel = '画布'
 const dockPages = [
-  { key: 'workspace', label: '工作台' },
+  { key: 'workspace', label: canvasPageLabel },
   { key: 'cases', label: '案例' },
   { key: 'pricing', label: '订阅中心', accountOnly: true },
   { key: 'admin', label: '管理', accountOnly: true },
@@ -16683,6 +16696,62 @@ let webLocalChat = null
 let desktopChatSave = Promise.resolve(true)
 function newRootChat(){return {id:crypto.randomUUID(),title:'主会话',created:Date.now()}}
 const branchCurrent=ref(newRootChat()), branchArchives=ref([]), branchSaving=ref(false)
+async function removeWorkspaceChat(id) {
+  const project = desktopChatProjectId
+  if (branchSaving.value || !project || project !== activeProjectId.value || projectHydrating || projectBusy.value) return
+  const current = branchCurrent.value, archives = branchArchives.value
+  const removingActive = current.id === id
+  if (chatBusy.value || queuedChatSubmissions.value.length || (removingActive && (chatTxt.value.trim() || attachFiles.value.length || assistantEditSelection.value))) {
+    window.$toast?.('请先处理当前草稿或等待回复完成，再删除会话。', 'info', 3500)
+    return
+  }
+  const next = withoutChatSession(current, archives, id)
+  if (!next) return
+  const old = { messages:chatMsgs.value, summary:chatSummary.value, sessionId:customApiChatSessionId }
+  const removed = removingActive ? old.messages.filter(m=>!m.studioCreationThreadId) : archives.find(row=>row.id===id).messages
+  if (removed.some(m=>m.customApiTasks?.some(t=>['processing','submitting'].includes(t.status)))) {
+    window.$toast?.('该会话有任务正在运行，请等任务结束后再删除。', 'info', 3500)
+    return
+  }
+  branchSaving.value = true
+  try {
+    branchCurrent.value = next.current || newRootChat()
+    branchArchives.value = next.archives
+    if (removingActive) {
+      const keep = old.messages.filter(m=>m.studioCreationThreadId)
+      chatMsgs.value = [...keep, ...restoreLalangChatMessages(JSON.parse(JSON.stringify(next.messages)))]
+      chatSummary.value = next.summary || ''
+      customApiChatSessionId = next.sessionId || crypto.randomUUID()
+    }
+    // Let the message watcher finish so this single save consumes its pending timer, too.
+    await nextTick()
+    if (desktopChatProjectId !== project) return
+    if (!await persistChatMessages()) throw new Error('chat save failed')
+    if (desktopChatProjectId !== project) return
+    if (removingActive) {
+      chatCopiedId.value = ''
+      canvasAgentAction.value = null
+      canvasAgentActionMessage.value = null
+      chatScroll.toBottom()
+    }
+    const retained = new Set(chatMsgs.value.map(m=>m.id))
+    for (const row of next.archives) for (const m of row.messages) retained.add(m.id)
+    for (const m of removed) if (!retained.has(m.id)) chatRetrySubmissions.delete(m.id)
+    window.$toast?.('会话已删除', 'info', 1800)
+  } catch {
+    if (desktopChatProjectId !== project) return
+    branchCurrent.value = current
+    branchArchives.value = archives
+    if (removingActive) {
+      chatMsgs.value = old.messages
+      chatSummary.value = old.summary
+      customApiChatSessionId = old.sessionId
+    }
+    window.$toast?.('删除未保存，已保留原会话。请重试。', 'error', 4000)
+  } finally {
+    branchSaving.value = false
+  }
+}
 async function switchBranch(id, fork) {
   if(branchSaving.value || id===branchCurrent.value.id || !desktopChatProjectId || desktopChatProjectId!==activeProjectId.value)return
   if(chatBusy.value || queuedChatSubmissions.value.length || chatTxt.value.trim() || attachFiles.value.length || assistantEditSelection.value || projectHydrating || projectBusy.value){
@@ -16697,7 +16766,7 @@ async function switchBranch(id, fork) {
   const keep=chatMsgs.value.filter(m=>m.studioCreationThreadId)
   const messages=chatMsgs.value.filter(m=>!m.studioCreationThreadId)
   const snapshot={...source,messages,sessionId:customApiChatSessionId,summary:chatSummary.value}
-  const title=(fork?'分支 ':'会话 ')+(archived.length+1)
+  const title=nextChatTitle(source, archived, fork)
   const dest=next || {...newRootChat(),title,...(fork?{parent:source.id,at:fork.id}:{})}
   const prefix=fork?chatMsgs.value.slice(0,end+1).filter(m=>!m.studioCreationThreadId):[]
   const inherited=next ? next.messages : prefix.map(m=>({id:m.id,role:m.role,c:m.c,ownerUserId:m.ownerUserId,parentMessageId:m.parentMessageId,createdAt:m.createdAt,status:'completed',files:m.files,workflowProjectId:m.workflowProjectId,customApiTasks:m.customApiTasks?.filter(t=>t.status==='completed')}))
@@ -25404,6 +25473,9 @@ window.addEventListener('click', closeWallpaperPop)
 .d-sep{width:18px;height:1px;background:var(--se);margin:4px 0}
 .d-btn{width:40px;height:40px;border-radius:var(--r-sm);display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--td);background:transparent;border:none}
 .d-btn:hover{transform:translateX(4px);color:var(--tx)}.d-btn.on{color:var(--ac)}
+.d-btn.dock-canvas{anchor-name:--canvas-entry}
+.dark .dock-canvas.on,.dark .dock-canvas-tip{color:var(--ui-link,#8ab4ff)}
+.dock-tip.dock-canvas-tip{top:anchor(--canvas-entry center, 50%);background:var(--ui-surface-raised,var(--canvas-float-bg));font-size:12px}
 @keyframes dock-float-vertical{0%,100%{transform:translateY(-50%)}50%{transform:translateY(calc(-50% - 2px))}}
 .d-btn.checkin{background:rgba(125,211,252,.1);color:var(--ac);font-weight:600}
 .d-btn.redeem{color:#ffb06a;font-weight:700;background:rgba(249,115,22,.1);box-shadow:inset 0 0 0 .5px rgba(251,146,60,.2)}

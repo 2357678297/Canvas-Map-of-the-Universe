@@ -26,7 +26,8 @@ export function sourceBook(body, references, { tasks, assets, store }) {
   const session = clip(body.sessionId,120);
   const saved = session && validId(context.projectId) && context.history !== false ? store.chat(context.projectId) : null;
   const stored = saved?.sessionId === session ? saved.messages || [] : [];
-  const branch = stored.length && saved.tree?.current?.parent;
+  // A branch promoted to a root keeps its fork point and its own inherited task snapshots.
+  const branch = stored.length && (saved.tree?.current?.parent || saved.tree?.current?.at);
   if (session && context.history !== false) {
     for (const id of new Set(list(context.tasks,12))) {
       if (!validId(id)) continue;

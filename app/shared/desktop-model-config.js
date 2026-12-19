@@ -4,6 +4,20 @@ export const desktopFeatureLabels = {
   'image-to-video': '图生视频', 'reference-to-video': '参考媒体生视频',
 };
 
+// A saved route is a model allow-list, not a retry budget.
+export const MAX_ROUTE_CANDIDATES = 500;
+export const MAX_GROUP_MODELS = 500;
+export const MAX_ROUTE_RETRIES = 3;
+export const supportsRouteFallback = feature => feature === 'agent' || feature === 'vision';
+
+// Discovery format and inference protocol are independent. Do not match text models like gpt-5-nano.
+export function isNanoImageModel(name) {
+  const id = String(name || '').trim().replace(/\s+/g, '-');
+  return /(?:^|[._-])nano[._-]?banana/i.test(id)
+    || /^(?:gemini[._-])?nano(?:$|[._-]?(?:\d|(?:pro|image|flash)(?:$|[._-])))/i.test(id)
+    || /^gemini[-_.](?:2\.5|3(?:\.\d+)?)[-_.](?:flash|pro)[-_.]image(?:$|[-_.])/i.test(id);
+}
+
 export const desktopAudioFeature = 'text-to-audio';
 export const desktopModelFeatureLabels = { ...desktopFeatureLabels, [desktopAudioFeature]: '文生音频' };
 
