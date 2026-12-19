@@ -125,17 +125,33 @@ export function useLocalGallery() {
     for(const [id,{ctrl}] of running) if(paused.value || document.hidden || index.value>=0 || !ids.has(id)) ctrl.abort()
     for(const id of ids) if(lru.delete(id)) lru.set(id,true)
   }
+  async function readPage(offset, signal) {
+    const params = new URLSearchParams({ kind:kind.value, order:order.value, q:query.value, limit:String(GALLERY_PAGE), offset:String(offset) })
+    const response = await fetch('/api/canvas/images/gallery?' + params, { signal, cache:'no-store' })
+    if (!response.ok) throw Error('读取本机图库失败，请重试。')
+    return response.json()
+  }
+  // Explicit bulk selection reads only matching metadata. Keep it out of the viewport and thumbnail caches.
+  async function selectAll(signal) {
+    const epoch = generation, count = total.value, result = new Map()
+    for (let offset = 0; offset < count; offset += GALLERY_PAGE) {
+      signal.throwIfAborted()
+      const data = await readPage(offset, signal)
+      if (disposed || epoch !== generation || data.total !== count || data.offset !== offset) break
+      for (const item of data.items) result.set(item.id, item)
+    }
+    signal.throwIfAborted()
+    if (result.size !== count) throw Error('图库已变化，请刷新后重新选择。')
+    return result
+  }
   async function getPage(p) {
     if(p<0 || disposed) return
     if(pages.has(p)) return pages.get(p)
     if(requests.has(p)) return requests.get(p).promise
     const ctrl=new AbortController(), epoch=generation
-    const params=new URLSearchParams({kind:kind.value,order:order.value,q:query.value,limit:String(GALLERY_PAGE),offset:String(p*GALLERY_PAGE)})
     const promise=(async()=>{
       try {
-        const response=await fetch('/api/canvas/images/gallery?'+params,{signal:ctrl.signal,cache:'no-store'})
-        if(!response.ok) throw Error('读取本机图库失败，请重试。')
-        const data=await response.json()
+        const data=await readPage(p*GALLERY_PAGE,ctrl.signal)
         if(disposed || epoch!==generation || ctrl.signal.aborted) return
         total.value=data.total;pages.set(p,data.items);error.value=''
         if(pages.size>5) {
@@ -248,5 +264,5 @@ export function useLocalGallery() {
     cancelAnimationFrame(frame);cancelAnimationFrame(monitor);clearTimeout(settle);clearTimeout(searchTimer)
     for(const id of lru.keys()) release(id)
   })
-  return {viewport,total,loading,error,kind,order,text,query,compact,paused,layout,tiles,images,index,active,current,policy,refresh,scroll,gridKey,navigate,close}
+  return {viewport,total,loading,error,kind,order,text,query,compact,paused,layout,tiles,images,index,active,current,policy,refresh,scroll,gridKey,navigate,close,selectAll}
 }

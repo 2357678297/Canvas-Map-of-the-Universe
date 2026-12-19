@@ -1,0 +1,373 @@
+/* The built-in desktop palette. Project menus and the assistant are teleported to body:
+   bind the same roles on those hosts, not on html or on a user's custom theme. */
+html[data-custom-theme="vel-default"] :is(.desktop-canvas-shell, .studio-project-float, .studio-assistant) {
+  --desk-base: #1a1b1e;
+  --desk-panel: #272a30;
+  --desk-ink: #f4f6fa;
+  --desk-muted: #b9c4d4;
+  --desk-symbol: #d4ddea;
+  --desk-link: #a5c7ff;
+  --desk-on-link: #102446;
+  --desk-danger: #ffabb1;
+  --desk-success: #83eabe;
+  --desk-warning: #ffdb86;
+  --desk-edge: rgb(222 233 249 / .10);
+  --desk-shadow: 0 8px 26px rgb(0 0 0 / .24);
+  --desk-hover: color-mix(in srgb, var(--desk-ink) 9%, transparent);
+  --desk-tint: var(--desk-panel);
+  --desk-filter: none;
+}
+html[data-custom-theme="vel-default"] :is(.desktop-canvas-shell, .studio-project-float, .studio-assistant).light {
+  --desk-base: #f2f4f7;
+  --desk-panel: #fff;
+  --desk-ink: #172033;
+  --desk-muted: #47566b;
+  --desk-symbol: #334359;
+  --desk-link: #1744b0;
+  --desk-on-link: #fff;
+  --desk-danger: #a91d2d;
+  --desk-success: #056144;
+  --desk-warning: #774100;
+  --desk-edge: rgb(15 23 42 / .085);
+  --desk-shadow: 0 8px 26px rgb(14 24 44 / .14);
+}
+
+/* Independently tint light and dark tools. Solid remains the baseline for unsupported
+   devices, reduced transparency and forced colors, even when the glass preset is active. */
+@supports (backdrop-filter: blur(2px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    html[data-custom-theme="vel-default"].theme-glass:not([data-studio-glass-level="实色"]) :is(.desktop-canvas-shell, .studio-assistant) {
+      --desk-tint: color-mix(in srgb, var(--desk-panel) calc(var(--studio-reading-glass-mask, .84) * 100%), transparent);
+      --desk-filter: blur(var(--studio-glass-blur, 20px)) saturate(1.12);
+    }
+  }
+}
+
+html[data-custom-theme="vel-default"] .desktop-canvas-shell {
+  /* The navigation bar is a single surface. Current page, hover, and focus are independent. */
+  & > .dock {
+    background: var(--desk-tint) !important;
+    border-color: var(--desk-edge) !important;
+    box-shadow: var(--desk-shadow);
+    backdrop-filter: var(--desk-filter) !important;
+  }
+  & .dock .d-btn {
+    color: var(--desk-symbol);
+    transform: none;
+    border-radius: 50%;
+  }
+  & .dock .d-btn:hover { color: var(--desk-ink); background: var(--desk-hover); }
+  & .dock .d-btn[aria-current="page"] { color: var(--desk-on-link); background: var(--desk-link); }
+  & .dock .d-btn[aria-expanded="true"] { color: var(--desk-link); background: var(--desk-hover); }
+  & .dock .dock-account-actions .d-btn { color: var(--desk-ink) !important; background: var(--desk-hover) !important; border-radius: 999px; box-shadow: none !important; }
+  & .dock .d-sep { background: color-mix(in srgb, var(--desk-symbol) 38%, transparent); }
+  & .dock .d-btn:hover,
+  & .dock:not(:has(.d-btn:hover)) .d-btn:focus-visible { anchor-name: --tool-label; }
+  & .dock .dock-tip {
+    top: anchor(--tool-label center, 50%);
+    color: var(--desk-ink);
+    background: var(--desk-panel);
+    border-color: var(--desk-edge);
+    font-size: 12px;
+    backdrop-filter: none;
+    box-shadow: var(--desk-shadow);
+  }
+  & .dock .d-btn:focus-visible { outline: 2px solid var(--desk-ink); outline-offset: 1px; }
+  & .topbar :is(.theme-btn,.topbar-version):focus-visible,
+  & .infinite-cv :is(.canvas-hud button,.canvas-context-item,.canvas-node-menu-item):focus-visible {
+    outline: 2px solid var(--desk-link); outline-offset: -2px;
+  }
+  & .topbar .theme-btn:not(:disabled) { color: var(--desk-symbol); }
+  & .topbar .theme-btn:hover:not(:disabled) { color: var(--desk-ink); background: var(--desk-hover); }
+  & .topbar .topbar-version.has-update { color: var(--desk-link); }
+  & .topbar .theme-btn:disabled { opacity: .56; cursor: default; }
+
+  /* One continuous wallpaper layer rather than separate opaque strips behind text.
+     The stored opacity is untouched, as are the media and previews drawn above it. */
+  &.has-studio-wallpaper:has(.studio-creation-page.active)::before {
+    opacity: min(var(--wallpaper-opacity), .25);
+  }
+  &.light.has-studio-wallpaper:has(.studio-creation-page.active)::before {
+    opacity: min(var(--wallpaper-opacity), .31);
+  }
+  &.has-studio-wallpaper .ch-home.is-conversation { --ch-muted: var(--desk-symbol); }
+  /* Cards may move under the fixed top bar and map. Keep the protection local to controls. */
+  &:has(.page.active[data-page="workspace"]) .topbar :is(.topbar-right, .topbar-logo),
+  & .canvas-mini-map-label, & [data-page="workspace"] .pg-title { isolation: isolate; }
+  &:has(.page.active[data-page="workspace"]) .topbar :is(.topbar-right, .topbar-logo),
+  & .canvas-mini-map-label { position: relative; }
+  &:has(.page.active[data-page="workspace"]) .topbar :is(.topbar-right, .topbar-logo)::before,
+  & .canvas-mini-map-label::before, & [data-page="workspace"] .pg-title::before {
+    content: ''; position: absolute; z-index: -1; pointer-events: none; inset: -4px -9px;
+    background: var(--desk-base); border-radius: 12px;
+  }
+  & .canvas-mini-map-label { width: fit-content; color: var(--desk-muted); }
+  & .ch-home .home-cases { --hc-muted: var(--desk-muted); }
+  &.has-studio-wallpaper .ch-home .home-cases { --hc-muted: var(--desk-ink); }
+  &.has-studio-wallpaper .ch-home .home-cases-heading h2 { font-weight: 700; }
+  & .ch-home .ch-composer .ch-send:disabled { background: var(--desk-hover); color: var(--desk-muted); opacity: .8; }
+  & .ch-home .ch-composer .ch-send:not(:disabled) { background: #2456c6; color: white; }
+  & .ch-home .ch-composer .ch-send:hover:not(:disabled) { background: #1944ac; }
+  & .ch-home:not(.is-dragging) .ch-composer { box-shadow: var(--ch-shadow) !important; }
+  & .ch-home .ch-composer:has(.ch-input:focus-visible) { --desk-glint: color-mix(in srgb, var(--desk-link) 62%, transparent); }
+  & .ch-home .ch-composer :is(button,input):focus-visible { outline-color: var(--desk-link); }
+  & .ch-home .ch-mode[aria-pressed="true"] { background: var(--desk-ink); color: var(--desk-panel); box-shadow: none; }
+  & .ch-home .ch-model-toggle:disabled { opacity: 1; color: var(--ch-muted); }
+  & .studio-thread-assistant .step-status { background-color: color-mix(in srgb,var(--desk-panel) 78%,transparent); }
+
+  /* The palette editor uses the semantic tokens that are normally supplied only by a custom theme. */
+  & .tm {
+    --ui-text: var(--desk-ink); --ui-muted: var(--desk-muted); --ui-subtle: var(--desk-muted);
+    --ui-surface: var(--desk-panel); --ui-surface-sunken: var(--desk-base); --ui-danger: var(--desk-danger);
+    --wb-border-strong: var(--desk-edge);
+    background: var(--desk-panel);
+  }
+  & .tm :is(.tm-chip.on,.tm-btn,.tm-file,.tm-chip):not(:focus-visible) { border-color: var(--desk-edge); }
+  & .tm :is(.tm-chip,.tm-btn,.tm-file):not(.primary):hover { background: var(--desk-hover); }
+  & .tm .tm-wp.on .tm-wp-thumb { box-shadow: none; border-color: var(--desk-edge); }
+  & .tm .tm-wp.on .tm-wp-name::after { content: ' ✓'; color: var(--desk-link); }
+  & .tm .tm-badge:not(.muted) { color: var(--desk-link); }
+  & .tm .tm-search { flex-shrink: 0; }
+  & .tm .tm-search:focus-within { outline: 2px solid var(--desk-link); }
+  & .tm .tm-search input:focus-visible { outline: none; }
+  & .tm .tm-row-copy small, & .tm .tm-group-head span { font-size: 11px; }
+  & .tm .tm-btn.primary:hover:enabled { color: var(--desk-on-link); background: var(--desk-link); border-color: transparent; }
+  & .tm input::placeholder { color: var(--desk-muted); }
+  & .tm :is(button, input, label.tm-file):focus-visible { outline-color: var(--desk-link); }
+  & .prompt-library-page.is-embedded { --pl-faint: var(--desk-muted); --pl-muted: var(--desk-muted); }
+  & .prompt-library-header input::placeholder { color: var(--desk-muted); }
+  & .prompt-library-header label:focus-within { outline: 2px solid var(--desk-link); outline-offset: 1px; }
+  & .prompt-library-page .prompt-library-filters button.active { background: var(--desk-ink); color: var(--desk-panel); }
+  & .prompt-library-page .prompt-library-filters button.active em { color: inherit; }
+  & .prompt-library-page .prompt-library-empty button { color: var(--desk-link); }
+
+  /* A media node can pass underneath these tools. Do not rely on the empty canvas color. */
+  & .infinite-cv .canvas-hud {
+    background: var(--desk-panel) !important; border-color: var(--desk-edge) !important;
+    color: var(--desk-ink) !important; box-shadow: var(--desk-shadow) !important;
+    backdrop-filter: none;
+  }
+  & .canvas-hud :is(.canvas-hud-btn,.canvas-grid-snap) {
+    background: transparent !important; color: var(--desk-symbol) !important;
+  }
+  & .canvas-hud :is(.canvas-hud-btn,.canvas-grid-snap):hover:enabled {
+    background: var(--desk-hover) !important; color: var(--desk-ink) !important;
+  }
+  & .canvas-hud .canvas-hud-btn.on:enabled { background: var(--desk-ink) !important; color: var(--desk-panel) !important; }
+  & .infinite-cv .canvas-hud .canvas-hud-btn.on:focus-visible { outline-color: var(--desk-panel); }
+  & .canvas-hud .canvas-hud-btn:disabled { opacity: .48; cursor: default; }
+  & .canvas-grid-snap .canvas-grid-snap-track { background: var(--desk-muted); }
+  & .canvas-grid-snap.on .canvas-grid-snap-track { background: var(--desk-link) !important; }
+  & .canvas-grid-snap .canvas-grid-snap-track i { background: var(--desk-panel) !important; }
+  & .canvas-empty-hint-icon, & .canvas-node-menu-icon { color: var(--desk-link); }
+  & .canvas-link-handle {
+    background: var(--desk-panel) !important; border-color: var(--desk-symbol) !important;
+    box-shadow: 0 1px 4px rgb(0 0 0 / .22) !important;
+  }
+  & .canvas-link-handle::before { border-color: var(--desk-link) !important; }
+  & .canvas-link-handle::after { background: var(--desk-link); border-color: var(--desk-link); animation: none; }
+  & .canvas-link-handle:focus-visible { outline: 2px solid var(--desk-link); }
+  & .canvas-mini-map-viewport { border-color: var(--desk-link) !important; }
+  &.light .canvas-mini-map-item.map-node { background: #1b75a3; }
+  & .canvas-node-menu-item small { font-size: 11px; }
+  & .canvas-context-item.danger { color: var(--desk-danger); }
+  & .canvas-context-item.danger:hover { background: color-mix(in srgb, var(--desk-danger) 10%,transparent); }
+  & .canvas-context-sub button:hover { color: var(--desk-ink); background: var(--desk-hover); }
+  & .canvas-media-upload-error, & .canvas-blank-upload small { color: var(--desk-danger) !important; }
+  & .canvas-shortcut-guide { width: max-content; }
+  & .canvas-shortcut-guide-panel { gap: 9px; padding: 14px; }
+  & .canvas-shortcut-guide-panel > span:not(.canvas-shortcut-guide-title) { gap: 24px; }
+  & .canvas-shortcut-guide kbd { color: var(--desk-ink); font: inherit; font-size: 12px; font-weight: 600; }
+  & .canvas-shortcut-guide :is(.canvas-shortcut-guide-title, .canvas-shortcut-guide-handle, em) { color: var(--desk-muted); font-size: 12px; }
+  & .canvas-shortcut-guide:focus-visible .canvas-shortcut-guide-handle { outline: 2px solid var(--desk-link); outline-offset: -3px; }
+  & [data-page="workspace"] .pg-title h2 { color: var(--desk-link) !important; box-shadow: none; }
+}
+
+/* The two built-in ribbed artworks have known contrast zones. Keep their own color
+   and match only text directly on the artwork. Opaque tools still follow the UI mode. */
+html[data-custom-theme="vel-default"] .desktop-canvas-shell[data-frost-wall] {
+  --wall-ink: #0b1528;
+  --wall-wash: rgb(255 255 255 / .26);
+  --wall-mark: none;
+  &[data-frost-wall="night"] {
+    --wall-ink: #fff;
+    --wall-wash: rgb(4 8 23 / .54);
+    --wall-mark: brightness(0) invert(1);
+  }
+  &::before { filter: none; background-size: 100% 100%; transition: none; }
+  /* Leave the reading mask in place for long conversations. */
+  &:has(.studio-creation-page.active .ch-home:not(.is-conversation)) {
+    &::before { opacity: 1; }
+    & .ch-home { background-image: none; }
+    & .ch-mark { filter: var(--wall-mark); opacity: 1; }
+    & .ch-greeting, & .home-cases-heading h2 { --ui-text: var(--wall-ink); color: var(--wall-ink); }
+    & .ch-home .home-cases { --hc-text: var(--wall-ink); --hc-muted: var(--wall-ink); }
+    /* The gallery moves over the brightest ribs when the window grows or scrolls. */
+    & :is(.home-cases-heading,.home-cases-more,.home-cases-state) { position: relative; isolation: isolate; }
+    & :is(.home-cases-heading,.home-cases-more,.home-cases-state)::before {
+      content: ''; position: absolute; inset: -40px -80px; pointer-events: none; z-index: -1;
+      background: radial-gradient(ellipse closest-side, var(--wall-wash) 30%, transparent 100%);
+    }
+    & .ch-scroll { overflow-x: clip; }
+    & .home-cases-more::before { opacity: .54; }
+    @media (max-width: 1680px) {
+      & .home-cases-heading::before { opacity: .35; }
+    }
+    & .topbar :is(.topbar-sub,.topbar-name,.topbar-muted,.topbar-version) { color: var(--wall-ink); }
+    & .topbar .theme-btn { color: var(--wall-ink); background: var(--wall-wash); border-color: transparent; }
+    & .topbar .theme-btn:hover:enabled { color: var(--desk-ink); background: var(--desk-panel); }
+    & .topbar :is(.theme-btn,.topbar-version):focus-visible, & .home-cases-more:focus-visible { outline-color: var(--wall-ink); }
+  }
+  /* The canvas keeps its grid and a more subdued version of the same image. */
+  & > .workspace-canvas-backdrop { background-color: color-mix(in srgb, var(--canvas-ui-bg) 85%, transparent); }
+  & .canvas-empty-hint-unit > span { color: var(--desk-muted); }
+}
+
+/* Teleported controls must not inherit the global dark fallback on a light surface. */
+html[data-custom-theme="vel-default"] .studio-project-float {
+  --canvas-float-text: var(--desk-ink); --canvas-float-muted: var(--desk-muted);
+  --canvas-float-icon: var(--desk-hover); --canvas-float-hover: var(--desk-hover);
+  --canvas-float-sep: var(--desk-edge); --canvas-float-border: var(--desk-edge);
+  background: var(--desk-panel); color: var(--desk-ink); box-shadow: var(--desk-shadow);
+  & .project-head-actions button { color: var(--desk-link); background: var(--desk-hover); }
+  & .project-head-actions button:is(:hover,.active) { background: var(--desk-link); color: var(--desk-on-link); }
+  & .project-cover { align-items: center; justify-content: center; }
+  & .project-cover b { color: var(--desk-ink); font-size: 12px; }
+  & .project-cover i { display: none; }
+  & .project-copy strong { font-size: 13px; }
+  & :is(.project-copy small, .project-popover-head span, .project-batch-bar span) { font-size: 11px; }
+  & :is(.project-create-row,.project-batch-bar,.project-popover-foot) button, &.project-actions button { font-size: 12px; }
+  & .project-error, & button.danger { color: var(--desk-danger); }
+  & .project-notice { color: var(--desk-success); }
+  & .project-storage-warning { color: var(--desk-warning); }
+  & :is(button,input):focus-visible { outline: 2px solid var(--desk-link); outline-offset: -2px; }
+}
+html[data-custom-theme="vel-default"] .studio-assistant {
+  --ui-text: var(--desk-ink); --ui-muted: var(--desk-muted); --ui-subtle: var(--desk-muted);
+  --ui-surface: var(--desk-panel); --ui-surface-raised: var(--desk-panel);
+  & .ga-panel .assistant-preset-copy small { color: var(--desk-muted); font-weight: 400; }
+  & .ga-panel .chat-empty .assistant-welcome-greeting {
+    background: none; color: var(--desk-ink) !important; -webkit-text-fill-color: currentColor;
+  }
+  & .ga-panel .chat-empty .assistant-welcome-greeting::after { content: none; }
+  & .ga-panel .deeix-composer-shell.agent-composer-shell.has-toolbar-actions {
+    background: var(--desk-panel) !important; border-color: transparent !important; backdrop-filter: none;
+  }
+  & .ga-panel .deeix-composer-shell:focus-within { --desk-glint: color-mix(in srgb, var(--desk-link) 62%, transparent); }
+  & .ga-panel .deeix-composer-shell.agent-composer-shell { box-shadow: 0 2px 14px rgb(0 0 0 / .09); }
+}
+html[data-custom-theme="vel-default"].theme-glass {
+  & .desktop-canvas-shell, & .desktop-canvas-shell > .topbar, & .desktop-canvas-shell .ws-dock { backdrop-filter: none; }
+  & .desktop-canvas-shell:not(:has(.page.active:is([data-page="creation"],[data-page="workspace"]))) > .topbar {
+    background: var(--desk-tint) !important; backdrop-filter: var(--desk-filter); box-shadow: none;
+  }
+  & .studio-assistant .ga-panel {
+    background: var(--desk-tint) !important; backdrop-filter: var(--desk-filter) !important;
+  }
+  & .studio-assistant .ga-panel { --ui-muted: var(--desk-symbol); }
+  & .studio-assistant .ga-panel .ga-actions .ga-icon-btn:not(:hover) { color: var(--desk-symbol) !important; }
+  & .desktop-canvas-shell .ch-home:not(.is-conversation) .ch-composer {
+    --ch-glass-mask: calc(var(--studio-reading-glass-mask, .84) * 100%);
+    --ch-muted: var(--desk-symbol);
+  }
+}
+/* 柔光：一次背景采样让色块漫开。颗粒和弧面反光只画在背景层，
+   文字、图标与已有的细流边光不参与滤镜，也不额外叠一圈边。 */
+@supports (backdrop-filter: blur(2px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    html[data-custom-theme="vel-default"].theme-glass[data-studio-glass-level="柔光"] {
+      --frost-crown: rgb(235 246 255 / .20);
+      --frost-bounce: rgb(194 221 249 / .115);
+      --frost-depth: rgb(11 21 38 / .13);
+      --frost-sheen: rgb(238 248 255 / .12);
+      &[data-theme="light"] {
+        --frost-crown: rgb(255 255 255 / .82);
+        --frost-bounce: rgb(255 255 255 / .48);
+        --frost-depth: rgb(85 116 158 / .105);
+        --frost-sheen: rgb(255 255 255 / .58);
+      }
+      & :is(.desktop-canvas-shell,.studio-assistant) {
+        --desk-filter: blur(var(--studio-glass-blur)) saturate(1.8);
+      }
+      & .desktop-canvas-shell > .dock,
+      & .desktop-canvas-shell .ch-home .ch-composer,
+      & .studio-assistant .ga-panel,
+      & .studio-settings .route-picker {
+        background-image:
+          url('./frost-grain.svg'),
+          radial-gradient(ellipse 38% 38px at 26% -12px, var(--frost-sheen), transparent 92%),
+          radial-gradient(ellipse 76% 62% at 17% -15%, var(--frost-crown), transparent 84%),
+          radial-gradient(ellipse 63% 44% at 89% 115%, var(--frost-bounce), transparent 90%),
+          linear-gradient(125deg, transparent 12%, var(--frost-depth) 68%, transparent 97%) !important;
+        backdrop-filter: var(--desk-filter, blur(var(--studio-glass-blur)) saturate(1.45)) !important;
+      }
+      & .studio-settings.light .route-picker .batch button:enabled {
+        color: color-mix(in srgb, var(--accent) 74%, var(--ink));
+      }
+      & .desktop-canvas-shell .ch-home .ch-composer {
+        --ch-muted: var(--desk-symbol);
+        --ch-glass-tint: var(--ch-card);
+        --ch-glass-mask: 72%;
+        --ch-composer-mask: 72%;
+      }
+      & .desktop-canvas-shell > .dock {
+        --desk-tint: color-mix(in srgb, var(--desk-panel) 72%, transparent);
+        --desk-filter: blur(26px) saturate(1.65);
+      }
+    }
+  }
+}
+
+/* A single hairline catches light near the corners, then fades along the edge.
+   Move only its gradient on interaction; the surface and hit targets never move. */
+html[data-custom-theme="vel-default"] {
+  --desk-glint: rgb(228 240 255 / .28);
+  --desk-glint-dim: rgb(175 201 234 / .12);
+  &[data-theme="light"] {
+    --desk-glint: rgb(117 151 192 / .28);
+    --desk-glint-dim: rgb(152 177 209 / .16);
+  }
+  & .studio-settings .studio-theme-card:is(.on,:hover) { box-shadow: none; }
+  & .studio-settings .studio-theme-check { width: 17px; height: 17px; }
+  & .studio-settings .studio-theme-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+  & .desktop-canvas-shell .topbar .theme-btn { border-color: var(--desk-edge); box-shadow: none; }
+  & .desktop-canvas-shell .canvas-card.selected:not(.link-source,.link-target,.dragging) {
+    box-shadow: 0 0 0 1px var(--desk-link), var(--desk-shadow) !important;
+  }
+  & .desktop-canvas-shell .canvas-node-bar { --node-bar-border: var(--desk-edge); }
+  & .desktop-canvas-shell :is(.tm,.canvas-context-menu,.canvas-node-menu),
+  & .studio-project-float, & .studio-assistant .ga-panel:not(.ga-panel--drag) {
+    box-shadow: var(--desk-shadow); backdrop-filter: none;
+  }
+}
+@supports (mask-composite: exclude) {
+  @media (forced-colors: none) {
+    html[data-custom-theme="vel-default"] :is(
+      .desktop-canvas-shell > .dock,
+      .desktop-canvas-shell .ch-home:not(.is-dragging) .ch-composer,
+      .desktop-canvas-shell .infinite-cv :is(.canvas-hud,.canvas-context-menu,.canvas-node-menu),
+      .desktop-canvas-shell .tm, .studio-project-float,
+      .studio-assistant .ga-panel:not(.ga-panel--drag), .studio-assistant .ga-panel .deeix-composer-shell,
+      dialog.studio-settings, .studio-settings .studio-theme-card
+    ) {
+      border-color: transparent !important;
+      &::after {
+        content: ''; position: absolute; inset: 0; pointer-events: none;
+        box-sizing: border-box; border-radius: inherit; padding: 1px;
+        background: linear-gradient(120deg, transparent 2%, var(--desk-glint) 19%, transparent 38% 59%, var(--desk-glint-dim) 77%, transparent 94%) 42% 50% / 145% 130% no-repeat;
+        mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+        mask-composite: exclude;
+      }
+      @media (prefers-reduced-motion: no-preference) and (hover: hover) {
+        &::after { transition: background-position .42s ease-out; }
+        &:hover::after { background-position: 12% 68%; }
+      }
+    }
+  }
+}
+@media (forced-colors:active) {
+  html[data-custom-theme="vel-default"] .desktop-canvas-shell .dock .d-btn[aria-current="page"] {
+    background: Highlight; color: HighlightText; forced-color-adjust: none;
+  }
+  html[data-custom-theme="vel-default"] .desktop-canvas-shell .dock .d-btn:focus-visible { outline-color: CanvasText; }
+}

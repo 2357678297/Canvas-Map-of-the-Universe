@@ -111,6 +111,25 @@ export const TOKEN_BY_ID = Object.freeze(
   THEME_TOKENS.reduce((map, token) => { map[token.id] = token; return map }, {}),
 )
 
+/** 常用色角色的通用叫法；柔和玻璃色卡沿用「中透 / 正文」等自身标签。 */
+export const THEME_QUICK_LABELS = Object.freeze({
+  canvasBg: '画布',
+  surface: '内容',
+  float: '浮层',
+  text: '文字',
+  action: '强调',
+  focus: '焦点',
+})
+
+/** 细项搜索：名称、用途、标识、所属分类与角色说明都可命中。 */
+export function themeTokenMatches(token, query, extraTerms = []) {
+  const q = String(query ?? '').trim().toLowerCase()
+  if (!q) return true
+  const category = THEME_CATEGORIES.find(item => item.id === token.category)
+  const haystack = [token.id, token.name, token.usage, category?.title, category?.hint, ...extraTerms]
+  return haystack.some(text => String(text || '').toLowerCase().includes(q))
+}
+
 export const BUILTIN_THEME_ID = 'vel-default'
 
 export const BUILTIN_THEME = Object.freeze({

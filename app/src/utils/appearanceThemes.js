@@ -22,7 +22,7 @@ export const APPEARANCE_DEFAULTS = Object.freeze({
 
 export const GLASS_LEVELS = Object.freeze([
   { value: 0, label: '通透', mask: .70 },
-  { value: 45, label: '柔光', mask: .84 },
+  { value: 45, label: '柔光', mask: .76, blur: 32 },
   { value: 100, label: '实色', mask: 1 },
 ])
 
@@ -68,21 +68,23 @@ export function setTheme(themeId) {
   applyAppearance()
 }
 
-export function setThemeParam(key, value) {
-  const theme = appearance.theme
+export function setThemeParam(key, value, theme = appearance.theme) {
+  // A detail card can be open while the other theme is applied.
+  if (!Object.hasOwn(APPEARANCE_DEFAULTS, theme) || !Object.hasOwn(APPEARANCE_DEFAULTS[theme], key)) return
   const current = themeParams(theme)
   if (key === 'accent') current.accent = String(value || '')
   else if (key === 'radius') current.radius = clamp(value, 6, 24, 12)
   else if (key === 'scrim') current.scrim = clamp(value, 20, 90, 62)
   else if (key === 'glass') current.glass = clamp(value, 0, 100, 45)
   persist()
-  applyAppearance()
+  if (theme === appearance.theme) applyAppearance()
 }
 
 export function resetTheme(themeId = appearance.theme) {
+  if (!Object.hasOwn(APPEARANCE_DEFAULTS, themeId)) return
   appearance.params[themeId] = { ...APPEARANCE_DEFAULTS[themeId] }
   persist()
-  applyAppearance()
+  if (themeId === appearance.theme) applyAppearance()
 }
 
 /** 把当前主题落到根节点：一个主题类 + 若干 CSS 变量。 */
@@ -110,7 +112,9 @@ export function applyAppearance() {
   const level = glassLevel(glass)
   root.dataset.studioGlassLevel = level.label
   style.setProperty('--studio-reading-glass-mask', String(level.mask))
-  style.setProperty('--studio-glass-blur', Math.round(4 + (glass / 100) * 36) + 'px')
+  // 中档用扩散压下细纹，不靠加厚底色；兼容旧版保存的连续强度。
+  const blur = level.blur ?? Math.round(4 + (glass / 100) * 36)
+  style.setProperty('--studio-glass-blur', blur + 'px')
   // 玻璃底保留基底不透明度，避免整块浮层透成"没画完"；强度越高越实。
   style.setProperty('--studio-glass-alpha', (0.30 + (glass / 100) * 0.28).toFixed(3))
   style.setProperty('--studio-glass-border', (0.10 + (glass / 100) * 0.10).toFixed(3))

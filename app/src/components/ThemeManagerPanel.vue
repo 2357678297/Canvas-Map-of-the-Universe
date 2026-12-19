@@ -51,56 +51,60 @@
         >{{ doc.name }}</button>
       </section>
 
-      <section v-if="isSoftDraft" class="tm-palette" aria-label="整体色卡">
+      <section class="tm-palette" aria-label="常用颜色">
         <header class="tm-palette-head">
-          <h2>整体色卡</h2>
-          <button type="button" class="tm-x" aria-label="恢复本模式默认色卡" title="恢复本模式默认色卡（保存后生效）" @click="restoreStockPalette">
+          <h2>{{ isSoftDraft ? '整体色卡' : '常用颜色' }}</h2>
+          <button v-if="isSoftDraft" type="button" class="tm-x" aria-label="恢复本模式默认色卡" title="恢复本模式默认色卡（保存后生效）" @click="restoreStockPalette">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11a8 8 0 1 1 2 6.4M4 5v6h6"/></svg>
           </button>
         </header>
-        <div class="tm-palette-grid" role="group" aria-label="配色角色">
+        <div class="tm-palette-grid" role="group" aria-label="常用颜色角色">
           <button v-for="swatch in SOFT_GLASS_SWATCHES" :key="swatch.id" type="button"
-            class="tm-palette-swatch" :aria-pressed="quickId === swatch.id" :title="swatch.usage"
+            class="tm-palette-swatch" :aria-pressed="quickId === swatch.id" :title="`${quickLabelOf(swatch)}：${swatch.usage}`"
             :style="{ '--tm-sample': draftValue(TOKEN_BY_ID[swatch.id]) }" @click="quickId = swatch.id">
             <span class="tm-palette-chip" aria-hidden="true"></span>
-            <span>{{ swatch.label }}</span>
+            <span>{{ quickLabelOf(swatch) }}</span>
           </button>
         </div>
         <div class="tm-palette-edit">
-          <label class="tm-palette-color" :style="{ '--tm-sample': quickValue }" :title="`${quickRole.label}取色`">
-            <input type="color" :value="quickHex" :aria-label="`${quickRole.label}取色`" @input="commitQuickHex($event.target.value)" />
+          <label class="tm-palette-color" :style="{ '--tm-sample': quickValue }" :title="`${quickLabel}取色`">
+            <input type="color" :value="quickHex" :aria-label="`${quickLabel}取色`" @input="commitQuickHex($event.target.value)" />
           </label>
-          <input class="tm-input tm-palette-hex" :value="quickHex" :aria-label="`${quickRole.label} HEX`" spellcheck="false" maxlength="7" @change="commitQuickHex($event.target.value, $event.target)" />
-          <label class="tm-palette-alpha" v-if="quickId === 'float'">
-            <span>底色不透明度</span>
-            <input type="range" aria-label="玻璃底色不透明度" :min="GLASS_ALPHA_RANGE.min" :max="GLASS_ALPHA_RANGE.max" :value="quickPercent" :aria-valuetext="`${quickPercent}%`" @input="commitQuickOpacity($event.target.value)" />
+          <input class="tm-input tm-palette-hex" :value="quickHex" :aria-label="`${quickLabel} HEX`" spellcheck="false" maxlength="7" @change="commitQuickHex($event.target.value, $event.target)" />
+          <label class="tm-palette-alpha" v-if="showQuickAlpha">
+            <span>{{ isSoftDraft && quickId === 'float' ? '底色不透明度' : '不透明度' }}</span>
+            <input type="range" aria-label="常用色不透明度" :min="quickAlphaRange.min" :max="quickAlphaRange.max" :value="quickPercent" :aria-valuetext="`${quickPercent}%`" @input="commitQuickOpacity($event.target.value)" />
             <output>{{ quickPercent }}%</output>
           </label>
           <small v-else class="tm-palette-use">{{ quickRole.usage }}</small>
         </div>
       </section>
 
-      <button v-if="isSoftDraft" class="tm-advanced" type="button" :aria-expanded="advanced" @click="advanced = !advanced">
+      <button class="tm-advanced" type="button" :aria-expanded="showFineGroups" @click="toggleAdvanced">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg>
         <span>细项颜色</span>
+        <span class="tm-advanced-count">{{ tokenCount }} 项</span>
         <svg class="tm-advanced-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
       </button>
 
       <!-- 搜索 -->
-      <label v-if="!isSoftDraft || advanced" class="tm-search">
+      <label class="tm-search">
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.6-3.6" /></svg>
         <input v-model.trim="query" type="search" placeholder="搜索颜色名称或用途，如 调用方式 / 遮罩 / 阴影" aria-label="搜索颜色" />
       </label>
 
       <p v-if="loadError" class="tm-error" role="alert">{{ loadError }}</p>
 
-      <!-- 分类色板 -->
-      <div v-if="!isSoftDraft || advanced" class="tm-groups">
+      <!-- 细项：按用途折叠；搜索时直接列出匹配项 -->
+      <div v-if="showFineGroups" class="tm-groups">
         <section v-for="group in visibleGroups" :key="group.id" class="tm-group">
-          <header class="tm-group-head">
+          <button type="button" class="tm-group-head" :aria-expanded="isGroupOpen(group)" @click="toggleGroup(group)">
             <strong>{{ group.title }}</strong>
-            <span>{{ group.hint }}</span>
-          </header>
+            <span class="tm-group-hint">{{ group.hint }}</span>
+            <span class="tm-group-count">{{ group.tokens.length }} 项</span>
+            <svg class="tm-group-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+          </button>
+          <div v-if="isGroupOpen(group)" class="tm-group-body">
           <div
             v-for="token in group.tokens"
             :key="token.id"
@@ -184,6 +188,7 @@
               </template>
             </div>
           </div>
+          </div>
         </section>
         <p v-if="!visibleGroups.length" class="tm-empty">没有匹配「{{ query }}」的颜色</p>
       </div>
@@ -198,10 +203,12 @@
           type="button"
           class="tm-wp"
           :class="{ on: currentWallpaperId === item.id }"
+          :aria-pressed="currentWallpaperId === item.id"
+          :aria-label="item.name"
           :title="item.name"
           @click="$emit('select-wallpaper', item.id)"
         >
-          <span class="tm-wp-thumb" :style="thumbStyle(item)"></span>
+          <span class="tm-wp-thumb" :class="{ 'tm-wp-ribbed': item.frostTone && !item.custom }" :style="thumbStyle(item)"></span>
           <span class="tm-wp-name">{{ item.name }}</span>
           <button
             v-if="isAdmin && item.custom"
@@ -215,6 +222,7 @@
       <div class="tm-actions">
         <button type="button" class="tm-btn" @click="$emit('cycle-wallpaper')">下一张</button>
         <button type="button" class="tm-btn" @click="$emit('reset-wallpaper')">默认</button>
+        <span class="tm-hint">选择壁纸后立即生效</span>
       </div>
       <div v-if="isAdmin" class="tm-admin">
         <strong class="tm-admin-title">管理员 · 添加壁纸预设</strong>
@@ -231,7 +239,7 @@
       </div>
     </div>
 
-    <footer class="tm-foot">
+    <footer v-if="tab === 'theme'" class="tm-foot">
       <div class="tm-foot-left">
         <label class="tm-file">
           导入
@@ -251,7 +259,14 @@
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { currentTheme, toggleTheme as toggleThemeManager } from '../utils/themeManager.js'
-import { THEME_CATEGORIES, THEME_TOKENS, TOKEN_BY_ID, tokensOfCategory, BUILTIN_THEME_ID } from '../utils/themeRegistry.js'
+import { THEME_TOKENS, TOKEN_BY_ID, BUILTIN_THEME_ID } from '../utils/themeRegistry.js'
+import {
+  isModeOverridden,
+  quickRoleLabel,
+  quickRoleTargets,
+  removeModeOverride,
+  searchThemeGroups,
+} from '../utils/themePanel.js'
 import { normalizeTokenValue, ThemeError } from '../utils/customTheme.js'
 import stockPalette from '../styles/themes/soft-glass/soft-glass.theme.json'
 import { GLASS_ALPHA_RANGE, SOFT_GLASS_SWATCHES, isSoftGlassTheme } from '../styles/themes/soft-glass/soft-glass-palette.js'
@@ -313,16 +328,26 @@ const hasSoftGlass = computed(() => customThemes.value.some(isSoftGlassTheme))
 const advanced = ref(false)
 const quickId = ref('float')
 const quickRole = computed(() => SOFT_GLASS_SWATCHES.find(swatch => swatch.id === quickId.value))
+const quickLabel = computed(() => quickLabelOf(quickRole.value))
 const quickValue = computed(() => draftValue(TOKEN_BY_ID[quickId.value]))
 const quickRgb = computed(() => parseColor(quickValue.value) || parseColor(stockPalette.overrides[quickId.value][themeMode.value]))
 const quickHex = computed(() => toHex(quickRgb.value))
 const quickPercent = computed(() => Math.round(quickRgb.value.a * 100))
+const quickAlphaRange = computed(() => (
+  isSoftDraft.value && quickId.value === 'float' ? GLASS_ALPHA_RANGE : { min: 0, max: 100 }
+))
+const showQuickAlpha = computed(() => quickId.value === 'float' || quickRgb.value.a < 0.999)
 let opener = null
+
+function quickLabelOf(swatch) {
+  return quickRoleLabel(swatch, isSoftDraft.value)
+}
 
 function updateQuickColors(rgb) {
   const tokenValue = formatColor(rgb)
   const next = { ...draftOverrides.value }
-  for (const id of quickRole.value.tokens) {
+  const targets = quickRoleTargets(quickRole.value, id => draftValue(TOKEN_BY_ID[id]))
+  for (const id of targets) {
     next[id] = { ...next[id], [themeMode.value]: tokenValue }
     delete invalidFields[id]
   }
@@ -338,11 +363,11 @@ function commitQuickHex(raw, input) {
     loadError.value = '请输入有效的 HEX 色值，如 #3058D4。'
     return
   }
-  updateQuickColors({ ...color, a: quickId.value === 'float' ? quickRgb.value.a : 1 })
+  updateQuickColors({ ...color, a: quickRgb.value.a })
 }
 
 function commitQuickOpacity(raw) {
-  const { min, max } = GLASS_ALPHA_RANGE
+  const { min, max } = quickAlphaRange.value
   const percent = Math.min(max, Math.max(min, Number(raw)))
   if (Number.isFinite(percent)) updateQuickColors({ ...quickRgb.value, a: percent / 100 })
 }
@@ -377,21 +402,39 @@ const dirtyCount = computed(() => {
 
 const canSave = computed(() => dirtyCount.value > 0 || (!isBuiltinDraft.value && Boolean(draftThemeId.value)))
 
-const visibleGroups = computed(() => {
-  const q = query.value.toLowerCase()
-  const groups = []
-  for (const category of THEME_CATEGORIES) {
-    const tokens = tokensOfCategory(category.id).filter(token => (
-      !q || token.name.toLowerCase().includes(q) || token.usage.toLowerCase().includes(q) || token.id.includes(q)
-    ))
-    if (tokens.length) groups.push({ ...category, tokens })
+const showFineGroups = computed(() => advanced.value || Boolean(query.value))
+const visibleGroups = computed(() => searchThemeGroups(query.value))
+const expandedGroups = reactive({})
+const closedSearchGroups = reactive({})
+
+function isGroupOpen(group) {
+  return query.value ? !closedSearchGroups[group.id] : Boolean(expandedGroups[group.id])
+}
+
+function toggleGroup(group) {
+  if (query.value) closedSearchGroups[group.id] = !closedSearchGroups[group.id]
+  else expandedGroups[group.id] = !expandedGroups[group.id]
+}
+
+function toggleAdvanced() {
+  if (advanced.value || query.value) {
+    advanced.value = false
+    query.value = ''
+  } else {
+    advanced.value = true
   }
-  return groups
-})
+}
+
+function resetFineView() {
+  query.value = ''
+  advanced.value = false
+  pickerTokenId.value = ''
+  for (const key of Object.keys(expandedGroups)) delete expandedGroups[key]
+  for (const key of Object.keys(closedSearchGroups)) delete closedSearchGroups[key]
+}
 
 function isOverridden(tokenId) {
-  const entry = draftOverrides.value[tokenId]
-  return Boolean(entry && (entry[themeMode.value] || entry.dark || entry.light))
+  return isModeOverridden(draftOverrides.value, tokenId, themeMode.value)
 }
 
 function fallbackValue(token) {
@@ -487,6 +530,7 @@ function setDraftFromTheme(id) {
     ? JSON.parse(JSON.stringify(doc.overrides || {}))
     : {}
   for (const key of Object.keys(invalidFields)) delete invalidFields[key]
+  resetFineView()
   loadError.value = ''
   previewDraft()
 }
@@ -494,7 +538,6 @@ function setDraftFromTheme(id) {
 watch(() => props.open, open => {
   if (open) {
     opener = document.activeElement
-    pickerTokenId.value = ''
     setDraftFromTheme(activeThemeId.value)
   } else {
     paintTheme(activeTheme.value || null)
@@ -503,6 +546,11 @@ watch(() => props.open, open => {
 
 watch(activeThemeId, id => {
   if (props.open && id !== draftThemeId.value) setDraftFromTheme(id)
+})
+
+watch(query, () => {
+  pickerTokenId.value = ''
+  for (const key of Object.keys(closedSearchGroups)) delete closedSearchGroups[key]
 })
 
 function setMode(mode) {
@@ -533,9 +581,7 @@ function commitValue(token, raw) {
 }
 
 function resetToken(tokenId) {
-  const next = { ...draftOverrides.value }
-  delete next[tokenId]
-  draftOverrides.value = next
+  draftOverrides.value = removeModeOverride(draftOverrides.value, tokenId, themeMode.value)
   delete invalidFields[tokenId]
   previewDraft()
 }
@@ -558,6 +604,7 @@ function newBlankTheme() {
   draftThemeId.value = ''
   draftName.value = `我的主题 ${customThemes.value.length + 1}`
   draftOverrides.value = {}
+  resetFineView()
   previewDraft()
 }
 
@@ -639,7 +686,7 @@ function exportCurrent() {
 
 function thumbStyle(item) {
   const src = String(item?.src || '').trim()
-  if (!src) return { background: 'linear-gradient(135deg,#111827,#334155)' }
+  if (!src) return { background: 'var(--desk-base, var(--wb-shell-bg, #1a1b1e))' }
   return { backgroundImage: `url("${src.replace(/"/g, '')}")` }
 }
 
@@ -764,9 +811,19 @@ function toast(message) {
 
 .tm-groups { display: flex; flex-direction: column; gap: 12px; }
 .tm-group { display: flex; flex-direction: column; gap: 4px; }
-.tm-group-head { display: flex; align-items: baseline; gap: 8px; padding: 2px 2px 4px; }
-.tm-group-head strong { font-size: 12px; font-weight: 700; }
-.tm-group-head span { font-size: 10px; color: var(--ui-subtle, #a6b2c3); }
+.tm-group-head {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px;
+  padding: 5px 10px; border-radius: 10px; cursor: pointer; text-align: left;
+  border: 1px solid var(--wb-border-strong, var(--ui-border, rgba(255, 255, 255, .16)));
+  background: var(--ui-surface, #222428); color: var(--ui-text, #f4f6fa); font: inherit;
+}
+.tm-group-head:hover { background: var(--wb-hover, rgba(255, 255, 255, .05)); }
+.tm-group-head strong { flex: none; font-size: 12px; font-weight: 700; }
+.tm-group-hint { flex: 1; min-width: 0; font-size: 10px; color: var(--ui-subtle, #a6b2c3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-group-count { flex: none; font-size: 10px; color: var(--ui-muted, #b6c0cf); font-variant-numeric: tabular-nums; }
+.tm-group-chevron { flex: none; color: var(--ui-muted, #b6c0cf); transition: transform .14s ease; }
+.tm-group-head[aria-expanded="true"] .tm-group-chevron { transform: rotate(180deg); }
+.tm-group-body { display: flex; flex-direction: column; gap: 4px; }
 
 .tm-row {
   display: grid; grid-template-columns: 26px minmax(0, 1fr) 168px 24px; align-items: center; gap: 8px;
@@ -842,15 +899,18 @@ function toast(message) {
 
 .tm-empty { margin: 8px 0; font-size: 11px; color: var(--ui-subtle, #a6b2c3); text-align: center; }
 
-.tm-wp-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tm-wp-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; }
 .tm-wp { position: relative; display: flex; flex-direction: column; gap: 5px; padding: 0; border: 0; background: transparent; cursor: pointer; text-align: left; color: var(--ui-muted, #b6c0cf); }
 .tm-wp-thumb { display: block; width: 100%; aspect-ratio: 16 / 10; border-radius: 10px; border: 1px solid var(--wb-border-strong, rgba(255, 255, 255, .16)); background-size: cover; background-position: center; }
+/* 4K 原图缩至一格时竖纹不足一个像素，预览补一层等距细纹。 */
+.tm-wp-ribbed { position: relative; }
+.tm-wp-ribbed::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: repeating-linear-gradient(90deg, #fff2, #0001 2px, transparent 4px); }
 .tm-wp.on .tm-wp-thumb { border-color: var(--ui-action, #1d4ed8); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-action, #1d4ed8) 40%, transparent); }
-.tm-wp-name { font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-wp-name { font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tm-wp.on .tm-wp-name { color: var(--ui-text, #f4f6fa); font-weight: 650; }
 .tm-wp-del { position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; border: 0; border-radius: 50%; background: rgba(0, 0, 0, .6); color: #fff; font-size: 12px; line-height: 18px; cursor: pointer; }
 
-.tm-actions { display: flex; gap: 8px; }
+.tm-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .tm-admin { display: flex; flex-direction: column; gap: 7px; padding-top: 10px; border-top: 1px solid var(--wb-divider, rgba(255, 255, 255, .08)); }
 .tm-admin-title { font-size: 11px; font-weight: 700; }
 .tm-admin-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -885,16 +945,16 @@ function toast(message) {
 }
 /* 柔和玻璃的色卡：不叠第二层模糊，留稳定深浅底供比较。 */
 .tm-palette {
-  padding: var(--sg-s4); border-radius: var(--sg-radius-card); background: var(--ui-surface);
+  padding: var(--sg-s4, 14px); border-radius: var(--sg-radius-card, 14px); background: var(--ui-surface);
   box-shadow: inset 0 0 0 1px var(--ui-border);
-  display: grid; gap: var(--sg-s3);
+  display: grid; gap: var(--sg-s3, 10px);
 }
 .tm-palette-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .tm-palette-head h2 { margin: 0; font-size: 14px; font-weight: 670; }
-.tm-palette-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--sg-s2); }
+.tm-palette-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--sg-s2, 8px); }
 .tm-palette-swatch {
   min-width: 0; display: grid; gap: 8px; padding: 4px 4px 8px; border: 0;
-  border-radius: var(--sg-radius-inset); background: transparent; text-align: center;
+  border-radius: var(--sg-radius-inset, 10px); background: transparent; text-align: center;
   color: var(--ui-muted); font: inherit; font-size: 12px; cursor: pointer;
 }
 .tm-palette-swatch[aria-pressed="true"] {
@@ -923,11 +983,12 @@ function toast(message) {
 .tm-palette-use { color: var(--ui-muted); font-size: 11px; padding-left: 8px; }
 .tm-advanced {
   display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px;
-  border: 1px solid var(--ui-border); border-radius: var(--sg-radius-pill); background: transparent;
+  border: 1px solid var(--ui-border); border-radius: var(--sg-radius-pill, 999px); background: transparent;
   color: var(--ui-muted); font: inherit; font-size: 12px; cursor: pointer;
 }
 .tm-advanced:hover { background: var(--wb-hover); color: var(--ui-text); }
-.tm-advanced-chevron { margin-left: auto; }
+.tm-advanced-count { margin-left: auto; font-size: 10px; color: var(--ui-subtle); font-variant-numeric: tabular-nums; }
+.tm-advanced-chevron { margin-left: 2px; }
 .tm-advanced[aria-expanded="true"] .tm-advanced-chevron { transform: rotate(180deg); }
 
 html[data-sg-theme="soft-glass"] .tm {
@@ -951,6 +1012,7 @@ html[data-sg-theme="soft-glass"] :is(.tm-chip, .tm-btn, .tm-file, .tm-mode butto
 html[data-sg-theme="soft-glass"] .tm-mode button.on { background: var(--ui-surface-raised); color: var(--ui-text); }
 html[data-sg-theme="soft-glass"] :is(.tm-reset, .tm-x) { width: 32px; height: 32px; border-radius: 50%; }
 html[data-sg-theme="soft-glass"] :is(.tm-row, .tm-picker, .tm-wp-thumb, .tm-input) { border-radius: var(--sg-radius-inset); }
+html[data-sg-theme="soft-glass"] .tm-group-head { border-radius: var(--sg-radius-pill); }
 html[data-sg-theme="soft-glass"] .tm-row.changed:not(.expanded) { border-color: transparent; background: none; }
 html[data-sg-theme="soft-glass"] .tm-row { grid-template-columns: 28px minmax(0, 1fr) 152px 32px; }
 html[data-sg-theme="soft-glass"] .tm-input { height: 36px; }

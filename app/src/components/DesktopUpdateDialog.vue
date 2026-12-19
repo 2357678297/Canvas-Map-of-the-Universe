@@ -3,10 +3,16 @@ import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { updateBytes, updatePhaseLabel, updateRemaining } from '../utils/updateNotice.js'
 import DesktopSettingsIcon from './DesktopSettingsIcon.vue'
 
-const props = defineProps({ notice: Object, state: Object, version: String, theme: String, pending: Boolean })
-defineEmits(['download', 'pause', 'install', 'later', 'manual', 'cancel-wait'])
+const props = defineProps({ notice: Object, state: Object, version: String, theme: String, pending: Boolean, draftSource: String })
+const emit = defineEmits(['download', 'pause', 'install', 'continue-install', 'later', 'manual', 'cancel-wait'])
 const modal = ref(null)
 const phase = computed(() => props.state.phase)
+const askingDraft = computed(() => phase.value === 'ready' && Boolean(props.draftSource))
+function dismiss() {
+  if (props.pending || phase.value === 'installing') return
+  if (phase.value === 'waiting') emit('cancel-wait')
+  emit('later')
+}
 const busy = computed(() => ['connecting', 'downloading', 'retrying'].includes(phase.value))
 const total = computed(() => props.state.total || props.notice.size)
 const percent = computed(() => total.value ? Math.min(100, Math.floor((props.state.received || 0) * 100 / total.value)) : 0)
@@ -25,16 +31,27 @@ const notes = computed(() => props.notice.notes.split(/\r?\n/).map(line => {
 const label = computed(() => props.state.rollback ? `回滚包 v${props.state.rollback} · ${updatePhaseLabel(props.state)}` : updatePhaseLabel(props.state))
 const showProgress = computed(() => total.value && !['idle', 'ready', 'installing', 'waiting'].includes(phase.value))
 onMounted(() => modal.value.showModal())
-watch(phase, () => {
-  if (modal.value && !modal.value.contains(document.activeElement)) modal.value.querySelector('button:not(:disabled)')?.focus()
+watch([phase, askingDraft], () => {
+  if (askingDraft.value) modal.value?.querySelector('[data-update-action="return"]')?.focus()
+  else if (modal.value && !modal.value.contains(document.activeElement)) modal.value.querySelector('button:not(:disabled)')?.focus()
 }, { flush: 'post' })
 onBeforeUnmount(() => modal.value?.close())
 </script>
 
 <template>
-  <dialog ref="modal" class="update-notice" :class="theme" data-update-notice="forced" :data-phase="phase"
-    aria-labelledby="update-notice-title" aria-describedby="update-notice-desc" @cancel.prevent @keydown.stop>
-    <section class="update-notice-panel">
+  <dialog ref="modal" class="update-notice" :class="theme" data-update-notice="optional" :data-phase="phase"
+    aria-labelledby="update-notice-title" aria-describedby="update-notice-desc" @cancel.prevent="dismiss" @click.self="dismiss" @keydown.stop>
+    <section v-if="askingDraft" class="update-notice-panel">
+      <header>
+        <h2 id="update-notice-title">有未发送的草稿，仍要更新吗？</h2>
+        <p id="update-notice-desc">草稿位置：{{ draftSource }}<br />更新到 v{{ notice.latest }} 会重启工作台，草稿和附件可能丢失。</p>
+      </header>
+      <div class="update-notice-actions">
+        <button type="button" autofocus data-update-action="return" @click="dismiss">返回处理</button>
+        <button type="button" class="primary" :disabled="pending" data-update-action="continue" @click="emit('continue-install')">仍然更新</button>
+      </div>
+    </section>
+    <section v-else class="update-notice-panel">
       <header>
         <h2 id="update-notice-title">{{ phase === 'ready' ? '新版已就绪，立即更新吗？' : phase === 'idle' ? '发现新版本' : '工作台更新' }}</h2>
         <p id="update-notice-desc">v{{ version }} → v{{ notice.latest }}<template v-if="total"> · Windows x64<template v-if="!showProgress"> · {{ updateBytes(total) }}</template></template></p>

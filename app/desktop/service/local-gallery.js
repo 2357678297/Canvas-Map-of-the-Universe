@@ -28,7 +28,11 @@ export function openGalleryIndex(db) {
       count: db.prepare(`SELECT count(*) AS total ${where}`),
       rows: db.prepare(`SELECT id, ${kind} AS kind, ${created} AS createdAt, ${size} AS size,
         json_extract(data,'$.name') AS name, json_extract(data,'$.mime') AS mime,
-        json_extract(data,'$.source') AS source, json_extract(data,'$.layout._duration') AS duration
+        json_extract(data,'$.source') AS source, json_extract(data,'$.layout._duration') AS duration,
+        json_extract(data,'$.layout._originalDuration') AS originalDuration,
+        json_extract(data,'$.layout._sourceStart') AS sourceStart, json_extract(data,'$.layout._sourceEnd') AS sourceEnd,
+        json_extract(data,'$.layout.r') AS ratio, json_extract(data,'$.previewMime') AS previewMime,
+        json_extract(data,'$.svgInfo.layerCount') AS layerCount, json_extract(data,'$.previewSha256') IS NOT NULL AS hasPreview
         ${where} ORDER BY ${order} LIMIT ? OFFSET ?`),
     });
     const {count,rows} = statements.get(key);

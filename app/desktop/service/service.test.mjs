@@ -445,7 +445,7 @@ test('gallery pages the full local index, filters before pagination and serves b
     const image=await sharp(png).resize(800,1000).png().toBuffer();
     const saved=(await req(path,{images:[{name:'花园_%_ORIGINAL.png',mime:'image/png',base64:image.toString('base64'),layout:{text:'private'}}]})).items[0];
     for(let i=0;i<11;i++) await req(path,{images:Array.from({length:10},(_,j)=>({name:`照片-${i*10+j}.png`,base64:png.toString('base64'),mime:'image/png'}))});
-    const video=(await req(path,{images:[{name:'镜头.mp4',mime:'video/mp4',base64:mp4.toString('base64')}]})).items[0];
+    const video=(await req(path,{images:[{name:'镜头.mp4',mime:'video/mp4',base64:mp4.toString('base64'),layout:{_duration:4,_sourceStart:2,_sourceEnd:6,_originalDuration:8,r:'16:9',text:'private'}}]})).items[0];
     const first=await req(`${path}/gallery?limit=500`);
     assert.equal(first.total,112);assert.equal(first.items.length,96);
     const last=await req(`${path}/gallery?offset=96`);
@@ -453,7 +453,9 @@ test('gallery pages the full local index, filters before pagination and serves b
     const match=await req(`${path}/gallery?q=${encodeURIComponent('花园_%_original')}&kind=image`);
     assert.equal(match.total,1);assert.equal(match.items[0].id,saved.id);
     assert.equal('layout' in match.items[0],false);assert.equal('sha256' in match.items[0],false);
-    assert.equal((await req(`${path}/gallery?kind=video`)).items[0].id,video.id);
+    const [clip]=(await req(`${path}/gallery?kind=video`)).items;
+    assert.deepEqual([clip.id,clip.duration,clip.sourceStart,clip.sourceEnd,clip.originalDuration,clip.ratio],[video.id,4,2,6,8,'16:9']);
+    assert.ok(!JSON.stringify(clip).includes('private'));
     assert.equal((await req(`${path}/gallery?order=size&limit=1`)).items[0].id,saved.id);
     assert.deepEqual(await readFile(service.storage.locateOriginal(saved.id)),image);
     assert.deepEqual(await readFile(service.storage.locateOriginal(video.id)),mp4);

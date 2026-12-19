@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { createGalleryBudget, galleryWindow, pageFor, CACHE_LIMIT } from '../galleryBudget.js'
+import { createGalleryBudget, galleryWindow, galleryAsset, pageFor, CACHE_LIMIT } from '../galleryBudget.js'
 
 describe('本地图库负载控制',()=>{
   it('硬件额度封顶，卡顿时减半，稳定之后逐步恢复',()=>{
@@ -36,6 +36,27 @@ describe('本地图库负载控制',()=>{
         expect(b.end).toBeGreaterThanOrEqual(b.visibleEnd)
       }
     }
+  })
+  it('资产库宽屏紧凑视图增加列数，预取不挤掉可见行',()=>{
+    for (const width of [990,1100,1252,1840]) {
+      const large=galleryWindow(10000,width,635,680,158,2)
+      const compact=galleryWindow(10000,width,635,680,116,2)
+      expect(compact.columns).toBeGreaterThan(large.columns)
+      for (const view of [large, compact]) {
+        expect(view.start).toBeLessThanOrEqual(view.visibleStart)
+        expect(view.end).toBeGreaterThanOrEqual(view.visibleEnd)
+        expect(view.end-view.start).toBeLessThanOrEqual(Math.max(CACHE_LIMIT,view.visibleEnd-view.visibleStart))
+      }
+    }
+  })
+  it('用同一素材编号还原本地原件、视频区间与矢量预览，不带入任意布局和网址',()=>{
+    const item=galleryAsset({id:'clip1',kind:'video',mime:'video/mp4',duration:2,sourceStart:1,sourceEnd:3,originalDuration:6,ratio:'16:9',layout:{cx:42},url:'https://example.invalid'})
+    expect(item.originalUrl).toBe('/api/canvas/images/clip1')
+    expect(item.previewUrl).toBe(item.originalUrl)
+    expect(item.layout).toEqual({r:'16:9',_duration:2,_sourceStart:1,_sourceEnd:3,_originalDuration:6})
+    const svg=galleryAsset({id:'asset2',kind:'image',mime:'image/svg+xml',layerCount:3})
+    expect(svg.previewUrl).toBe('/api/canvas/images/asset2/preview')
+    expect(svg.svgInfo.layerCount).toBe(3)
   })
   it('跨页和末行没有越界或漏图',()=>{
     const view=galleryWindow(125,1053,548,0,158,2)

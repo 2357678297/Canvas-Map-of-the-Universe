@@ -66,12 +66,9 @@ const paramModes = [
   { id: 'agent', label: 'Agent', icon: 'code', desc: '选择首页 Agent 输入区显示的上下文长度，点击选项即可切换显示或隐藏。' },
 ]
 const appearanceThemes = APPEARANCE_THEMES
-const currentThemeParams = computed(() => themeParams())
 const themeDetails = ref({})
 function toggleThemeDetails(id) { themeDetails.value = { ...themeDetails.value, [id]: !themeDetails.value[id] } }
 function chooseTheme(id) { setTheme(id) }
-function setAppearanceParam(key, value) { setThemeParam(key, value) }
-function resetAppearanceTheme() { resetTheme() }
 initAppearance()
 const paramDraft = ref({})
 const paramNotice = ref('')
@@ -600,32 +597,32 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
                   <div class="studio-param-row">
                     <span class="studio-param-name">强调色</span>
                     <div class="studio-param-inline">
-                      <input type="color" :value="currentThemeParams.accent || '#2563eb'" aria-label="强调色" @input="setAppearanceParam('accent', $event.target.value)" />
-                      <button type="button" class="studio-secondary" @click="setAppearanceParam('accent', '')">默认</button>
+                      <input type="color" :value="themeParams(item.id).accent || '#2563eb'" aria-label="强调色" @input="setThemeParam('accent', $event.target.value, item.id)" />
+                      <button type="button" class="studio-secondary" @click="setThemeParam('accent', '', item.id)">默认</button>
                     </div>
                   </div>
                   <div class="studio-param-row">
                     <span class="studio-param-name">圆角</span>
                     <div class="studio-param-inline">
-                      <input type="range" min="6" max="24" step="1" :value="currentThemeParams.radius" :aria-label="`圆角 ${currentThemeParams.radius}px`" @input="setAppearanceParam('radius', $event.target.value)" />
-                      <b class="studio-param-value">{{ currentThemeParams.radius }}px</b>
+                      <input type="range" min="6" max="24" step="1" :value="themeParams(item.id).radius" :aria-label="`圆角 ${themeParams(item.id).radius}px`" @input="setThemeParam('radius', $event.target.value, item.id)" />
+                      <b class="studio-param-value">{{ themeParams(item.id).radius }}px</b>
                     </div>
                   </div>
                   <div class="studio-param-row">
                     <span class="studio-param-name">弹窗遮罩</span>
                     <div class="studio-param-inline">
-                      <input type="range" min="20" max="90" step="1" :value="currentThemeParams.scrim" :aria-label="`遮罩 ${currentThemeParams.scrim}%`" @input="setAppearanceParam('scrim', $event.target.value)" />
-                      <b class="studio-param-value">{{ currentThemeParams.scrim }}%</b>
+                      <input type="range" min="20" max="90" step="1" :value="themeParams(item.id).scrim" :aria-label="`遮罩 ${themeParams(item.id).scrim}%`" @input="setThemeParam('scrim', $event.target.value, item.id)" />
+                      <b class="studio-param-value">{{ themeParams(item.id).scrim }}%</b>
                     </div>
                   </div>
                   <div v-if="item.id === 'glass'" class="studio-param-row">
                     <span class="studio-param-name">玻璃强度</span>
                     <div class="studio-segmented" role="group" aria-label="玻璃强度">
-                      <button v-for="level in GLASS_LEVELS" :key="level.value" type="button" :data-appearance="`glass-${level.value}`" :aria-pressed="glassLevel(currentThemeParams.glass).value === level.value" @click="setAppearanceParam('glass', level.value)">{{ level.label }}</button>
+                      <button v-for="level in GLASS_LEVELS" :key="level.value" type="button" :data-appearance="`glass-${level.value}`" :aria-pressed="glassLevel(themeParams(item.id).glass).value === level.value" @click="setThemeParam('glass', level.value, item.id)">{{ level.label }}</button>
                     </div>
                   </div>
                   <div class="studio-theme-foot">
-                    <button type="button" class="studio-secondary" data-appearance="reset" @click="resetAppearanceTheme">恢复本主题默认</button>
+                    <button type="button" class="studio-secondary" data-appearance="reset" @click="resetTheme(item.id)">恢复本主题默认</button>
                     <button type="button" class="studio-secondary" @click="openWorkspaceSetting('appearance')">壁纸与主题管理</button>
                   </div>
                 </div>
@@ -781,29 +778,36 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
 </template>
 
 <style scoped>
-.studio-settings {
+/* The standalone desktop gallery and its settings entry share the same surface tokens. */
+.studio-settings, :global(.desktop-asset-page) {
   --bg:var(--ui-surface-sunken,#191e27); --panel:var(--ui-surface-raised,#242d3b); --rail:color-mix(in srgb,var(--panel) 62%,var(--bg));
   --ink:var(--ui-text,#eef2f8); --muted:var(--ui-muted,#b6c2d6); --line:var(--ui-border,#414c60); --line-soft:var(--wb-divider,rgba(255,255,255,.10));
   --field:var(--ui-surface,#202732); --field-hover:color-mix(in srgb,var(--ink) 7%,var(--field)); --pill:var(--bg);
   --active:color-mix(in srgb,var(--ui-action,#1d4ed8) 26%,var(--field)); --active-ink:var(--ink); --accent:var(--ui-focus,#8ab4ff); --placeholder:var(--ui-subtle,#a6b2c3);
   --primary:var(--ui-action,#1d4ed8); --on-primary:var(--ui-on-action,#fff); --danger:var(--ui-danger,#fda29b); --success:var(--ui-success,#6ce9a6); --storage-error:var(--danger); --r-sm:9px; --r-md:12px;
+  color-scheme:dark;
+}
+.studio-settings {
   --thumb-bg:#0b0f16; --thumb-panel:#39424f; --thumb-line:rgba(255,255,255,.16);
   --thumb-wall:#3b5473;
-  color-scheme:dark; color:var(--ink); box-sizing:border-box; position:fixed; inset:0; margin:auto;
+  color:var(--ink); box-sizing:border-box; position:fixed; inset:0; margin:auto;
   padding:0; width:min(1280px,calc(100vw - 40px)); max-width:none; height:min(780px,calc(100dvh - 40px)); max-height:none;
   overflow:hidden; background:var(--bg);
   border:1px solid var(--line); border-radius:18px; font:14px/1.45 "Segoe UI","Microsoft YaHei",sans-serif;
   box-shadow:var(--wb-float-shadow,0 28px 90px rgba(0,0,0,.45));
 }
-.studio-settings.light {
+.studio-settings.light, :global(.desktop-asset-page.light) {
   --bg:var(--ui-surface,#fafbfd); --panel:var(--ui-surface-raised,#fff); --rail:color-mix(in srgb,var(--ink) 3%,var(--bg));
   --ink:var(--ui-text,#142039); --muted:var(--ui-muted,#536173); --line:var(--ui-border,#d7dce4); --line-soft:var(--wb-divider,rgba(15,23,42,.1));
   --field:var(--ui-surface-raised,#fff); --field-hover:color-mix(in srgb,var(--ink) 4%,var(--field)); --pill:var(--ui-surface-sunken,#e8edf3);
   --active:color-mix(in srgb,var(--primary) 10%,var(--field)); --active-ink:var(--ink); --accent:var(--ui-focus,#1d4ed8); --placeholder:var(--ui-subtle,#5c687a);
   --danger:var(--ui-danger,#b42318); --success:var(--ui-success,#067647);
+  color-scheme:light;
+}
+.studio-settings.light {
   --thumb-bg:#eef2f7; --thumb-panel:#ffffff; --thumb-line:rgba(15,23,42,.10);
   --thumb-wall:#c6d4e4;
-  color-scheme:light; box-shadow:var(--wb-float-shadow,0 24px 80px rgba(15,23,42,.2));
+  box-shadow:var(--wb-float-shadow,0 24px 80px rgba(15,23,42,.2));
 }
 .studio-settings[open] { display:flex; flex-direction:column; }
 .studio-settings::backdrop { background:var(--wb-scrim,rgba(4,6,10,.62)); }

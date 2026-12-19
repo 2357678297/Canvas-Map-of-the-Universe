@@ -475,7 +475,12 @@ const canSubmit = computed(() => activeDraft.value.text.trim().length > 0
   && Boolean(activeParams.value.modelId)
   && currentModelSupported.value
   && !(localVideoBlocked.value && videoFileCount.value > 0))
-const hasDraft = computed(() => MODE_IDS.some((id) => drafts[id].text.trim().length > 0 || drafts[id].files.length > 0))
+// Keep the labels separate from the private draft contents. Replacing even one file
+// must produce a fresh snapshot while an update is waiting for other work to finish.
+const draftModes = computed(() => MODES.filter(({id}) => {
+  const files = drafts[id].files.slice()
+  return drafts[id].text.trim() || files.length
+}).map(mode => mode.label))
 const caseFillVisible = computed(() => caseFill.value?.mode === currentMode.value && activeDraft.value.text === caseFill.value.applied)
 /** 附件把功能切走时，就地提示而不动既有附件。 */
 const featureHint = computed(() => {
@@ -1064,7 +1069,7 @@ onBeforeUnmount(() => {
   if (audioUrl.value.startsWith('blob:')) URL.revokeObjectURL(audioUrl.value)
 })
 
-defineExpose({ hasDraft, busy, focusPrompt: () => promptEl.value?.focus({ preventScroll: true }) })
+defineExpose({ draftModes, busy, focusPrompt: () => promptEl.value?.focus({ preventScroll: true }) })
 </script>
 
 <style scoped>

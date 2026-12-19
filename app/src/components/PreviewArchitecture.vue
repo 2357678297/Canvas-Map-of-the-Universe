@@ -1,5 +1,6 @@
 <template>
-  <div class="app-shell" :class="[theme, { 'enter-done': enterDone, 'desktop-canvas-shell': isDesktopStudio }]" :style="wallpaperShellStyle">
+  <div class="app-shell" :class="[theme, { 'enter-done': enterDone, 'desktop-canvas-shell': isDesktopStudio, 'has-studio-wallpaper': isDesktopStudio && !!currentWallpaper.src }]"
+    :data-frost-wall="currentWallpaper.custom ? undefined : currentWallpaper.frostTone" :style="wallpaperShellStyle">
     <div class="workspace-canvas-backdrop" aria-hidden="true">
       <div class="canvas-hint-dots" :class="{ 'is-light': theme === 'light' }"></div>
     </div>
@@ -74,7 +75,7 @@
           </button>
 
           <Teleport to="body">
-          <div v-if="projectMenuOpen" id="dock-project-popover" class="project-popover dock-project-popover" :style="dockFloatStyle(350)" aria-label="画布项目" @click.stop @scroll.passive="closeProjectActionMenu">
+          <div v-if="projectMenuOpen" id="dock-project-popover" class="project-popover dock-project-popover" :class="{ 'studio-project-float': isDesktopStudio, light: isDesktopStudio && theme === 'light' }" :style="dockFloatStyle(350)" aria-label="画布项目" @click.stop @scroll.passive="closeProjectActionMenu">
             <div class="project-popover-head">
               <div><strong>画布项目</strong><span>{{ canvasProjects.length }} 个</span><span v-if="isDesktopStudio" class="project-storage-local">本地储存</span></div>
               <div class="project-head-actions">
@@ -161,7 +162,7 @@
                   <div
                     v-if="projectActionId === project.id"
                     class="project-actions"
-                    :class="{ light: theme === 'light' }"
+                    :class="[theme, { 'studio-project-float': isDesktopStudio }]"
                     :style="projectActionMenuStyle"
                     role="menu"
                     @click.stop
@@ -211,7 +212,7 @@
           <ThemeManagerPanel
             :open="showWallpaper"
             :wallpapers="allWallpapers"
-            :current-wallpaper-id="wallpaperId"
+            :current-wallpaper-id="currentWallpaper.id"
             :is-admin="isAdmin"
             @close="showWallpaper = false"
             @select-wallpaper="selectWallpaper"
@@ -1556,7 +1557,7 @@
               @pointer-up="onCanvasMiniMapPointerUp"
               @keydown="onCanvasMiniMapKeydown"
             />
-            <div v-if="!showGlobalAssistant" class="canvas-asset-library-canvas"><SharedAssetLibrary :open="canvasAssetLibraryOpen" :items="sharedAssetLibraryItems" :busy="sharedAssetLibraryBusy" :action-busy="sharedAssetLibraryActionBusy" :error="sharedAssetLibraryError" title="资产库" select-label="放入画布" :allow-video="true" @close="canvasAssetLibraryOpen = false" @select-batch="importSharedAssetsToCanvas" @delete-batch="deleteSharedAssets" @preview="previewSharedAsset" /></div>
+            <div v-if="!isDesktopStudio && !showGlobalAssistant" class="canvas-asset-library-canvas"><SharedAssetLibrary :open="canvasAssetLibraryOpen" :items="sharedAssetLibraryItems" :busy="sharedAssetLibraryBusy" :action-busy="sharedAssetLibraryActionBusy" :error="sharedAssetLibraryError" title="资产库" select-label="放入画布" :allow-video="true" @close="canvasAssetLibraryOpen = false" @select-batch="importSharedAssetsToCanvas" @delete-batch="deleteSharedAssets" @preview="previewSharedAsset" /></div>
              <div class="canvas-drop-overlay" v-if="canvasDropActive" aria-hidden="true">
               <div class="canvas-drop-panel">
                 <strong>松开即可加入画布</strong>
@@ -1596,6 +1597,9 @@
         </div>
       </section>
 
+      <DesktopAssetPage v-if="isDesktopStudio && activePage === 'assets'" :class="theme" :suspended="showStudioSettings"
+        :used-ids="attachFiles.map(file => String(file.assetId || ''))" :use-limit="Math.max(0,5-attachFiles.length)"
+        :use-assets="useLocalAssets" :remove-assets="deleteSharedAssets" />
       <section class="page cases-page" :class="{ active: activePage === 'cases' }" data-page="cases">
         <PromptLibraryView embedded :theme="theme" :default-source="isDesktopStudio ? desktopPromptSource : ''" :on-use="applyPromptLibraryItem" />
       </section>
@@ -1641,13 +1645,14 @@
 
       <Teleport to="body">
         <DesktopUpdateDialog v-if="updatePromptOpen && updateNotice" :notice="updateNotice" :theme="theme"
-          :version="desktopVersion" :state="installerView" :pending="updateCommandPending"
+          :version="desktopVersion" :state="installerView" :pending="updateCommandPending" :draft-source="draftPrompt?.source"
           @download="runUpdateCommand('download')" @pause="runUpdateCommand('pause')"
-          @install="requestInstall" @cancel-wait="cancelInstallWait" @later="postponeUpdate" @manual="goToUpdate" />
+          @install="requestInstall()" @continue-install="requestInstall(draftPrompt)"
+          @cancel-wait="cancelInstallWait" @later="postponeUpdate" @manual="goToUpdate" />
       </Teleport>
       <!-- help is 浪浪 overlay (showGlobalAssistant), not a page -->
       <Teleport to="body">
-        <div v-if="showGlobalAssistant" class="global-assistant" :class="theme">
+        <div v-if="showGlobalAssistant" class="global-assistant" :class="[theme, { 'studio-assistant': isDesktopStudio }]">
           <div class="ga-panel" :class="{ 'ga-panel--drag': assistantDragOver }" @dragenter.prevent="onAssistantDragEnter" @dragover.prevent="onAssistantDragOver" @dragleave.prevent="onAssistantDragLeave" @drop.prevent="onAssistantDrop">
             <div class="ga-head">
               <WorkspaceChatTree v-if="isDesktopStudio && activePage==='workspace' && activeProjectId" :key="activeProjectId"
@@ -2139,7 +2144,7 @@
             </div>
         </div>
           </div>
-            <div v-if="assistantAssetLibraryOpen" class="assistant-asset-float open" :style="dockFloatStyle(400)"><SharedAssetLibrary :open="assistantAssetLibraryOpen" :items="sharedAssetLibraryItems" :busy="sharedAssetLibraryBusy" :action-busy="sharedAssetLibraryActionBusy" :error="sharedAssetLibraryError" :use-limit="Math.max(0, 5 - attachFiles.length)" :used-ids="attachFiles.map(file => String(file.assetId || ''))" title="资产库" select-label="添加到对话" :allow-video="true" @close="assistantAssetLibraryOpen = false" @select-batch="attachSharedAssetsToChat" @delete-batch="deleteSharedAssets" @preview="previewSharedAsset" /></div>
+            <div v-if="!isDesktopStudio && assistantAssetLibraryOpen" class="assistant-asset-float open" :style="dockFloatStyle(400)"><SharedAssetLibrary :open="assistantAssetLibraryOpen" :items="sharedAssetLibraryItems" :busy="sharedAssetLibraryBusy" :action-busy="sharedAssetLibraryActionBusy" :error="sharedAssetLibraryError" :use-limit="Math.max(0, 5 - attachFiles.length)" :used-ids="attachFiles.map(file => String(file.assetId || ''))" title="资产库" select-label="添加到对话" :allow-video="true" @close="assistantAssetLibraryOpen = false" @select-batch="attachSharedAssetsToChat" @delete-batch="deleteSharedAssets" @preview="previewSharedAsset" /></div>
         </div>
       </Teleport>
       <Teleport to="body">
@@ -2375,7 +2380,7 @@
       </section>
     </main>
     <nav ref="workbenchDock" class="dock" aria-label="工作台工具坞" data-sg-surface="soft" data-sg-track data-sg-optics :class="{ 'dock-assistant-open': showGlobalAssistant }">
-      <button v-if="isDesktopStudio" type="button" class="d-btn" :class="{ on: isCreationPage }" :aria-current="isCreationPage ? 'page' : undefined" aria-label="首页创作台" title="首页创作台" @click="switchPage('creation')" @mouseenter="hoverTip = '首页创作台'" @mouseleave="hoverTip = ''">
+      <button v-if="isDesktopStudio" type="button" class="d-btn" :class="{ on: isCreationPage }" :aria-current="isCreationPage ? 'page' : undefined" aria-label="首页创作台" title="首页创作台" @click="switchPage('creation')" @mouseenter="hoverTip = '首页创作台'" @mouseleave="hoverTip = ''" @focus="$event.currentTarget.matches(':focus-visible') && (hoverTip='首页创作台')" @blur="hoverTip==='首页创作台' && (hoverTip='')">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7M5 9v11h14V9M10 20v-6h4v6" /></svg>
       </button>
       <template v-if="isPlatformSignedIn">
@@ -2398,18 +2403,21 @@
           v-html="icon"></button>
       </template>
       <div v-if="isDesktopStudio || user" class="d-sep" aria-hidden="true"></div>
-      <button v-if="isDesktopStudio || user" type="button" class="d-btn dock-project-btn" :class="{ on: projectMenuOpen }" title="项目" aria-label="打开项目" :aria-expanded="projectMenuOpen" :aria-controls="projectMenuOpen ? 'dock-project-popover' : undefined" @click.stop="toggleProjectMenu" @mouseenter="hoverTip='项目'" @mouseleave="hoverTip=''">
+      <button v-if="isDesktopStudio || user" type="button" class="d-btn dock-project-btn" :class="{ on: projectMenuOpen }" title="项目" aria-label="打开项目" :aria-expanded="projectMenuOpen" :aria-controls="projectMenuOpen ? 'dock-project-popover' : undefined" @click.stop="toggleProjectMenu" @mouseenter="hoverTip='项目'" @mouseleave="hoverTip=''" @focus="$event.currentTarget.matches(':focus-visible') && (hoverTip='项目')" @blur="hoverTip==='项目' && (hoverTip='')">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h6l2 2h9v10h-17z"/><path d="M3.5 9h17"/></svg>
       </button>
-      <button v-if="isDesktopStudio || user" type="button" class="d-btn dock-asset-btn" :class="{ on: assistantAssetLibraryOpen }" title="资产库" aria-label="打开资产库" :aria-expanded="assistantAssetLibraryOpen" @click.stop="openAssistantLibraryFromDock" @mouseenter="hoverTip='资产库'" @mouseleave="hoverTip=''">
+      <button v-if="isDesktopStudio || user" type="button" class="d-btn dock-asset-btn" :class="{ on: isDesktopStudio ? activePage === 'assets' : assistantAssetLibraryOpen }"
+        title="资产库" aria-label="打开资产库" :aria-current="activePage === 'assets' ? 'page' : undefined"
+        :aria-expanded="isDesktopStudio ? undefined : assistantAssetLibraryOpen" @click.stop="openAssistantLibraryFromDock"
+        @mouseenter="hoverTip='资产库'" @mouseleave="hoverTip=''" @focus="$event.currentTarget.matches(':focus-visible') && (hoverTip='资产库')" @blur="hoverTip==='资产库' && (hoverTip='')">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="13" height="13" rx="2"/><path d="M7.5 4h11a2 2 0 0 1 2 2v11"/><path d="m6 16 3-3 3.5 3.5"/></svg>
       </button>
       <div v-if="hoverTip && !projectMenuOpen && !assistantAssetLibraryOpen" class="dock-tip"
-        :class="{ 'dock-canvas-tip': hoverTip === canvasPageLabel }" aria-hidden="true">{{ hoverTip }}</div>
+        :class="{ 'dock-canvas-tip': hoverTip === canvasPageLabel, 'dock-asset-tip': hoverTip === '资产库' }" aria-hidden="true">{{ hoverTip }}</div>
     </nav>
 
 		    <!-- ═══ 弹窗规范（动态冒泡，后台可配置） ═══ -->
-			    <div v-if="!showCredit && !showGlobalAssistant" class="bubble-dock" v-show="!isCreationPage" :style="{ right: showFullEdit ? '50vw' : '0px' }">
+			    <div v-if="!showCredit && !showGlobalAssistant" class="bubble-dock" v-show="!isCreationPage && activePage !== 'assets'" :style="{ right: showFullEdit ? '50vw' : '0px' }">
 			      <button
 			        v-for="b in collapsedVisibleBubbles"
 			        :key="b.id"
@@ -2423,7 +2431,7 @@
 			        <span class="bubble-chip-dot" aria-hidden="true"></span>
 			      </button>
 			    </div>
-			    <div v-if="!showCredit && !showGlobalAssistant" class="bubble-stack" v-show="!isCreationPage" :style="{ right: showFullEdit ? 'calc(50vw + 46px)' : '46px' }">
+			    <div v-if="!showCredit && !showGlobalAssistant" class="bubble-stack" v-show="!isCreationPage && activePage !== 'assets'" :style="{ right: showFullEdit ? 'calc(50vw + 46px)' : '46px' }">
 			      <div v-for="b in expandedVisibleBubbles" :key="b.id" class="quality-tip" @click="collapseBubble(b.id)">
 			        <img v-if="b.imageUrl" :src="b.imageUrl" style="width:220px;display:block;margin-bottom:8px;border-radius:8px" :alt="b.title" />
 			        {{ b.content }}
@@ -2881,6 +2889,7 @@ import LalangTaskCard from './lalang-cards/TaskCard.vue'
 import AccountActionCard from './lalang-cards/AccountActionCard.vue'
 import UserCustomApiCard from './lalang-cards/UserCustomApiCard.vue'
 import DesktopStudioSettings from './DesktopStudioSettings.vue'
+import DesktopAssetPage from './DesktopAssetPage.vue'
 import DesktopUpdateDialog from './DesktopUpdateDialog.vue'
 import StudioCreationHome from './StudioCreationHome.vue'
 import { desktopAudioFeature } from '../../shared/desktop-model-config.js'
@@ -7410,8 +7419,25 @@ function isCanvasKeyboardEditableTarget(target) {
   return /input|textarea|select/i.test(target?.tagName || '') || Boolean(target?.isContentEditable)
 }
 
+function isDesktopControlKey(target) {
+  return isDesktopStudio && target?.matches?.('button:focus-visible') &&
+    !!target.closest('.dock, .dock-project-popover, .project-actions, .topbar, .canvas-hud, .studio-settings')
+}
+
 function onCanvasKeydown(e) {
-  if (directorBridge.value) return
+  if (isDesktopStudio && projectMenuOpen.value && e.key === 'Escape' && !e.defaultPrevented && !e.isComposing &&
+      e.target?.closest?.('.dock-project-btn, .dock-project-popover, .project-actions') && !isCanvasKeyboardEditableTarget(e.target)) {
+    if (projectActionId.value) {
+      const trigger = document.querySelector('#dock-project-popover .project-more[aria-expanded="true"]')
+      closeProjectActionMenu()
+      trigger?.focus({ preventScroll: true })
+    } else {
+      toggleProjectMenu()
+      workbenchDock.value?.querySelector('.dock-project-btn')?.focus({ preventScroll: true })
+    }
+    return
+  }
+  if (directorBridge.value || activePage.value === 'assets') return
   if (isCreationPage.value || (showModal.value && modalMode.value === 'ai-edit')) return
   const editable = isCanvasKeyboardEditableTarget(e.target)
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !editable) {
@@ -7442,6 +7468,8 @@ function onCanvasKeydown(e) {
       return
     }
   }
+  // Space activates the focused desktop control rather than starting canvas panning.
+  if (e.code === 'Space' && isDesktopControlKey(e.target)) return
   if (e.code === 'Space' && !e.repeat && !editable && !e.target?.closest?.('.canvas-node-bar button, .canvas-node-action, [data-workflow-kind] button')) {
     const t = e.target
     if (t && (t.tagName === 'BUTTON' || t.closest?.('button'))) {
@@ -7502,7 +7530,7 @@ function onCanvasKeydown(e) {
 function onCanvasKeyup(e) {
   if (e.code !== 'Space') return
   canvasSpaceDown.value = false
-  if (showModal.value && modalMode.value === 'ai-edit') return
+  if (isDesktopControlKey(e.target) || (showModal.value && modalMode.value === 'ai-edit')) return
   const t = e.target
   if (t && !t.closest?.('.canvas-node-bar button, .canvas-node-action') && (t.tagName === 'BUTTON' || t.closest?.('button') || t.classList?.contains?.('chat-assign-btn'))) {
     e.preventDefault()
@@ -8088,8 +8116,11 @@ function observeDockFloats(_value, _old, cleanup) {
   cleanup(() => { size.disconnect(); window.removeEventListener('resize', schedule); cancelAnimationFrame(frame) })
 }
 
-function toggleProjectMenu() {
+function toggleProjectMenu(event) {
   projectMenuOpen.value = !projectMenuOpen.value
+  if (isDesktopStudio && projectMenuOpen.value && event?.detail === 0) {
+    nextTick(() => document.querySelector('#dock-project-popover button:enabled')?.focus({ preventScroll: true }))
+  }
   if (!projectMenuOpen.value) {
     closeProjectActionMenu()
     closeProjectBatchMode()
@@ -8627,13 +8658,26 @@ let stopDesktopLiveUpdates
 let scheduleInstallerRestart
 let installTicket = 0
 let installTimer
+const draftPrompt = shallowRef(null)
+const updateTarget = computed(() => updateNotice.value?.liveId || updateNotice.value?.latest)
+// Object identity scopes the confirmation to these exact inputs. No draft text or files go to the updater.
+const updateDraft = computed(() => {
+  const sources = [...(studioCreationHome.value?.draftModes || [])]
+  const text = chatTxt.value.trim(), files = attachFiles.value.slice(), selection = assistantEditSelection.value
+  if (text || files.length || selection) sources.push('画布 · 浪浪对话')
+  return sources.length ? { source: sources.join('、') } : null
+})
 function cancelInstallWait() {
   installTicket++
   clearTimeout(installTimer)
+  draftPrompt.value = null
   installWait.value = ''
 }
-async function requestInstall() {
+watch(updateTarget, cancelInstallWait, { flush: 'sync' })
+async function requestInstall(approvedDraft = null) {
   if (desktopRestarting.value || updateCommandPending.value || installerView.value.phase !== 'ready') return
+  const ticket = ++installTicket
+  draftPrompt.value = null
   installError.value = ''
   if (showStudioSettings.value) {
     if (!await studioSettings.value?.canClose()) {
@@ -8643,7 +8687,7 @@ async function requestInstall() {
     showStudioSettings.value = false
     await nextTick()
   }
-  scheduleInstallerRestart?.(++installTicket)
+  if (ticket === installTicket && installerView.value.phase === 'ready') scheduleInstallerRestart?.(ticket, approvedDraft)
 }
 async function runUpdateCommand(command) {
   if (updateCommandPending.value || !updateNotice.value) return
@@ -8677,22 +8721,27 @@ function startDesktopLiveUpdates() {
   window.addEventListener('pointercancel', releasePointer, true)
   window.addEventListener('blur', releaseAllPointers)
 
-  function blocked() {
+  function blocked(approvedDraft) {
     if (studioCreationHome.value?.busy || chatBusy.value || aiEditBusy.value || queuedChatSubmissions.value.length || projectBusy.value || projectHydrating ||
         cards.value.some(card => card.loading || card._uploading)) return 'busy'
-    if (studioCreationHome.value?.hasDraft || chatTxt.value.trim() || attachFiles.value.length || assistantEditSelection.value) return 'draft'
+    if (updateDraft.value && updateDraft.value !== approvedDraft) return 'draft'
     if ((canvasPointer && activePointers.has(canvasPointer.id)) || promptLabelEditingId.value ||
         (showModal.value && modalMode.value === 'ai-edit') ||
         document.querySelector('dialog[open]:not(.update-notice)') || showWallpaper.value || projectCreateOpen.value ||
         performance.now() - lastInput < 2_500) return 'editing'
     return ''
   }
-  async function applyWhenSaved(id, ticket) {
-    const stale = () => disposed || ticket !== installTicket
+  async function applyWhenSaved(id, ticket, approvedDraft) {
+    const stale = () => disposed || ticket !== installTicket || id !== updateTarget.value
     function wait(reason) {
       if (stale()) return
+      if (reason === 'draft') {
+        cancelInstallWait()
+        draftPrompt.value = updateDraft.value
+        updatePromptOpen.value = true
+        return
+      }
       const message = {
-        draft: '有未发送的草稿，请先发送或清空后再重启。',
         'canvas-save': '画布保存未完成，请检查项目后重试。',
         'chat-save': '对话保存失败，请重试。',
         'unsaved-media': '有素材尚未保存，请先处理对应节点。',
@@ -8705,7 +8754,7 @@ function startDesktopLiveUpdates() {
         return
       }
       installWait.value = reason === 'editing' ? '编辑结束后将自动重启。' : '任务结束后将自动重启。'
-      installTimer = setTimeout(() => { if (!stale()) void applyWhenSaved(id, ticket) }, 2000)
+      installTimer = setTimeout(() => { if (!stale()) void applyWhenSaved(id, ticket, approvedDraft) }, 2000)
     }
     if (stale()) return
     if (updating || disposed || desktopRestarting.value) return
@@ -8714,7 +8763,7 @@ function startDesktopLiveUpdates() {
     let accepted = false
     let phase = 'canvas-save'
     try {
-      let reason = blocked()
+      let reason = blocked(approvedDraft)
       if (reason) { await wait(reason); return }
       if (!await flushCanvasProjectSave()) { await wait('canvas-save'); return }
       if (unresolvedCanvasMediaCards().length) { await wait('unsaved-media'); return }
@@ -8723,7 +8772,7 @@ function startDesktopLiveUpdates() {
       phase = 'apply-error'
       await nextTick()
       if (stale()) return
-      reason = blocked()
+      reason = blocked(approvedDraft)
       if (reason || projectDirty.value || chatPersistTimer) { await wait(reason || 'busy'); return }
       // No new input may start between checking the saved document and closing the window.
       document.body.inert = true
@@ -8764,9 +8813,9 @@ function startDesktopLiveUpdates() {
     installerState.value = {version,phase:'ready'}
     updatePromptOpen.value = readSnooze() !== id
   })
-  scheduleInstallerRestart = ticket => {
+  scheduleInstallerRestart = (ticket, approvedDraft) => {
     installWait.value = '正在保存画布和对话。'
-    void applyWhenSaved(updateNotice.value.liveId || updateNotice.value.latest, ticket)
+    void applyWhenSaved(updateTarget.value, ticket, approvedDraft)
   }
   const updateEvent = state => {
     if (disposed || updateNotice.value?.liveId) return
@@ -8811,7 +8860,7 @@ onUnmounted(() => {
 
 /**
  * 有新版本就提醒：启动时检查一次，之后每 45 分钟复查；
- * 关闭只对本次窗口有效，重开或抓到更新的版本会再次强制提醒。
+ * 稍后更新只对本窗口有效，重开或发现其他新版时再次提醒。
  */
 function applyUpdateResult(result) {
   if (!result?.ok || updateNotice.value?.liveId) return false
@@ -8867,10 +8916,9 @@ function snoozeUpdate() {
   updatePromptOpen.value = false
 }
 function postponeUpdate() {
-  // 二次确认：允许本窗口继续使用，但离开后重开仍会提醒。
-  if (!updateNotice.value) return
-  if (installerView.value.phase !== 'idle') { snoozeUpdate(); return }
-  if (!window.confirm(`本次先继续使用 v${desktopVersion.value}？下次打开工作台会再次提醒更新到 v${updateNotice.value.latest}。`)) return
+  if (!updateNotice.value || desktopRestarting.value) return
+  // Only an explicit “收起” while waiting keeps a previously requested restart scheduled.
+  if (installerView.value.phase !== 'waiting') cancelInstallWait()
   snoozeUpdate()
 }
 async function goToUpdate(action) {
@@ -14962,6 +15010,7 @@ async function toggleAssistantAssetLibrary() {
 }
 
 function openAssistantLibraryFromDock() {
+  if (isDesktopStudio) return switchPage('assets')
   if (isCreationPage.value) switchPage('workspace')
   if (!showGlobalAssistant.value) showGlobalAssistant.value = true
   void toggleAssistantAssetLibrary()
@@ -15016,10 +15065,15 @@ function attachSharedAssetToChat(item) {
   })
 }
 
+function librarySelection(items) {
+  // The desktop page supplies the selected gallery records, including those outside the visible page.
+  const source = isDesktopStudio ? items : sharedAssetLibraryItems.value
+  const available = new Map(source.map(item => [String(item.id), item]))
+  return [...new Set(items.map(item => String(item.id)))].map(id => available.get(id)).filter(Boolean)
+}
 function attachSharedAssetsToChat(items) {
   if (sharedAssetLibraryActionBusy.value || !Array.isArray(items)) return
-  const available = new Set(sharedAssetLibraryItems.value.map(item => String(item.id)))
-  const selected = [...new Map(items.filter(item => available.has(String(item.id))).map(item => [String(item.id), item])).values()]
+  const selected = librarySelection(items)
   const additions = selected.filter(item => !attachFiles.value.some(file => String(file.assetId || '') === String(item.id)))
   if (!selected.length) return
   if (attachFiles.value.length + additions.length > 5) {
@@ -15033,13 +15087,15 @@ function attachSharedAssetsToChat(items) {
   additions.forEach(attachSharedAssetToChat)
   sharedAssetLibraryError.value = ''
   assistantAssetLibraryOpen.value = false
+  return true
 }
 
 async function deleteSharedAssets(items) {
-  if (sharedAssetLibraryActionBusy.value || !user.value?.id || !Array.isArray(items)) return
-  const available = new Set(sharedAssetLibraryItems.value.map(item => String(item.id)))
-  const ids = [...new Set(items.map(item => String(item?.id || '')).filter(id => available.has(id) && /^[a-zA-Z0-9_-]{8,}$/.test(id)))]
-  if (!ids.length) return
+  const deleted = new Set()
+  if (sharedAssetLibraryActionBusy.value || !user.value?.id || !Array.isArray(items)) return deleted
+  const valid = isDesktopStudio ? /^[a-zA-Z0-9_-]{1,128}$/ : /^[a-zA-Z0-9_-]{8,}$/
+  const ids = librarySelection(items).map(item => String(item.id)).filter(id => valid.test(id))
+  if (!ids.length) return deleted
   const ownerId = String(user.value.id)
   const currentOwner = () => String(user.value?.id || '') === ownerId
   sharedAssetLibraryActionBusy.value = true
@@ -15047,16 +15103,17 @@ async function deleteSharedAssets(items) {
   let failed = 0
   try {
     for (let start = 0; start < ids.length; start += 50) {
-      if (!currentOwner()) return
+      if (!currentOwner()) return deleted
       const chunk = ids.slice(start, start + 50)
       const response = await api('POST', '/api/canvas/images/delete-batch', { ids: chunk })
-      if (!currentOwner()) return
+      if (!currentOwner()) return deleted
       if (response?.ok !== true || !Array.isArray(response.results) || response.results.length !== chunk.length) throw new Error('删除结果不完整，请重新读取资产库后再试。')
       const removed = new Set()
       response.results.forEach((result, index) => {
         if ((result.ok && String(result.id) === chunk[index]) || result.reason === 'not_found') removed.add(chunk[index])
         else failed += 1
       })
+      for (const id of removed) deleted.add(id)
       sharedAssetLibraryItems.value = sharedAssetLibraryItems.value.filter(item => !removed.has(String(item.id)))
       attachFiles.value = attachFiles.value.filter(file => !removed.has(String(file.assetId || '')))
     }
@@ -15066,6 +15123,55 @@ async function deleteSharedAssets(items) {
   } finally {
     sharedAssetLibraryActionBusy.value = false
   }
+  return deleted
+}
+
+function useLocalAssets(target, items) {
+  const project = activeProjectId.value
+  if (!project || projectBusy.value || projectHydrating) return '请等待当前项目加载完成。'
+  if (target === 'chat') {
+    if (!attachSharedAssetsToChat(items)) return sharedAssetLibraryError.value || '请重新选择素材。'
+    switchPage('workspace')
+    openLalangChat()
+    return
+  }
+  const available = new Map(cards.value.map(card => [String(card.assetId || extractStoredImageId(card)), card]))
+  const fresh = items.filter(item => !available.has(item.id))
+  const videos = fresh.filter(isVideoMediaItem).length
+  if (countImageCards() + fresh.length - videos > CANVAS_MAX_IMAGES || countVideoCards() + videos > CANVAS_MAX_VIDEOS) {
+    return `画布还可放入 ${Math.max(0, CANVAS_MAX_IMAGES-countImageCards())} 张图片、${Math.max(0, CANVAS_MAX_VIDEOS-countVideoCards())} 个视频，请减少选择。`
+  }
+  const additions = fresh.map((item,i) => ({...galleryItemToCard(item,i), _libraryImported:true}))
+  const occupied = new Set(canvasImportExistingIds())
+  for (const card of additions) if (occupied.has(card.id)) card.id = crypto.randomUUID()
+  switchPage('workspace')
+  nextTick(() => {
+    if (activeProjectId.value !== project || projectHydrating || projectBusy.value) return
+    if (additions.length) {
+      const before = captureCanvasHistoryState()
+      const cols = Math.ceil(Math.sqrt(additions.length))
+      const w = Math.max(...additions.map(c => c.cw)) + 28, h = Math.max(...additions.map(c => c.ch)) + 28
+      const width = w * cols, height = h * Math.ceil(additions.length/cols)
+      const view = canvasImportViewportRect()
+      const middle = clientToWorld(view.left + view.width/2, view.top + view.height/2)
+      const center = findOpenCanvasNodeCenter(middle.x, middle.y, width, height)
+      additions.forEach((card,i) => {
+        card.cx = Math.round(center.x - width/2 + i%cols*w + 14)
+        card.cy = Math.round(center.y - height/2 + Math.floor(i/cols)*h + 14)
+        available.set(card.assetId,card)
+      })
+      cards.value = [...cards.value, ...additions]
+      scheduleCanvasProjectSave()
+      recordCanvasHistory('从资产库放入画布', before, captureCanvasHistoryState())
+    }
+    const nodes = items.map(item => available.get(item.id)).filter(Boolean)
+    hideCardToolbar()
+    setCanvasPick(nodes.map(node => node.id))
+    if (nodes.length === 1) showCardToolbar(nodes[0].id)
+    revealWorkflowNodes(nodes)
+    bumpLinkGeom()
+    scheduleMultiBarSync()
+  })
 }
 
 function importSharedAssetToCanvas(item, index = 0, position = null) {
@@ -22827,10 +22933,21 @@ async function loadAdminInfo() {
   } catch (e) { console.error('loadAdminInfo user/overview:', e) }
 }
 
+let restoreAssetAssistant = false
 function switchPage(key) {
+  if (key === 'assets') {
+    if (activePage.value !== 'assets') restoreAssetAssistant = activePage.value === 'workspace' && showGlobalAssistant.value
+    projectMenuOpen.value = false
+    closeProjectActionMenu()
+    closeProjectBatchMode()
+    canvasContextMenu.value = null
+  } else if (activePage.value === 'assets') {
+    if (key === 'workspace' && restoreAssetAssistant) showGlobalAssistant.value = true
+    restoreAssetAssistant = false
+  }
   activePage.value = key
   hoverTip.value = ''
-  if (key === 'creation') {
+  if (key === 'creation' || key === 'assets') {
     showGlobalAssistant.value = false
     assistantAssetLibraryOpen.value = false
     canvasAssetLibraryOpen.value = false
@@ -23042,10 +23159,15 @@ const WP_KEY = 'walangx_wallpaper'
 const WP_PRESETS_KEY = 'walangx_wallpaper_presets'
 const DEFAULT_WALLPAPERS = [
   { id: 'default', name: '纯色', src: '', opacity: 0 },
+  ...(isDesktopStudio ? [
+    { id: 'frost-day', name: '柔光·白昼', src: '/frost-day.webp', opacity: 1, frostTone: 'day' },
+    { id: 'frost-night', name: '柔光·黑夜', src: '/frost-night.webp', opacity: 1, frostTone: 'night' },
+  ] : []),
   { id: 'dark', name: '深色', src: '/bg-dark.png', opacity: 0.55 },
   { id: 'light', name: '浅色', src: '/bg-light.png', opacity: 0.45 },
   { id: 'hero', name: 'Hero', src: '/hero-bg.png', opacity: 0.42 },
-  { id: 'nature', name: '山谷', src: '/bj.png', opacity: 0.5 },
+  // /bj.png 只在站点提供，不把缺图的空项放进桌面离线轮换。
+  ...(!isDesktopStudio ? [{ id: 'nature', name: '山谷', src: '/bj.png', opacity: 0.5 }] : []),
 ]
 const wallpaperPresets = ref(loadWallpaperPresets())
 const wallpaperId = ref(loadWallpaperId())
@@ -23101,7 +23223,7 @@ function selectWallpaper(id) {
 function cycleWallpaper() {
   const list = allWallpapers.value
   if (!list.length) return
-  const idx = list.findIndex(w => w.id === wallpaperId.value)
+  const idx = list.findIndex(w => w.id === currentWallpaper.value.id)
   selectWallpaper(list[(idx + 1) % list.length].id)
 }
 function resetWallpaper() {
@@ -24450,7 +24572,7 @@ onMounted(async () => {
     currentTheme.value = previewThemeAfterAuth
     document.documentElement.setAttribute('data-theme', previewThemeAfterAuth)
   }
-  if (window.innerWidth > 760 && !isCreationPage.value) showGlobalAssistant.value = true
+  if (window.innerWidth > 760 && !isCreationPage.value && activePage.value !== 'assets') showGlobalAssistant.value = true
   if (user.value) await initializeCanvasProjects()
   if (user.value) resumePendingVideoTasks()
   if (user.value && !isDesktopStudio) void loadAssistantInputPresets()
@@ -25474,8 +25596,11 @@ window.addEventListener('click', closeWallpaperPop)
 .d-btn{width:40px;height:40px;border-radius:var(--r-sm);display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--td);background:transparent;border:none}
 .d-btn:hover{transform:translateX(4px);color:var(--tx)}.d-btn.on{color:var(--ac)}
 .d-btn.dock-canvas{anchor-name:--canvas-entry}
-.dark .dock-canvas.on,.dark .dock-canvas-tip{color:var(--ui-link,#8ab4ff)}
-.dock-tip.dock-canvas-tip{top:anchor(--canvas-entry center, 50%);background:var(--ui-surface-raised,var(--canvas-float-bg));font-size:12px}
+.d-btn.dock-asset-btn{anchor-name:--asset-entry}
+.dark .dock-canvas.on,.dark .dock-canvas-tip,.dark .dock-asset-btn.on,.dark .dock-asset-tip{color:var(--ui-link,#8ab4ff)}
+.dock-tip:is(.dock-canvas-tip,.dock-asset-tip){background:var(--ui-surface-raised,var(--canvas-float-bg));font-size:12px}
+.dock-tip.dock-canvas-tip{top:anchor(--canvas-entry center, 50%)}
+.dock-tip.dock-asset-tip{top:anchor(--asset-entry center, 50%)}
 @keyframes dock-float-vertical{0%,100%{transform:translateY(-50%)}50%{transform:translateY(calc(-50% - 2px))}}
 .d-btn.checkin{background:rgba(125,211,252,.1);color:var(--ac);font-weight:600}
 .d-btn.redeem{color:#ffb06a;font-weight:700;background:rgba(249,115,22,.1);box-shadow:inset 0 0 0 .5px rgba(251,146,60,.2)}
@@ -28521,3 +28646,4 @@ strong .ga-inst-pill.is-debug{color:#fbbf24;background:rgba(251,191,36,.12);bord
 <style src="../styles/lalang-deeix-chat.css"></style>
 <style src="../styles/prompt-card-controls.css"></style>
 <style src="../styles/canvas-node-bars.css"></style>
+<style src="../styles/desktop-contrast.css"></style>

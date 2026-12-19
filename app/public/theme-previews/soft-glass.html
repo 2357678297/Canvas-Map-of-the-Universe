@@ -45,13 +45,7 @@ html[data-sg-theme="soft-glass"] {
   --sg-chrome-focus: var(--sg-focus);
   --sg-soft-blur: 14px;
   --sg-stage-bloom: color-mix(in srgb, var(--ui-text) 13%, transparent);
-  --sg-stage-haze: color-mix(in srgb, var(--ui-text) 7%, transparent);
-  --sg-line-light: color-mix(in srgb, var(--ui-text) 7%, transparent);
-  --sg-scene:
-    radial-gradient(ellipse 115% 103% at 86% 118%, transparent 62%, var(--sg-line-light) 62.2%, transparent 62.5%),
-    radial-gradient(ellipse 115% 103% at 86% 122%, transparent 63%, var(--sg-line-light) 63.2%, transparent 63.5%),
-    radial-gradient(ellipse 110% 103% at 86% 130%, transparent 65%, var(--sg-stage-haze) 67%, transparent 75%),
-    radial-gradient(ellipse 58% 57% at 39% 15%, var(--sg-stage-bloom), transparent 85%);
+  --sg-scene: radial-gradient(ellipse 58% 57% at 39% 15%, var(--sg-stage-bloom), transparent 85%);
 
   --sg-t-focus: 150ms;
   --sg-t-press: 105ms;
@@ -66,11 +60,10 @@ html[data-sg-theme="soft-glass"][data-theme="light"] {
   --sg-glint: rgb(255 255 255 / .98);
   --sg-occlusion: rgb(31 40 53 / .12);
   --sg-stage-bloom: rgb(255 255 255 / .78);
-  --sg-stage-haze: color-mix(in srgb, var(--ui-text) 8%, transparent);
 }
 
 /* 组件映射。Solid 是默认渲染路径，支持背景采样才打开 Soft/Clear。 */
-html[data-sg-theme="soft-glass"] :is([data-sg-surface], .tm, .project-popover, .project-actions, .canvas-context-menu, .wc-toolbar-float, .canvas-multi-bar) {
+html[data-sg-theme="soft-glass"] :is([data-sg-surface], .tm, .project-popover, .project-actions, .canvas-context-menu) {
   --sg-fill: var(--sg-solid);
   --sg-tint: var(--sg-soft);
   --sg-component-blur: var(--sg-soft-blur);
@@ -94,7 +87,7 @@ html[data-sg-theme="soft-glass"] .app-shell > .dock { --sg-tint: var(--wb-dock-b
 
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   @media not (prefers-reduced-transparency: reduce) {
-    html[data-sg-theme="soft-glass"]:not([data-sg-solid]) :is([data-sg-surface]:not([data-sg-surface="solid"]), .tm, .project-popover, .project-actions, .canvas-context-menu, .wc-toolbar-float, .canvas-multi-bar) {
+    html[data-sg-theme="soft-glass"]:not([data-sg-solid]) :is([data-sg-surface]:not([data-sg-surface="solid"]), .tm, .project-popover, .project-actions, .canvas-context-menu) {
       --sg-fill: var(--sg-tint);
       --sg-filter: blur(var(--sg-component-blur)) saturate(.9);
     }
@@ -263,14 +256,10 @@ html[data-sg-theme="soft-glass"] .app-shell {
 html[data-sg-theme="soft-glass"] .app-shell [data-page="workspace"] > .pb.row {
   margin-inline: var(--sg-gutter);
   margin-block-end: var(--sg-gutter);
-  border-radius: var(--sg-radius-sheet);
 }
-html[data-sg-theme="soft-glass"] .app-shell > .main-area .infinite-cv {
-  border-radius: var(--sg-radius-sheet);
-  outline: 1px solid var(--sg-keyline);
-  outline-offset: -1px;
-  background-color: var(--wb-canvas-bg, var(--ui-background)) !important;
-  background-color: color-mix(in srgb, var(--wb-canvas-bg, var(--ui-background)) calc(100% - 60% * var(--wallpaper-opacity, 0)), transparent) !important;
+html[data-sg-theme="soft-glass"] .app-shell > .workspace-canvas-backdrop {
+  background-color: var(--canvas-ui-bg);
+  background-color: color-mix(in srgb, var(--canvas-ui-bg) calc(100% - 60% * var(--wallpaper-opacity, 0)), transparent);
   background-image: var(--sg-scene);
 }
 html[data-sg-theme="soft-glass"] .canvas-hint-background { --sg-hint-color: var(--ui-muted); }
@@ -375,8 +364,8 @@ html[data-sg-theme="soft-glass"] .app-shell .infinite-cv .canvas-hud :is(.on, [a
   box-shadow: inset 0 0 0 1px var(--sg-focus);
 }
 html[data-sg-theme="soft-glass"] .app-shell .infinite-cv .canvas-mini-map {
-  right: var(--sg-canvas-inset);
-  bottom: calc(var(--sg-canvas-inset) + var(--sg-hud-size) + var(--sg-s3));
+  right: var(--canvas-hud-edge, var(--sg-canvas-inset));
+  bottom: calc(var(--canvas-hud-edge, var(--sg-canvas-inset)) + var(--sg-hud-size) + var(--sg-s3));
   width: 212px;
   padding: 7px;
   border-radius: var(--sg-radius-card);
@@ -395,7 +384,7 @@ html[data-sg-theme="soft-glass"] .app-shell .infinite-cv .canvas-card:not(.is-im
   background-color: var(--canvas-ui-surface);
   border-color: var(--canvas-ui-border);
 }
-html[data-sg-theme="soft-glass"] .app-shell .infinite-cv :is(.wc-toolbar-float, .canvas-multi-bar, .canvas-context-menu) {
+html[data-sg-theme="soft-glass"] .app-shell .infinite-cv .canvas-context-menu {
   border-radius: var(--sg-radius-card);
   gap: var(--sg-s1);
   padding: var(--sg-s2);
@@ -427,16 +416,16 @@ html[data-sg-theme="soft-glass"] .sg-ui-icon {
 html[data-sg-theme="soft-glass"] .app-shell .dock .d-btn svg { width: 18px; height: 18px; }
 
 /* 不更改命中框；键盘先立即得到 2px 可见环，随后缓动到 2px 外距。 */
-html[data-sg-theme="soft-glass"] :is([data-sg-track], .tm, .project-popover, .project-actions, .ga-panel, .canvas-mini-map, .wc-toolbar-float) :is(button, input:not([type="color"]), label.tm-file, summary, a[href]) {
+html[data-sg-theme="soft-glass"] :is([data-sg-track], .tm, .project-popover, .project-actions, .ga-panel, .canvas-mini-map) :is(button, input:not([type="color"]), label.tm-file, summary, a[href]) {
   outline-offset: 0;
   transition: outline-offset var(--sg-t-focus) var(--sg-ease), scale var(--sg-t-release) var(--sg-ease), background-color var(--sg-t-rim) var(--sg-ease);
 }
-html[data-sg-theme="soft-glass"] :is([data-sg-track], .tm, .project-popover, .project-actions, .ga-panel, .wc-toolbar-float) :is(button, input:not([type="color"]), summary, a[href]):focus-visible,
+html[data-sg-theme="soft-glass"] :is([data-sg-track], .tm, .project-popover, .project-actions, .ga-panel) :is(button, input:not([type="color"]), summary, a[href]):focus-visible,
 html[data-sg-theme="soft-glass"] :is(.canvas-mini-map:focus-visible, .tm-file:focus-within) {
   outline: 2px solid var(--sg-chrome-focus);
   outline-offset: 2px;
 }
-html[data-sg-theme="soft-glass"] :is([data-sg-track], .tm, .project-popover, .wc-toolbar-float) button:active:not(:disabled, [aria-disabled="true"]) {
+html[data-sg-theme="soft-glass"] :is([data-sg-track], .tm, .project-popover) button:active:not(:disabled, [aria-disabled="true"]) {
   scale: .955;
   transition-duration: var(--sg-t-focus), var(--sg-t-press), var(--sg-t-rim);
 }
@@ -475,11 +464,11 @@ html[data-sg-theme="soft-glass"] [data-sg-track][data-sg-lit]::after { opacity: 
 }
 @media (prefers-reduced-motion: reduce) {
   html[data-sg-theme="soft-glass"] { --sg-t-focus: 0ms; --sg-t-press: 0ms; --sg-t-release: 0ms; --sg-t-rim: 0ms; --sg-t-enter: 0ms; }
-  html[data-sg-theme="soft-glass"] :is([data-sg-track], .tm, .project-popover, .wc-toolbar-float) button:active:not(:disabled, [aria-disabled="true"]) { scale: 1; }
+  html[data-sg-theme="soft-glass"] :is([data-sg-track], .tm, .project-popover) button:active:not(:disabled, [aria-disabled="true"]) { scale: 1; }
 }
 @media (forced-colors: active) {
   html[data-sg-theme="soft-glass"] { --sg-chrome-focus: Highlight; --sg-keyline: CanvasText; --sg-solid: Canvas; }
-  html[data-sg-theme="soft-glass"]:not([data-sg-solid]) :is([data-sg-surface], .tm, .project-popover, .project-actions, .canvas-context-menu, .wc-toolbar-float, .canvas-multi-bar) {
+  html[data-sg-theme="soft-glass"]:not([data-sg-solid]) :is([data-sg-surface], .tm, .project-popover, .project-actions, .canvas-context-menu) {
     --sg-outline-shadow: none !important;
     --sg-fill: Canvas !important;
     --sg-filter: none !important;
@@ -487,8 +476,8 @@ html[data-sg-theme="soft-glass"] [data-sg-track][data-sg-lit]::after { opacity: 
   html[data-sg-theme="soft-glass"] [data-sg-track]::after { display: none; }
 }
 </style>
-<style>:root:root[data-theme="dark"]{--brand-ink:#002FA7;--ui-action:#3058D4;--accent:#3058D4;--blue:#3058D4;--wb-action-hover:#4165D7;--ui-on-action:#FFFFFF;--btc:#FFFFFF;--ui-link:#AEC4FF;--accent2:#AEC4FF;--ui-focus:#AEC4FF;--wb-hover:rgba(241,243,248,.09);--canvas-float-hover:rgba(241,243,248,.09);--wb-selected:rgba(112,146,242,.20);--ui-background:#13161D;--bg:#13161D;--wb-shell-bg:#191D25;--workspace-canvas-bg:#191D25;--ui-surface:#242933;--surface:#242933;--ui-surface-raised:#2D333F;--surface-elevated:#2D333F;--ui-surface-sunken:#1B1F27;--wb-topbar-bg:rgba(30,34,43,.74);--wb-dock-bg:rgba(30,34,43,.74);--wb-panel-bg:#242933;--wb-float-bg:rgba(30,34,43,.74);--canvas-float-bg:rgba(30,34,43,.74);--ui-text:#F1F3F8;--text:#F1F3F8;--tx:#F1F3F8;--font-color:#F1F3F8;--ui-muted:#D4D8E1;--text-dim:#D4D8E1;--td:#D4D8E1;--ui-subtle:#CFD4DF;--text-muted:#CFD4DF;--wb-icon:#DEE4EF;--ui-border:rgba(223,230,243,.16);--border:rgba(223,230,243,.16);--be:rgba(223,230,243,.16);--se:rgba(223,230,243,.16);--canvas-float-border:rgba(223,230,243,.16);--wb-border-strong:#7B8597;--ui-border-strong:#7B8597;--canvas-ui-border-strong:#7B8597;--wb-divider:rgba(223,230,243,.10);--canvas-float-sep:rgba(223,230,243,.10);--canvas-ui-bg:#191D25;--wb-canvas-bg:#191D25;--canvas-ui-surface:#242933;--wb-canvas-surface:#242933;--canvas-ui-border:rgba(223,230,243,.16);--wb-canvas-border:rgba(223,230,243,.16);--wb-canvas-grid:rgba(223,230,243,.14);--wb-card-selected:#AEC4FF;--ui-danger:#EEAAA2;--red:#EEAAA2;--ui-success:#AED0BC;--green:#AED0BC;--ui-warning:#DFBF8E;--ui-info:#AEC4FF;--cyan:#AEC4FF;--wb-float-shadow:0 12px 28px rgba(10,12,18,.27);--canvas-float-shadow:0 12px 28px rgba(10,12,18,.27);--wb-scrim:rgba(10,12,18,.56);--mo:rgba(10,12,18,.56);--brand-veil-strong:rgba(112,146,242,.20);--wb-gradient-accent:linear-gradient(140deg,#3058D4,#4165D7);--gradient-accent:linear-gradient(140deg,#3058D4,#4165D7);--wb-gradient-hero:linear-gradient(140deg,#13161D,#242933);--gradient-hero:linear-gradient(140deg,#13161D,#242933);--wb-ln-canvas:#191D25;--ln-canvas:#191D25;--ln-canvas-base:#191D25;--wb-ln-fill:#242933;--ln-fill:#242933;--wb-ln-ink:#F1F3F8;--ln-ink:#F1F3F8;--ln-ink-2:#F1F3F8;--wb-ln-muted:#D4D8E1;--ln-muted:#D4D8E1;--ln-faint:#D4D8E1;--wb-ln-blue:#3058D4;--ln-blue:#3058D4;--ln-green:#3058D4;--ln-orange:#3058D4;--ln-purple:#3058D4;--wb-ln-glass:rgba(30,34,43,.74);--ln-glass-bg:rgba(30,34,43,.74);--ln-bar-bg:rgba(30,34,43,.74);--ln-tabbar-bg:rgba(30,34,43,.74)}
-:root:root[data-theme="light"]{--brand-ink:#002FA7;--ui-action:#3058D4;--accent:#3058D4;--blue:#3058D4;--wb-action-hover:#2649BA;--ui-on-action:#FFFFFF;--btc:#FFFFFF;--ui-link:#2346B4;--accent2:#2346B4;--ui-focus:#2346B4;--wb-hover:rgba(22,26,34,.07);--canvas-float-hover:rgba(22,26,34,.07);--wb-selected:rgba(48,88,212,.12);--ui-background:#F1F3F7;--bg:#F1F3F7;--wb-shell-bg:#E7EAF0;--workspace-canvas-bg:#E7EAF0;--ui-surface:#F9FAFC;--surface:#F9FAFC;--ui-surface-raised:#FFFFFF;--surface-elevated:#FFFFFF;--ui-surface-sunken:#E9EDF3;--wb-topbar-bg:rgba(246,248,251,.74);--wb-dock-bg:rgba(246,248,251,.74);--wb-panel-bg:#F9FAFC;--wb-float-bg:rgba(246,248,251,.74);--canvas-float-bg:rgba(246,248,251,.74);--ui-text:#161A22;--text:#161A22;--tx:#161A22;--font-color:#161A22;--ui-muted:#354052;--text-dim:#354052;--td:#354052;--ui-subtle:#3B4656;--text-muted:#3B4656;--wb-icon:#263348;--ui-border:#CDD4E0;--border:#CDD4E0;--be:#CDD4E0;--se:#CDD4E0;--canvas-float-border:#CDD4E0;--wb-border-strong:#677387;--ui-border-strong:#677387;--canvas-ui-border-strong:#677387;--wb-divider:rgba(22,26,34,.10);--canvas-float-sep:rgba(22,26,34,.10);--canvas-ui-bg:#E7EAF0;--wb-canvas-bg:#E7EAF0;--canvas-ui-surface:#F9FAFC;--wb-canvas-surface:#F9FAFC;--canvas-ui-border:#CDD4E0;--wb-canvas-border:#CDD4E0;--wb-canvas-grid:rgba(38,51,72,.14);--wb-card-selected:#2346B4;--ui-danger:#9B302B;--red:#9B302B;--ui-success:#256348;--green:#256348;--ui-warning:#74521B;--ui-info:#2346B4;--cyan:#2346B4;--wb-float-shadow:0 12px 28px rgba(28,36,49,.14);--canvas-float-shadow:0 12px 28px rgba(28,36,49,.14);--wb-scrim:rgba(28,36,49,.30);--mo:rgba(28,36,49,.30);--brand-veil-strong:rgba(48,88,212,.18);--wb-gradient-accent:linear-gradient(140deg,#3058D4,#2649BA);--gradient-accent:linear-gradient(140deg,#3058D4,#2649BA);--wb-gradient-hero:linear-gradient(140deg,#F9FAFC,#E7EAF0);--gradient-hero:linear-gradient(140deg,#F9FAFC,#E7EAF0);--wb-ln-canvas:#E7EAF0;--ln-canvas:#E7EAF0;--ln-canvas-base:#E7EAF0;--wb-ln-fill:#F9FAFC;--ln-fill:#F9FAFC;--wb-ln-ink:#161A22;--ln-ink:#161A22;--ln-ink-2:#161A22;--wb-ln-muted:#354052;--ln-muted:#354052;--ln-faint:#354052;--wb-ln-blue:#3058D4;--ln-blue:#3058D4;--ln-green:#3058D4;--ln-orange:#3058D4;--ln-purple:#3058D4;--wb-ln-glass:rgba(246,248,251,.74);--ln-glass-bg:rgba(246,248,251,.74);--ln-bar-bg:rgba(246,248,251,.74);--ln-tabbar-bg:rgba(246,248,251,.74)}</style>
+<style>:root:root[data-theme="dark"]{--brand-ink:#002FA7;--ui-action:#3058D4;--accent:#3058D4;--blue:#3058D4;--wb-action-hover:#4165D7;--ui-on-action:#FFFFFF;--btc:#FFFFFF;--ui-link:#AEC4FF;--accent2:#AEC4FF;--ui-focus:#AEC4FF;--wb-hover:rgba(241,243,248,.09);--canvas-float-hover:rgba(241,243,248,.09);--wb-selected:rgba(112,146,242,.20);--ui-background:#13161D;--bg:#13161D;--wb-shell-bg:#191D25;--workspace-canvas-bg:#191D25;--ui-surface:#242933;--surface:#242933;--ui-surface-raised:#2D333F;--surface-elevated:#2D333F;--ui-surface-sunken:#1B1F27;--wb-topbar-bg:rgba(30,34,43,.74);--wb-dock-bg:rgba(30,34,43,.74);--wb-panel-bg:#242933;--wb-float-bg:rgba(30,34,43,.74);--canvas-float-bg:rgba(30,34,43,.74);--ui-text:#F1F3F8;--text:#F1F3F8;--tx:#F1F3F8;--font-color:#F1F3F8;--ui-muted:#D4D8E1;--text-dim:#D4D8E1;--td:#D4D8E1;--ui-subtle:#CFD4DF;--text-muted:#CFD4DF;--wb-icon:#DEE4EF;--ui-border:rgba(223,230,243,.16);--border:rgba(223,230,243,.16);--be:rgba(223,230,243,.16);--se:rgba(223,230,243,.16);--canvas-float-border:rgba(223,230,243,.16);--wb-border-strong:#7B8597;--ui-border-strong:#7B8597;--canvas-ui-border-strong:#7B8597;--wb-divider:rgba(223,230,243,.10);--canvas-float-sep:rgba(223,230,243,.10);--canvas-ui-bg:#191D25;--wb-canvas-bg:#191D25;--canvas-ui-surface:#242933;--wb-canvas-surface:#242933;--canvas-ui-border:rgba(223,230,243,.16);--wb-canvas-border:rgba(223,230,243,.16);--wb-canvas-grid:rgba(223,230,243,.14);--wb-card-selected:#AEC4FF;--ui-danger:#EEAAA2;--red:#EEAAA2;--ui-success:#AED0BC;--green:#AED0BC;--ui-warning:#DFBF8E;--ui-info:#AEC4FF;--cyan:#AEC4FF;--wb-float-shadow:0 12px 28px rgba(10,12,18,.27);--canvas-float-shadow:0 12px 28px rgba(10,12,18,.27);--wb-scrim:rgba(10,12,18,.56);--mo:rgba(10,12,18,.56);--wb-scrim-override:rgba(10,12,18,.56);--brand-veil-strong:rgba(112,146,242,.20);--wb-gradient-accent:linear-gradient(140deg,#3058D4,#4165D7);--gradient-accent:linear-gradient(140deg,#3058D4,#4165D7);--wb-gradient-hero:linear-gradient(140deg,#13161D,#242933);--gradient-hero:linear-gradient(140deg,#13161D,#242933);--wb-ln-canvas:#191D25;--ln-canvas:#191D25;--ln-canvas-base:#191D25;--wb-ln-fill:#242933;--ln-fill:#242933;--wb-ln-ink:#F1F3F8;--ln-ink:#F1F3F8;--ln-ink-2:#F1F3F8;--wb-ln-muted:#D4D8E1;--ln-muted:#D4D8E1;--ln-faint:#D4D8E1;--wb-ln-blue:#3058D4;--ln-blue:#3058D4;--ln-green:#3058D4;--ln-orange:#3058D4;--ln-purple:#3058D4;--wb-ln-glass:rgba(30,34,43,.74);--ln-glass-bg:rgba(30,34,43,.74);--ln-bar-bg:rgba(30,34,43,.74);--ln-tabbar-bg:rgba(30,34,43,.74)}
+:root:root[data-theme="light"]{--brand-ink:#002FA7;--ui-action:#3058D4;--accent:#3058D4;--blue:#3058D4;--wb-action-hover:#2649BA;--ui-on-action:#FFFFFF;--btc:#FFFFFF;--ui-link:#2346B4;--accent2:#2346B4;--ui-focus:#2346B4;--wb-hover:rgba(22,26,34,.07);--canvas-float-hover:rgba(22,26,34,.07);--wb-selected:rgba(48,88,212,.12);--ui-background:#F1F3F7;--bg:#F1F3F7;--wb-shell-bg:#E7EAF0;--workspace-canvas-bg:#E7EAF0;--ui-surface:#F9FAFC;--surface:#F9FAFC;--ui-surface-raised:#FFFFFF;--surface-elevated:#FFFFFF;--ui-surface-sunken:#E9EDF3;--wb-topbar-bg:rgba(246,248,251,.74);--wb-dock-bg:rgba(246,248,251,.74);--wb-panel-bg:#F9FAFC;--wb-float-bg:rgba(246,248,251,.74);--canvas-float-bg:rgba(246,248,251,.74);--ui-text:#161A22;--text:#161A22;--tx:#161A22;--font-color:#161A22;--ui-muted:#354052;--text-dim:#354052;--td:#354052;--ui-subtle:#3B4656;--text-muted:#3B4656;--wb-icon:#263348;--ui-border:#CDD4E0;--border:#CDD4E0;--be:#CDD4E0;--se:#CDD4E0;--canvas-float-border:#CDD4E0;--wb-border-strong:#677387;--ui-border-strong:#677387;--canvas-ui-border-strong:#677387;--wb-divider:rgba(22,26,34,.10);--canvas-float-sep:rgba(22,26,34,.10);--canvas-ui-bg:#E7EAF0;--wb-canvas-bg:#E7EAF0;--canvas-ui-surface:#F9FAFC;--wb-canvas-surface:#F9FAFC;--canvas-ui-border:#CDD4E0;--wb-canvas-border:#CDD4E0;--wb-canvas-grid:rgba(38,51,72,.14);--wb-card-selected:#2346B4;--ui-danger:#9B302B;--red:#9B302B;--ui-success:#256348;--green:#256348;--ui-warning:#74521B;--ui-info:#2346B4;--cyan:#2346B4;--wb-float-shadow:0 12px 28px rgba(28,36,49,.14);--canvas-float-shadow:0 12px 28px rgba(28,36,49,.14);--wb-scrim:rgba(28,36,49,.30);--mo:rgba(28,36,49,.30);--wb-scrim-override:rgba(28,36,49,.30);--brand-veil-strong:rgba(48,88,212,.18);--wb-gradient-accent:linear-gradient(140deg,#3058D4,#2649BA);--gradient-accent:linear-gradient(140deg,#3058D4,#2649BA);--wb-gradient-hero:linear-gradient(140deg,#F9FAFC,#E7EAF0);--gradient-hero:linear-gradient(140deg,#F9FAFC,#E7EAF0);--wb-ln-canvas:#E7EAF0;--ln-canvas:#E7EAF0;--ln-canvas-base:#E7EAF0;--wb-ln-fill:#F9FAFC;--ln-fill:#F9FAFC;--wb-ln-ink:#161A22;--ln-ink:#161A22;--ln-ink-2:#161A22;--wb-ln-muted:#354052;--ln-muted:#354052;--ln-faint:#354052;--wb-ln-blue:#3058D4;--ln-blue:#3058D4;--ln-green:#3058D4;--ln-orange:#3058D4;--ln-purple:#3058D4;--wb-ln-glass:rgba(246,248,251,.74);--ln-glass-bg:rgba(246,248,251,.74);--ln-bar-bg:rgba(246,248,251,.74);--ln-tabbar-bg:rgba(246,248,251,.74)}</style>
 <style>
 *,*::before,*::after{box-sizing:border-box}
 html{color-scheme:dark;background:var(--ui-background);color:var(--ui-text)}
