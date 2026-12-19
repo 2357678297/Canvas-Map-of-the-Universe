@@ -157,16 +157,20 @@ export function registerChat(app, { store, models, upstream, platform, tasks }) 
         if (body.stream !== false && !wantsWorkflow) emit(event);
       }, tools: selection.model.tools && !wantsWorkflow ? toolDefinitions : [] });
       let result;
-      try { result = await ask(); }
-      catch (err) {
-        if (started || signal.aborted || !/^CUSTOM_API_UPSTREAM_(400|404)$/.test(err.code) || !/model_not_found|model.{0,100}(does not exist|not found)|模型不存在/i.test(err.message)) throw err;
-        const backup = await models.fallbackFor(feature, selection).catch(()=>null);
-        if (!backup || signal.aborted) throw err;
-        selection = backup;
-        stage('textModel','running','默认模型不可用，正在使用备用模型 '+(backup.model.label || backup.modelId));
-        result = await ask();
-        stage('textModel','completed','已回退到 '+(backup.model.label || backup.modelId));
+      const queue = models.fallbackFor(feature,selection);
+      let retries=0;
+      while (true) {
+        try { result = await ask(); break; }
+        catch (err) {
+          if (started || signal.aborted || !/^CUSTOM_API_UPSTREAM_(400|404)$/.test(err.code) || !/model_not_found|model.{0,100}(does not exist|not found)|模型不存在/i.test(err.message)) throw err;
+          let backup;
+          while (queue.length && !backup && !signal.aborted) backup=await models.select(feature,queue.shift()).catch(()=>null);
+          if (!backup || signal.aborted) throw err;
+          selection=backup;
+          stage('textModel','running','正在使用备用模型 '+(++retries)+' · '+(backup.model.label || backup.modelId));
+        }
       }
+      if (retries) stage('textModel','completed','已回退到 '+(selection.model.label || selection.modelId));
       if(wantsWorkflow) return finishPlan(result.content);
       const pending = [];
       if (selection.model.tools) for (const call of result.toolCalls.slice(0, 4)) {

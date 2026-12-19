@@ -203,13 +203,14 @@ const routeOptions = computed(() => {
   return [...local, ...cloud]
 })
 const rowKey = row => `${row.source}:${row.modelId}`
-const fallbackId = ref('')
+const fallbackIds = ref([])
 const canFallback = computed(()=>['agent','vision'].includes(feature.value))
 const activeRouteRows = computed(()=>routeOptions.value.filter(row=>selected.value.includes(rowKey(row))))
 const primaryKey = computed(()=>activeRouteRows.value.find(row=>rowKey(row)===defaultId.value) ? defaultId.value : (activeRouteRows.value[0] ? rowKey(activeRouteRows.value[0]) : ''))
 function reconcileRoute() {
   defaultId.value = primaryKey.value
-  if (!canFallback.value || !primaryKey.value.startsWith('custom:') || fallbackId.value===primaryKey.value || !activeRouteRows.value.some(row=>rowKey(row)===fallbackId.value)) fallbackId.value=''
+  fallbackIds.value = canFallback.value && primaryKey.value.startsWith('custom:')
+    ? fallbackIds.value.filter(key=>key!==primaryKey.value && key.startsWith('custom:') && activeRouteRows.value.some(row=>rowKey(row)===key)) : []
 }
 function toggleCandidate(key) {
   selected.value=selected.value.includes(key)?selected.value.filter(id=>id!==key):[...selected.value,key]
@@ -248,7 +249,7 @@ function restoreRoute() {
   const data = connectionState.value.routes[feature.value]
   selected.value = (data ? data.candidates : routeOptions.value).map(rowKey)
   defaultId.value = data?.default ? rowKey(data.default) : ''
-  fallbackId.value = data?.fallback ? rowKey(data.fallback) : ''
+  fallbackIds.value = (data?.fallbacks ?? (data?.fallback ? [data.fallback] : [])).map(rowKey)
   reconcileRoute()
 }
 
@@ -256,9 +257,9 @@ function saveRoute() {
   return guarded(async () => {
     const candidates = routeOptions.value.filter(row => selected.value.includes(rowKey(row)))
     const chosen = candidates.find(row => rowKey(row) === defaultId.value) || candidates[0] || null
-    const backup=candidates.find(row=>rowKey(row)===fallbackId.value)
+    const fallbacks = fallbackIds.value.map(key=>candidates.find(row=>rowKey(row)===key)).filter(Boolean)
     await studioRequest('routes/' + feature.value, 'PUT', {
-      fallback: backup ? {source:backup.source, modelId:backup.modelId} : null,
+      fallbacks: fallbacks.map(({source,modelId})=>({source,modelId})),
       candidates: candidates.map(({ source, modelId }) => ({ source, modelId })),
       default: chosen && { source: chosen.source, modelId: chosen.modelId },
     })
@@ -566,16 +567,16 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
               </fieldset>
               <section class="route-models" aria-label="候选模型">
                 <header class="route-tools"><strong>候选模型 · {{ activeRouteRows.length }} / {{ routeOptions.length }}</strong>
-                  <button v-if="canFallback && fallbackId" type="button" @click="fallbackId=''">取消回退</button>
+                  <button v-if="canFallback && fallbackIds.length" type="button" @click="fallbackIds=[]">清空备用</button>
                 </header>
-                <p v-if="canFallback">默认模型不存在时，用备用模型重试一次。跨渠道回退会发送本次对话和附件。</p>
+                <p v-if="canFallback">模型不存在时按勾选顺序回退，每个备用模型最多尝试一次。跨渠道回退会发送本次对话和附件。</p>
                 <p v-if="!routeOptions.length">请先在「渠道」中添加支持此功能的模型。</p>
                 <div v-for="row in routeOptions" :key="rowKey(row)" class="route-row">
                   <label><input type="checkbox" :checked="selected.includes(rowKey(row))" @change="toggleCandidate(rowKey(row))" />
                     <span>{{ row.name || row.label }}<small v-if="row.channel">{{ row.channel }}</small></span>
                   </label>
                   <label><input type="radio" name="route-default" :aria-label="row.label+' 设为默认'" :checked="primaryKey===rowKey(row)" :disabled="!selected.includes(rowKey(row))" @change="defaultId=rowKey(row); reconcileRoute()" />默认</label>
-                  <label v-if="canFallback"><input type="radio" name="route-backup" :aria-label="row.label+' 设为备用'" :checked="fallbackId===rowKey(row)" :disabled="!selected.includes(rowKey(row)) || primaryKey===rowKey(row) || row.source!=='custom' || !primaryKey.startsWith('custom:')" @change="fallbackId=rowKey(row)" />备用</label>
+                  <label v-if="canFallback" class="route-backup"><input v-model="fallbackIds" type="checkbox" name="route-backup" :value="rowKey(row)" :aria-label="row.label+' 备用 '+(fallbackIds.indexOf(rowKey(row))+1 || '')" :disabled="!selected.includes(rowKey(row)) || primaryKey===rowKey(row) || row.source!=='custom' || !primaryKey.startsWith('custom:')" />备用 {{ fallbackIds.indexOf(rowKey(row))+1 || '' }}</label>
                 </div>
               </section>
               <div class="route-tools"><button type="button" :disabled="busy || !routeOptions.length" @click="defaultId=''; reconcileRoute()">恢复首个候选</button>
@@ -919,6 +920,7 @@ onUnmounted(() => { destroyed = true; clearTimeout(pollId) })
 .route-tools { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; min-height:36px; }
 .route-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; border-top:1px solid var(--line-soft); gap:18px; padding:4px 0; }
 .route-row label { display:flex; align-items:center; min-height:44px; gap:9px; min-width:0; cursor:pointer; font-size:13px; }
+.route-row .route-backup { min-width:76px; font-variant-numeric:tabular-nums; }
 .route-row label:has(:disabled) { color:var(--muted); cursor:default; }
 .route-row label:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; }
 .route-row input[type=radio] { width:16px;height:16px;accent-color:var(--accent); margin:0; }

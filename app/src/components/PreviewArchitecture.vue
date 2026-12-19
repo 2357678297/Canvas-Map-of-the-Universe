@@ -406,6 +406,8 @@
               @toggle-tool="contextToolExpanded = !contextToolExpanded; repositionCanvasContextMenu()"
               @paste="pasteFromClipboard"
               @import-workflow="importGroupWorkflowFromContext"
+              :image-pending="canvasContextMenu.image && !!findCardById(canvasContextMenu.cardId)?._uploading"
+              @image-action="handleImageAction"
               @reset-card-size="resetContextCardSize"
               @group="groupPickedCards"
               @ungroup="ungroupSelectedCards"
@@ -419,6 +421,8 @@
               :entries="canvasNodeMenuEntries"
               @choose="chooseCanvasNode"
             />
+            <input
+              ref="replacementInput" type="file" class="canvas-node-file-input" accept="image/png,image/jpeg,image/webp" @cancel="clearReplacement" @change="replaceSelectedImage" />
             <input
               ref="canvasNodeImageInput"
               class="canvas-node-file-input"
@@ -1249,11 +1253,11 @@
                      @click.stop="describeMediaToPrompt(activeCard)"
                    />
                    <CanvasNodeAction
-                     v-if="activeCard._req || activeCard.generationParams"
-                     icon="refresh"
-                     label="重新生成"
-                     detail="使用原参数重新生成到新节点"
-                     @click.stop="regenerateCard(activeCard)"
+                     icon="image"
+                     label="替换图片"
+                     detail="选择本地图片，保留位置和连线"
+                     :disabled="!activeCard.url || activeCard.loading || activeCard._uploading || replacingImage"
+                     @click.stop="pickReplacementImage(activeCard)"
                    />
                    <CanvasNodeAction icon="edit" label="AI 编辑" tone="primary" :disabled="!activeCard.url || activeCard.loading" @click.stop="openCanvasAiEdit(activeCard)" />
                     <CanvasNodeAction icon="eye" label="查看图片" aria-haspopup="dialog" @click.stop="viewCard(activeCard)" />
@@ -23135,6 +23139,7 @@ function openCanvasContextMenu(e) {
   }
   const menuW = 232
   contextNodeExpanded.value = false
+  const image = cardId && contextImage(cardId)
   const menuH = canvasContextMenuHeight(frameId, cardId)
   canvasContextMenu.value = {
     left: Math.max(10, Math.min(rect.width - menuW - 10, e.clientX - rect.left + 6)),
@@ -23145,10 +23150,119 @@ function openCanvasContextMenu(e) {
     worldY: world.y,
     frameId,
     cardId,
+    image: !!image, hasPrompt: !!image && !!resultPrompt(image),
   }
   canvasNodeMenu.value = null
   hideCardToolbar()
   viewport.focus({ preventScroll: true })
+}
+
+const replacementInput = ref(null)
+const replacingImage = ref(false)
+let replacementTarget = null
+function clearReplacement() { replacementTarget = null }
+function pickReplacementImage(card) {
+  if (!card || replacingImage.value || !contextImage(card.id) || card._uploading) return
+  replacementTarget = {card:findCardById(card.id), project:activeProjectId.value, original:canvasOriginalSource(card)}
+  replacementInput.value.value = ''
+  replacementInput.value.click()
+}
+async function replaceSelectedImage(event) {
+  const file=event.target.files?.[0], target=replacementTarget
+  clearReplacement()
+  event.target.value=''
+  if (!file || !target || replacingImage.value) return
+  const {card,project,original}=target
+  const current=()=>activeProjectId.value===project && contextImage(card.id)===card && canvasOriginalSource(card)===original && !card._uploading
+  if (!current()) return
+  replacingImage.value=true
+  try {
+    await trackCanvasAssetUploads((async()=>{
+      if (!['image/png','image/jpeg','image/webp'].includes(file.type)) throw Error('请选择 PNG、JPEG 或 WebP 图片')
+      if (file.size>CANVAS_IMAGE_MAX_SOURCE_BYTES) throw Error('图片源文件最大 48 MB')
+      const bitmap=await createImageBitmap(file)
+      const ratio=bitmap.width+':'+bitmap.height
+      bitmap.close()
+      if (!current()) return
+      const item=await uploadToolResultDataUrl(await blobToBase64(file),file.name,file.type)
+      if (!item.id) throw Error('素材未保存')
+      if (!current()) return
+      const before=captureCanvasHistoryState()
+      const fields=canvasStoredAssetFields(item)
+      const next={...card,...fields,assetId:item.id,_imageId:item.id,_filename:file.name,_mime:item.mime||file.type,
+        _source:'upload',_objectUrl:'',_blankUpload:false,_userBound:true,_expiresAt:item.expiresAt,_fitContain:true,
+        _req:{source:'canvas-upload',imageId:item.id,imageUrl:fields.previewUrl,previewUrl:fields.previewUrl,originalUrl:fields.originalUrl,publicUrl:fields.originalUrl,ratio,prompt:''}}
+      for (const key of ['generationParams','provenance','_taskId','_imageBroken','_mediaBroken','_svgLayerCount','_resultNotice','_previewMime','_uploadFailed','_uploadError','_localPath','_segPack','_base64']) delete next[key]
+      cards.value.splice(cards.value.indexOf(card),1,next)
+      recordCanvasHistory('替换图片',before,captureCanvasHistoryState())
+      scheduleCanvasProjectSave()
+      nextTick(bumpLinkGeom)
+      window.$toast?.('图片已替换，可撤销','info',2000)
+    })())
+  } catch (err) { window.$toast?.('替换失败，已保留原图。'+(err.message||''),'error',4000) }
+  finally { replacingImage.value=false }
+}
+
+function contextImage(id) {
+  const c = findCardById(id)
+  return c && isImageNode(c) && c.url && !c.loading && !c.error ? c : null
+}
+function resultPrompt(c) {
+  const source = findCardById(c._req?.sourcePromptCardId || c.provenance?.promptNodeId)
+  return String(c.generationParams?.request?.prompt || c._req?.prompt || c.promptText || source?.promptText || '').trim()
+}
+async function handleImageAction(action,id) {
+  const card=contextImage(id)
+  canvasContextMenu.value=null
+  if (!card) return
+  try {
+    if (action==='view') return viewCard(card)
+    if (action==='reset') return resetContextCardSize(id)
+    if (action==='delete') return removeCard(card.id)
+    if (action==='group') return selectedCanvasGroup.value ? exportSelectedGroupWorkflow() : groupPickedCards()
+    if (action==='duplicate') {
+      if (!enforceCanvasLimit(1,{kind:'image'}) || !enforceCanvasLimit(1,{kind:'media'})) return
+      const before=captureCanvasHistoryState()
+      const copy=cloneCanvasHistoryValue(card)
+      for (const key of ['groupId','workflowKind','workflowStage','workflowTitle','_taskId','_uploading','_blankUpload','_selected','provenance']) delete copy[key]
+      Object.assign(copy,{id:crypto.randomUUID(),o:seq++,cx:Number(card.cx)+(Number(card.cw)||288)+32})
+      cards.value.unshift(copy)
+      setCanvasPick([copy.id])
+      recordCanvasHistory('复制图片节点',before,captureCanvasHistoryState())
+      scheduleCanvasProjectSave()
+      return
+    }
+    const bridge=window.walangxDesktop
+    if (action==='prompt') {
+      const text=resultPrompt(card)
+      if (!text) return
+      if (bridge?.copyText) { if (!(await bridge.copyText(text))?.ok) throw Error('提示词复制失败') }
+      else await navigator.clipboard.writeText(text)
+      window.$toast?.('提示词已复制','info',2000)
+      return
+    }
+    if (!['save','copy'].includes(action)) return
+    if (action==='save' && !bridge?.imageAction) return await downloadCard(card)
+    const response=await fetch(canvasOriginalSource(card))
+    if (!response.ok) throw Error('原图读取失败，请重试')
+    let blob=await response.blob()
+    if (action==='copy' && blob.type!=='image/png') {
+      const bitmap=await createImageBitmap(blob)
+      try {
+        const canvas=document.createElement('canvas')
+        canvas.width=bitmap.width;canvas.height=bitmap.height
+        canvas.getContext('2d').drawImage(bitmap,0,0)
+        blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
+        if (!blob) throw Error('图片转换失败')
+      } finally { bitmap.close() }
+    }
+    if (bridge?.imageAction) {
+      const result=await bridge.imageAction(action,new Uint8Array(await blob.arrayBuffer()),card._filename || '图片-'+card.id)
+      if (result?.canceled) return
+      if (!result?.ok) throw Error(result?.error || '图片操作失败')
+    } else await navigator.clipboard.write([new ClipboardItem({'image/png':blob})])
+    window.$toast?.(action==='copy'?'图片已复制':'原图已保存','info',2200)
+  } catch(error) {window.$toast?.(error.message || '图片操作失败，请重试','error',4000)}
 }
 
 function resetContextCardSize(cardId) {
@@ -23158,6 +23272,7 @@ function resetContextCardSize(cardId) {
 }
 
 function canvasContextMenuHeight(frameId = canvasContextMenu.value?.frameId, cardId = canvasContextMenu.value?.cardId) {
+  if (cardId && contextImage(cardId)) return 350
   return 226 + (isDesktopStudio ? 38 : 0)
     + (contextNodeExpanded.value ? 146 : 0)
     + (contextToolExpanded.value ? 44 : 0)
@@ -25318,7 +25433,9 @@ window.addEventListener('click', closeWallpaperPop)
   color:var(--canvas-float-text);
 }
 .canvas-context-item{width:100%;height:38px;padding:0 10px;display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:8px;border:0;border-radius:10px;background:transparent;color:inherit;text-align:left;cursor:pointer}
-.canvas-context-item:hover{background:var(--canvas-float-hover)}
+.canvas-context-menu{max-height:calc(100% - 20px);overflow-y:auto}
+.canvas-context-item:disabled{opacity:.55;cursor:default}
+.canvas-context-item:hover:not(:disabled){background:var(--canvas-float-hover)}
 .canvas-context-item:focus-visible{outline:2px solid rgba(91,138,255,.78);outline-offset:-2px}
 .canvas-context-item.danger{color:#ff9b9b}
 .canvas-context-item.danger:hover{background:rgba(220,38,38,.2);color:#ffd0d0}

@@ -97,8 +97,8 @@ if (isRelease && process.platform === 'win32') {
   const compiler = join(process.env.WINDIR, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
   execFileSync(compiler, ['/nologo', '/target:winexe', '/platform:x64', '/codepage:65001', '/reference:System.Windows.Forms.dll',
     `/out:${join(runtimeDir, 'StudioUpdate.exe')}`, join(root, 'scripts', 'StudioUpdate.cs')], { stdio: 'inherit', windowsHide: true })
-  execFileSync(compiler, ['/nologo', '/target:winexe', '/platform:x64', '/codepage:65001', '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
-    `/out:${join(runtimeDir, 'SetupCheck.exe')}`, join(root, 'scripts', 'SetupCheck.cs')], { stdio: 'inherit', windowsHide: true })
+  execFileSync(compiler, ['/nologo', '/target:winexe', '/platform:x64', '/codepage:65001', '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:Microsoft.CSharp.dll',
+    `/out:${join(runtimeDir, 'SetupCheck.exe')}`, `/win32icon:${join(root,'build','icon.ico')}`, `/resource:${join(root,'build','icon.png')},brand.png`, join(root, 'scripts', 'SetupCheck.cs'), join(root,'scripts','SetupViews.cs')], { stdio: 'inherit', windowsHide: true })
 }
 // 托盘图标：与 exe 图标同源，打包后从 asar 读取
 await copyFile(join(root, 'build', 'icon.png'), join(runtimeDir, 'icon.png'))

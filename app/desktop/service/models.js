@@ -165,6 +165,7 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
   }
   const publicConnection = ({ credential, ...row }) => ({ ...row, channelId: channelOf(row), hasKey: Boolean(credential) });
   const modelRows = () => all().flatMap(connection => connection.models.map(model => ({ connection: connectionForModel(connection, model), model })));
+  const backups = row => Array.isArray(row?.fallbacks) ? row.fallbacks : row?.fallback ? [row.fallback] : [];
   const route = feature => store.read('route', feature);
   const settings = () => ({
     channels: channels(),
@@ -266,7 +267,8 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
       if (candidates.length === row.candidates.length) continue;
       const selected = candidates.find(item => item.source === row.default?.source && item.modelId === row.default?.modelId) || candidates[0] || null;
       const next = { ...row, candidates, default: selected };
-      if (row.fallback && (!candidates.some(c=>c.source==='custom' && c.modelId===row.fallback.modelId) || selected?.modelId!==row.default?.modelId)) delete next.fallback;
+      delete next.fallback;
+      next.fallbacks = selected?.source==='custom' ? backups(row).filter(b=>candidates.some(c=>c.source==='custom' && c.modelId===b.modelId && c!==selected)) : [];
       store.write('route', row.feature, next);
     }
   }
@@ -297,7 +299,7 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
       return { format: 'walangx-studio-channels', version: 1, channels: snapshot, ...(callScripts.length ? { callScripts } : {}), routes: Object.fromEntries(store.list('route').map(row => [row.feature, {
         candidates: row.candidates.filter(item => item.source === 'custom'),
         default: row.default?.source === 'custom' ? row.default : null,
-        ...(row.fallback?.source === 'custom' ? {fallback: row.fallback} : {}),
+        fallbacks: backups(row).filter(b=>b.source==='custom'),
       }])) };
     });
   }
@@ -361,10 +363,10 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
           const modelIds = new Set(saved.candidates.filter(item => item?.source === 'custom').map(item => mapping.get(item.modelId)));
           const candidates = [...modelIds].filter(id => imported.get(id)?.capabilities.includes(feature)).map(modelId => ({ source: 'custom', modelId }));
           const primary = candidates.find(item => item.modelId === mapping.get(saved.default?.modelId));
-          const backup = candidates.find(item => item.modelId === mapping.get(saved.fallback?.modelId));
+          const mapped = backups(saved).filter(b=>b?.source==='custom').map(b=>candidates.find(c=>c.modelId===mapping.get(b.modelId))).filter(c=>c && c!==primary);
           if (candidates.length) store.write('route', feature, {
             feature, candidates, default: primary || candidates[0],
-            ...(primary && backup && primary !== backup && ['agent','vision'].includes(feature) ? {fallback:backup} : {}),
+            ...(primary && ['agent','vision'].includes(feature) ? {fallbacks:[...new Set(mapped)]} : {}),
           });
         }
       });
@@ -384,9 +386,10 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
     }
     const selected = body.default ? candidates.find(item => item.source === body.default.source && item.modelId === String(body.default.modelId || '').replace(/^desktop:/, '')) : candidates[0];
     if (body.default && !selected) throw invalid('默认模型必须来自候选列表');
-    const backup = candidates.find(item => item.source === 'custom' && item.modelId === body.fallback?.modelId);
-    if (body.fallback && (!['agent','vision'].includes(feature) || selected?.source !== 'custom' || body.fallback.source !== 'custom' || !backup || backup === selected)) throw invalid('备用模型必须是另一项已启用的自有候选模型');
-    return store.write('route', feature, { feature, candidates, default: selected || null, ...(body.fallback ? {fallback:backup} : {}) });
+    if (body.fallbacks !== undefined && !Array.isArray(body.fallbacks)) throw invalid('备用模型列表无效');
+    const fallbacks = backups(body).map(b=>candidates.find(c=>c.source==='custom' && b?.source==='custom' && c.modelId===b.modelId));
+    if (fallbacks.length && (!['agent','vision'].includes(feature) || selected?.source!=='custom' || fallbacks.some(b=>!b || b===selected) || new Set(fallbacks).size!==fallbacks.length)) throw invalid('备用模型必须是不同的已启用自有候选模型');
+    return store.write('route',feature,{feature,candidates,default:selected||null,fallbacks});
   }
   async function eligible(feature) {
     const local = modelRows().filter(({ model }) => model.capabilities.includes(feature)).map(({ model }) => ({ source: 'custom', modelId: model.id }));
@@ -430,11 +433,11 @@ export function createModelService({ store, credentials, getPlatformCatalog }) {
     if (!match) throw invalid('自有模型已移除');
     return bindCallScript({ ...option, ...match });
   }
-  async function fallbackFor(feature, primary) {
+  function fallbackFor(feature, primary) {
     const saved = route(feature);
-    if (!['agent','vision'].includes(feature) || primary.source !== 'custom' || saved?.default?.source !== 'custom' || saved.default.modelId !== primary.modelId || saved.fallback?.source !== 'custom' || saved.fallback.modelId === primary.modelId) return null;
-    if (!saved.candidates.some(c=>c.source==='custom' && c.modelId===saved.fallback.modelId)) return null;
-    return select(feature, optionId(saved.fallback));
+    if (!['agent','vision'].includes(feature) || primary.source!=='custom' || saved?.default?.source!=='custom' || saved.default.modelId!==primary.modelId) return [];
+    const ids = new Set(backups(saved).filter(b=>b?.source==='custom' && b.modelId!==primary.modelId).map(b=>b.modelId));
+    return [...ids].filter(id=>saved.candidates.some(c=>c.source==='custom' && c.modelId===id)).map(id=>optionId({source:'custom',modelId:id}));
   }
   async function catalog() {
     const cloud = await getPlatformCatalog();

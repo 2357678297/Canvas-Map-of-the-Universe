@@ -2,7 +2,7 @@
   "name": "walangx-studio",
   "productName": "Walangx Studio",
   "author": "Walangx Studio",
-  "version": "2.1.56",
+  "version": "2.1.61",
   "private": true,
   "type": "module",
   "main": "main.mjs",
@@ -68,8 +68,9 @@
       "include": "build/update-install.nsh",
       "oneClick": false,
       "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
+      "allowToChangeInstallationDirectory": false,
       "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": false,
       "shortcutName": "浪浪创意工作台"
     }
   }

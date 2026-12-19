@@ -532,6 +532,27 @@ function registerIpc() {
   }, WORKBENCH_URL)
   register('pause-update', async () => { await updater.pause(); return updater.state }, WORKBENCH_URL)
   register('install-update', installUpdate, WORKBENCH_URL)
+  register('image-action', async (action, bytes, name) => {
+    if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > 128 * 1024 ** 2) return {ok:false,error:'无效或过大的图片。'}
+    const data = Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength)
+    const signature=data.subarray(0,12).toString('hex')
+    const ext=signature.startsWith('89504e470d0a1a0a')?'png':signature.startsWith('ffd8ff')?'jpg':/^52494646.{8}57454250/.test(signature)?'webp':signature.startsWith('47494638')?'gif':''
+    if (!ext) return {ok:false,error:'不支持的图片格式。'}
+    if (action==='copy') {
+      const image=nativeImage.createFromBuffer(data)
+      if (image.isEmpty()) return {ok:false,error:'图片解码失败。'}
+      clipboard.writeImage(image)
+      return {ok:true}
+    }
+    if (action!=='save') return {ok:false}
+    const base=basename(String(name||'图片')).replace(/\.[^.]+$/,'').replace(/[<>:"|?*\x00-\x1f]/g,'_').slice(0,100)||'图片'
+    const {filePath,canceled}=await dialog.showSaveDialog(window,{title:'图片另存为',defaultPath:join(app.getPath('pictures'),base+'.'+ext),filters:[{name:ext.toUpperCase()+' 图片',extensions:[ext]}]})
+    if (canceled || !filePath) return {canceled:true}
+    if (!filePath.toLowerCase().endsWith('.'+ext)) return {ok:false,error:'请保留原图扩展名。'}
+    const handle=await open(filePath,'w')
+    try { await handle.writeFile(data) } finally { await handle.close() }
+    return {ok:true}
+  }, WORKBENCH_URL)
   register('copy-text', text => {
     if (typeof text !== 'string' || !text.trim() || text.length > 20_000) return { ok: false }
     clipboard.writeText(text)

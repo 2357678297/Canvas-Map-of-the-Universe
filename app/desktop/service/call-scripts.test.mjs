@@ -140,6 +140,22 @@ test('route fallback retries missing default once, not auth errors or manual alt
   status=401;const error=await ask({},502);assert.ok(error.error);assert.equal(calls.length,6);
 });
 
+test('multiple fallbacks follow selection order, stop on success and clear on save',async t=>{
+  const {calls,request,saveModels}=await setup(t,res=>{
+    if(calls.at(-1).body.model==='ok')return false;
+    res.writeHead(404,{'content-type':'application/json'});res.end(JSON.stringify({error:{code:'model_not_found',message:'The model does not exist'}}));return true;
+  });
+  const ids=['first','ok','missing','unused'];
+  await saveModels(ids.map(id=>({id,model:id,adapter:'chat_completions',capabilities:['agent','vision']})));
+  const candidates=ids.map(modelId=>({source:'custom',modelId}));
+  const put=(fallbacks,status)=>request('/api/desktop/routes/agent',{candidates,default:candidates[0],fallbacks},'PUT',status);
+  const ask=status=>request('/api/chat',{stream:false,messages:[{role:'user',content:'你好'}]},'POST',status);
+  await put([candidates[2],candidates[1],candidates[3]]);await ask();
+  assert.deepEqual(calls.map(c=>c.body.model),['first','missing','ok']);
+  await put([candidates[1],candidates[1]],400);await put([candidates[0]],400);
+  await put([]);await ask(502);assert.equal(calls.length,4);
+});
+
 test('visual planner receives the attachment and builds separate branches without generating media', async t => {
   let answer;
   const {calls,request,saveModels}=await setup(t,res=>{

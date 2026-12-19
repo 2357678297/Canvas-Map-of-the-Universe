@@ -17,15 +17,30 @@
     ${EndIf}
   FunctionEnd
   Function StudioBeforeCopy
-    ${If} $INSTDIR != $studioOldDir
-      Call instFilesPre
+    Call StudioRestoreDir
+    ${IfNot} ${Silent}
+    ${AndIfNot} ${isUpdated}
+      ShowWindow $HWNDPARENT ${SW_HIDE}
+      SectionGetSize 0 $2
+      StrCpy $0 3
+      ExecWait '"$PLUGINSDIR\SetupCheck.exe" v${VERSION} folder "$INSTDIR" "${APP_FILENAME}" $2 "${APP_EXECUTABLE_FILENAME}"' $0
+      ${If} $0 != 0
+        SetErrorLevel 2
+        Quit
+      ${EndIf}
+      ReadINIStr $INSTDIR "$PLUGINSDIR\target.ini" Install Path
+      ${If} $INSTDIR == ""
+        SetErrorLevel 2
+        Quit
+      ${EndIf}
+      ShowWindow $HWNDPARENT ${SW_SHOW}
     ${EndIf}
     Call StudioCheckTarget
   FunctionEnd
   Function StudioCheckTarget
     ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
       StrCpy $0 3
-      ExecWait '"$PLUGINSDIR\SetupCheck.exe" "${APP_EXECUTABLE_FILENAME}" check "$INSTDIR" $studioSilent' $0
+      ExecWait '"$PLUGINSDIR\SetupCheck.exe" v${VERSION} "${APP_EXECUTABLE_FILENAME}" check "$INSTDIR" $studioSilent' $0
       ${If} $0 != 0
         SetErrorLevel 2
         Quit
@@ -39,8 +54,31 @@
   !define MUI_PAGE_CUSTOMFUNCTION_LEAVE StudioRestoreDir
 !macroend
 !macro customPageAfterChangeDir
-  !undef MUI_PAGE_CUSTOMFUNCTION_PRE
+  !ifdef MUI_PAGE_CUSTOMFUNCTION_PRE
+    !undef MUI_PAGE_CUSTOMFUNCTION_PRE
+  !endif
+  !define MUI_PAGE_HEADER_TEXT "正在安装浪浪创意工作台"
+  !define MUI_PAGE_HEADER_SUBTEXT "正在写入程序文件，请保持窗口打开。"
   !define MUI_PAGE_CUSTOMFUNCTION_PRE StudioBeforeCopy
+!macroend
+!macro customInstallMode
+  ${IfNot} ${isForCurrentUser}
+  ${AndIfNot} ${isForAllUsers}
+    ShowWindow $HWNDPARENT ${SW_HIDE}
+    StrCpy $0 3
+    ExecWait '"$PLUGINSDIR\SetupCheck.exe" v${VERSION} scope $installMode' $0
+    ${If} $0 == 11
+      StrCpy $isForceMachineInstall "1"
+    ${ElseIf} $0 == 10
+      StrCpy $isForceCurrentInstall "1"
+    ${Else}
+      SetErrorLevel 2
+      Quit
+    ${EndIf}
+  ${EndIf}
+!macroend
+!macro customFinishPage
+  AutoCloseWindow true
 !macroend
 !macro customInit
   InitPluginsDir
@@ -54,7 +92,7 @@
     StrCpy $1 "inner"
   ${EndIf}
   StrCpy $0 3
-  ExecWait '"$PLUGINSDIR\SetupCheck.exe" "${APP_EXECUTABLE_FILENAME}" "${INSTALL_REGISTRY_KEY}" "${UNINSTALL_REGISTRY_KEY}" $studioSilent $1' $0
+  ExecWait '"$PLUGINSDIR\SetupCheck.exe" v${VERSION} "${APP_EXECUTABLE_FILENAME}" "${INSTALL_REGISTRY_KEY}" "${UNINSTALL_REGISTRY_KEY}" $studioSilent $1' $0
   ${If} $0 != 0
     SetErrorLevel 2
     Quit
@@ -67,6 +105,9 @@
     !insertmacro setInstallModePerAllUsers
   ${EndIf}
   Call StudioRestoreDir
+  ${If} ${FileExists} "$INSTDIR\resources\studio-links.txt"
+    CopyFiles /SILENT "$INSTDIR\resources\studio-links.txt" "$PLUGINSDIR\studio-links.txt"
+  ${EndIf}
 !macroend
 !endif
 
@@ -93,4 +134,24 @@
   FileOpen $0 "$INSTDIR\resources\studio-install.txt" w
   FileWrite $0 "${VERSION}|$installMode|${APP_INSTALLER_STORE_FILE}|$1"
   FileClose $0
+  ${If} ${FileExists} "$PLUGINSDIR\studio-links.txt"
+    CopyFiles /SILENT "$PLUGINSDIR\studio-links.txt" "$INSTDIR\resources\studio-links.txt"
+  ${EndIf}
+  ${IfNot} ${Silent}
+  ${AndIfNot} ${isUpdated}
+    HideWindow
+    StrCpy $0 3
+    ExecWait '"$PLUGINSDIR\SetupCheck.exe" v${VERSION} shortcut "$DESKTOP" "$INSTDIR\${APP_EXECUTABLE_FILENAME}"' $0
+    ${If} $0 == 12
+      ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" ""
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro customUnInstall
+  ${IfNot} ${isUpdated}
+    InitPluginsDir
+    File /oname=$PLUGINSDIR\SetupCheck.exe "${PROJECT_DIR}\runtime\SetupCheck.exe"
+    ExecWait '"$PLUGINSDIR\SetupCheck.exe" v${VERSION} remove-shortcut "$DESKTOP" "$INSTDIR\${APP_EXECUTABLE_FILENAME}"' $0
+  ${EndIf}
 !macroend

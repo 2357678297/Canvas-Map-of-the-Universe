@@ -6,6 +6,18 @@
     @wheel.stop
     @contextmenu.prevent
   >
+    <template v-if="menu.image">
+      <template v-for="[key,label,icon] in imageActions" :key="key">
+        <div v-if="key==='duplicate' || key==='delete'" class="canvas-context-sep"></div>
+        <button type="button" class="canvas-context-item" :class="{danger:key==='delete'}" :data-image-action="key"
+          :disabled="imagePending || key==='prompt' && !menu.hasPrompt || key==='group' && !grouped && pickedCount<2"
+          :title="key==='prompt' && !menu.hasPrompt ? '此图片没有提示词' : key==='group' && !grouped && pickedCount<2 ? '请先选择至少两个节点' : ''"
+          @keydown.space.stop @keyup.space.stop @click.stop="emit('image-action', key, menu.cardId)">
+          <span class="canvas-context-icon"><svg aria-hidden="true"><use :href="'#wc-icon-'+icon" /></svg></span><strong>{{ key==='group' && grouped ? '导出节点组…' : label }}</strong>
+        </button>
+      </template>
+    </template>
+    <template v-else>
     <template v-if="menu.cardId">
       <button type="button" class="canvas-context-item" @keydown.space.stop @keyup.space.stop @click.stop="emit('reset-card-size', menu.cardId)">
         <span class="canvas-context-icon"><svg aria-hidden="true"><use href="#wc-icon-frame" /></svg></span><strong>恢复自适应比例</strong>
@@ -63,6 +75,7 @@
         <span class="canvas-context-icon"><svg aria-hidden="true"><use href="#wc-icon-alert" /></svg></span><strong>删除画板及内容</strong>
       </button>
     </template>
+    </template>
   </div>
 </template>
 
@@ -71,9 +84,14 @@ defineProps({
   menu: { type: Object, required: true },
   nodeExpanded: { type: Boolean, default: false },
   toolExpanded: { type: Boolean, default: false },
+  imagePending: Boolean,
   pickedCount: { type: Number, default: 0 },
   grouped: { type: Boolean, default: false },
   showUrlImport: { type: Boolean, default: false },
 })
-const emit = defineEmits(['upload', 'import-url', 'toggle-node', 'choose-node', 'toggle-tool', 'paste', 'import-workflow', 'reset-card-size', 'group', 'ungroup', 'create-frame', 'remove-frame', 'remove-frame-tree'])
+const imageActions = [
+  ['save','另存为…','download'], ['copy','复制图片','image'], ['prompt','复制提示词','file'], ['view','查看大图','eye'],
+  ['duplicate','复制节点','copy-plus'], ['group','保存为节点组','group'], ['reset','恢复自适应比例','frame'], ['delete','删除节点','trash'],
+]
+const emit = defineEmits(['image-action','upload', 'import-url', 'toggle-node', 'choose-node', 'toggle-tool', 'paste', 'import-workflow', 'reset-card-size', 'group', 'ungroup', 'create-frame', 'remove-frame', 'remove-frame-tree'])
 </script>

@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('walangxDesktop', Object.freeze({
     return () => ipcRenderer.removeListener('studio:update-state', listener)
   },
   openUpdatePage: url => invoke('open-update-page', url),
+  imageAction: (action, bytes, name) => invoke('image-action', action, bytes, name),
   copyText: text => invoke('copy-text', text),
   exit: () => invoke('exit'),
   restart: () => invoke('restart'),
